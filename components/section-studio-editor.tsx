@@ -1432,7 +1432,7 @@ export default function SectionStudioEditor({
                         Bấm hoặc kéo thả ảnh vào slide
                       </p>
                       <p className={cn("mt-3", resolvedTheme.mutedClass)} style={{ fontSize: "24pt", lineHeight: "32pt" }}>
-                        Hỗ trợ JPG, PNG, WebP, GIF (≤ 10MB) · Chỉ tải lên Bunny khi bấm Lưu slide
+                        Hỗ trợ JPG, PNG, WebP, GIF (≤ 10MB) · Chỉ lưu khi bấm Lưu slide
                       </p>
                     </div>
                   )}

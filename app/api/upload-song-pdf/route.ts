@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Chưa cấu hình Bunny Storage trên server. Hãy thêm BUNNY_STORAGE_ZONE, BUNNY_STORAGE_ACCESS_KEY và BUNNY_CDN_BASE_URL vào tệp .env.local rồi khởi động lại server.",
+            "Dịch vụ lưu trữ tệp chưa sẵn sàng. Vui lòng thử lại sau.",
         },
         { status: 503 },
       );
@@ -86,10 +86,10 @@ export async function POST(request: NextRequest) {
     console.error("[api/upload-song-pdf] Failed to process or upload PDF:", error);
     const detail = error instanceof Error ? error.message : "";
     const hint = detail.includes("HTTP 401")
-      ? "Bunny Storage từ chối xác thực (HTTP 401): kiểm tra lại BUNNY_STORAGE_ZONE, BUNNY_STORAGE_REGION và Password (không dùng Read-only password)."
+      ? "Dịch vụ lưu trữ tệp chưa thể xác thực. Vui lòng thử lại sau."
       : detail.includes("HTTP 404")
-        ? "Không tìm thấy Storage Zone trên Bunny (HTTP 404): kiểm tra lại tên BUNNY_STORAGE_ZONE và BUNNY_STORAGE_REGION."
-        : "Không thể tải tệp PDF lên Bunny Storage. Vui lòng kiểm tra cấu hình và thử lại.";
+        ? "Dịch vụ lưu trữ tệp chưa sẵn sàng. Vui lòng thử lại sau."
+        : "Không thể tải tệp PDF lên. Vui lòng thử lại.";
     return NextResponse.json({ error: hint }, { status: 500 });
   }
 }

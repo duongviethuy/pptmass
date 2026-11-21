@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { unstable_rethrow } from "next/navigation";
 
 import { getCurrentUser } from "@/lib/auth";
 import { buildSafeStorageSlug } from "@/lib/bunny-storage";
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
+    unstable_rethrow(error);
     console.error("[api/download-song-pdf] Failed to download song PDF:", error);
     return NextResponse.json({ error: "Không thể tải tệp PDF về máy." }, { status: 500 });
   }

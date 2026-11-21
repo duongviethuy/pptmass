@@ -118,7 +118,7 @@ export async function createSong(input: CreateSongInput): Promise<CreateSongResu
       };
     }
     console.error("[songs] Failed to create song:", error.code, error.message);
-    return { status: "error", message: "Không thể lưu bài hát lên Supabase. Vui lòng thử lại." };
+    return { status: "error", message: "Không thể lưu bài hát. Vui lòng thử lại." };
   }
 
   revalidatePath("/", "layout");
@@ -205,7 +205,7 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
       };
     }
     console.error("[songs] Failed to update song:", error.code, error.message);
-    return { status: "error", message: "Không thể cập nhật bài hát lên Supabase. Vui lòng thử lại." };
+    return { status: "error", message: "Không thể cập nhật bài hát. Vui lòng thử lại." };
   }
 
   // Nếu tệp PDF bị thay bằng tệp mới hoặc bị gỡ bỏ -> xóa tệp PDF cũ trên Bunny Storage
@@ -267,7 +267,7 @@ export async function deleteSong(songId: string): Promise<DeleteSongResult> {
 
   if (deleteError) {
     console.error("[songs] Failed to delete song:", deleteError.code, deleteError.message);
-    return { status: "error", message: "Không thể xóa bài hát trên Supabase. Vui lòng thử lại." };
+    return { status: "error", message: "Không thể xóa bài hát. Vui lòng thử lại." };
   }
 
   let pdfDeleted = false;

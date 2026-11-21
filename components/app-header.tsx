@@ -23,14 +23,14 @@ export default function AppHeader() {
             <span className="flex size-9 items-center justify-center rounded-xl bg-violet-600 text-white shadow-lg shadow-violet-200"><Church className="size-5" /></span>
             <span className="text-lg font-bold tracking-tight text-slate-900">pptmass</span>
           </Link>
-          <nav className="hidden items-center gap-1 md:flex">
+          <nav className="hidden items-center gap-1 lg:flex">
             {navItems.map((item) =>
               item.ready ? (
-                <Link key={item.href} href={item.href} className="rounded-lg px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">
+                <Link key={item.href} href={item.href} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">
                   {item.label}
                 </Link>
               ) : (
-                <span key={item.href} className="cursor-not-allowed rounded-lg px-3 py-2 text-sm font-semibold text-slate-400" title="Sắp có">
+                <span key={item.href} className="cursor-not-allowed whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-400" title="Sắp có">
                   {item.label}
                 </span>
               ),

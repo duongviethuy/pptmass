@@ -28,6 +28,15 @@ export type BunnyUploadResult = {
   sizeBytes: number;
 };
 
+export type BunnyStorageFileItem = {
+  objectPath: string;
+  publicUrl: string;
+  fileName: string;
+  sizeBytes: number;
+  lastChanged: string;
+  contentType: string;
+};
+
 /**
  * Đọc cấu hình Bunny Storage từ biến môi trường server-side.
  * Trả về `null` nếu chưa cấu hình đủ 3 biến bắt buộc:
@@ -123,6 +132,28 @@ export async function uploadToBunnyStorage(options: {
   };
 }
 
+/** Tải nội dung nhị phân của một tệp trực tiếp từ Bunny Storage (dùng khi nhân đôi ảnh cho slide mới). */
+export async function downloadFromBunnyStorage(
+  objectPath: string,
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  const config = getBunnyStorageConfig();
+  if (!config) return null;
+
+  const encodedPath = sanitizeObjectPath(objectPath);
+  if (!encodedPath) return null;
+
+  const endpoint = `https://${config.regionHost}/${encodeURIComponent(config.storageZone)}/${encodedPath}`;
+  const response = await fetch(endpoint, {
+    method: "GET",
+    headers: { AccessKey: config.accessKey },
+  });
+
+  if (!response.ok) return null;
+  const contentType = response.headers.get("content-type") || "application/octet-stream";
+  const buffer = Buffer.from(await response.arrayBuffer());
+  return { buffer, contentType };
+}
+
 /** Xóa tệp khỏi Bunny Storage (hữu ích khi rollback lỗi lưu hoặc khi người dùng xóa bài hát). */
 export async function deleteFromBunnyStorage(objectPath: string): Promise<boolean> {
   const config = getBunnyStorageConfig();
@@ -160,6 +191,82 @@ export async function deleteDirectoryFromBunnyStorage(dirPath: string): Promise<
   });
 
   return response.ok || response.status === 404;
+}
+
+type BunnyRawDirectoryEntry = {
+  ObjectName?: string;
+  Length?: number;
+  LastChanged?: string;
+  IsDirectory?: boolean;
+  ContentType?: string;
+};
+
+/**
+ * Liệt kê đệ quy toàn bộ các tệp bên trong một thư mục trên Bunny Storage
+ * (VD: `mass-images/{userId}` hoặc `songs/pdfs/{userId}`). Trả về `[]` nếu thư mục chưa tồn tại.
+ */
+export async function listBunnyFilesRecursive(rootDirPath: string, maxDepth = 4): Promise<BunnyStorageFileItem[]> {
+  const config = getBunnyStorageConfig();
+  if (!config) return [];
+
+  const cleanRoot = rootDirPath
+    .split("/")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && s !== "." && s !== "..")
+    .join("/");
+  if (!cleanRoot) return [];
+
+  const results: BunnyStorageFileItem[] = [];
+
+  async function walk(currentDir: string, depth: number) {
+    if (depth > maxDepth || !config) return;
+    const encodedDir = sanitizeObjectPath(currentDir);
+    if (!encodedDir) return;
+
+    const endpoint = `https://${config.regionHost}/${encodeURIComponent(config.storageZone)}/${encodedDir}/`;
+    const response = await fetch(endpoint, {
+      method: "GET",
+      headers: {
+        AccessKey: config.accessKey,
+        Accept: "application/json",
+      },
+      cache: "no-store",
+    });
+
+    if (response.status === 404 || !response.ok) return;
+
+    const entries = (await response.json().catch(() => [])) as BunnyRawDirectoryEntry[];
+    if (!Array.isArray(entries)) return;
+
+    const subDirs: string[] = [];
+    for (const entry of entries) {
+      const name = typeof entry.ObjectName === "string" ? entry.ObjectName.trim() : "";
+      if (!name || name === "." || name === "..") continue;
+      const childPath = `${currentDir}/${name}`;
+
+      if (entry.IsDirectory) {
+        subDirs.push(childPath);
+        continue;
+      }
+
+      const encodedChild = sanitizeObjectPath(childPath);
+      results.push({
+        objectPath: childPath,
+        publicUrl: `${config.cdnBaseUrl}/${encodedChild}`,
+        fileName: name,
+        sizeBytes: typeof entry.Length === "number" && Number.isFinite(entry.Length) ? entry.Length : 0,
+        lastChanged: typeof entry.LastChanged === "string" ? entry.LastChanged : "",
+        contentType: typeof entry.ContentType === "string" ? entry.ContentType : "",
+      });
+    }
+
+    if (subDirs.length > 0) {
+      await Promise.all(subDirs.map((sub) => walk(sub, depth + 1)));
+    }
+  }
+
+  await walk(cleanRoot, 0);
+  return results;
 }
 
 /** Trích xuất `objectPath` nội bộ trên Bunny Storage từ URL CDN công khai (chỉ chấp nhận đúng domain `BUNNY_CDN_BASE_URL`). */

@@ -1,11 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import sharp from "sharp";
 
 import { deleteFromBunnyStorage, isBunnyStorageConfigured, uploadToBunnyStorage } from "@/lib/bunny-storage";
+import {
+  IMAGE_ALLOWED_MIME_TYPES,
+  IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
+  IMAGE_FULL_HD_MAX_HEIGHT,
+  IMAGE_FULL_HD_MAX_WIDTH,
+  IMAGE_MAX_INPUT_BYTES,
+  ImageValidationError,
+  validateAndCompressImage,
+} from "@/lib/image-processor";
 import { createClient } from "@/lib/supabase/server";
 
-const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
-const ALLOWED_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 const STORAGE_BUCKET = "mass-images";
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
 
@@ -29,15 +35,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Không tìm thấy tệp ảnh được gửi lên." }, { status: 400 });
     }
 
-    if (!ALLOWED_MIME_TYPES.has(entry.type)) {
+    if (entry.type && !IMAGE_ALLOWED_MIME_TYPES.has(entry.type.toLowerCase())) {
       return NextResponse.json(
-        { error: "Chỉ hỗ trợ định dạng ảnh JPG, PNG, WebP hoặc GIF." },
+        { error: "Chỉ hỗ trợ định dạng ảnh JPG, PNG, WebP, AVIF hoặc GIF." },
         { status: 400 },
       );
     }
 
-    if (entry.size > MAX_FILE_SIZE_BYTES) {
-      return NextResponse.json({ error: "Ảnh vượt quá dung lượng tối đa 10MB." }, { status: 400 });
+    if (entry.size > IMAGE_MAX_INPUT_BYTES) {
+      return NextResponse.json({ error: "Ảnh vượt quá dung lượng tối đa 15MB." }, { status: 400 });
     }
 
     if (!SAFE_ID_RE.test(rawSlideId)) {
@@ -45,24 +51,14 @@ export async function POST(request: NextRequest) {
     }
 
     const inputBuffer = Buffer.from(await entry.arrayBuffer());
-    const rotated = sharp(inputBuffer).rotate();
-    const metadata = await rotated.metadata();
-    const keepAlpha = Boolean(metadata.hasAlpha && (entry.type === "image/png" || entry.type === "image/webp"));
-
-    const resized = rotated.resize({
-      width: 1920,
-      height: 1080,
-      fit: "inside",
-      withoutEnlargement: true,
+    const compressed = await validateAndCompressImage(inputBuffer, {
+      maxBytes: IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
+      maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
+      maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
+      allowWebpFallback: true,
     });
 
-    const optimizedBuffer = keepAlpha
-      ? await resized.png({ compressionLevel: 8 }).toBuffer()
-      : await resized.jpeg({ quality: 88, mozjpeg: true }).toBuffer();
-
-    const contentType = keepAlpha ? "image/png" : "image/jpeg";
-    const ext = keepAlpha ? "png" : "jpg";
-    const fileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
+    const fileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${compressed.extension}`;
 
     // Cấu trúc lưu trữ trên Bunny Storage (luôn nằm trong thư mục gốc `mass-images`):
     // - Slide Thánh lễ: mass-images/{userId}/{slideId}/{ten-anh}
@@ -73,20 +69,26 @@ export async function POST(request: NextRequest) {
 
     if (isBunnyStorageConfigured()) {
       const uploaded = await uploadToBunnyStorage({
-        buffer: optimizedBuffer,
+        buffer: compressed.buffer,
         objectPath,
-        contentType,
+        contentType: compressed.contentType,
       });
       return NextResponse.json({
         url: uploaded.publicUrl,
         objectPath: uploaded.objectPath,
         storage: "bunny" as const,
+        width: compressed.width,
+        height: compressed.height,
+        sizeBytes: compressed.compressedBytes,
+        originalBytes: compressed.originalBytes,
+        savedPercent: compressed.savedPercent,
+        format: compressed.format,
       });
     }
 
     // Dự phòng sang Supabase Storage nếu chưa cấu hình BUNNY_* (bucket `mass-images` dùng đường dẫn con `{userId}/...`)
-    const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET).upload(relativePath, optimizedBuffer, {
-      contentType,
+    const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET).upload(relativePath, compressed.buffer, {
+      contentType: compressed.contentType,
       cacheControl: "3600",
       upsert: false,
     });
@@ -98,17 +100,26 @@ export async function POST(request: NextRequest) {
           url: publicUrlData.publicUrl,
           objectPath: relativePath,
           storage: "supabase" as const,
+          width: compressed.width,
+          height: compressed.height,
+          sizeBytes: compressed.compressedBytes,
+          originalBytes: compressed.originalBytes,
+          savedPercent: compressed.savedPercent,
+          format: compressed.format,
         });
       }
     }
 
     return NextResponse.json(
-      { error: "Chưa cấu hình kho lưu trữ Bunny Storage hoặc Supabase Storage." },
+      { error: "Dịch vụ lưu trữ ảnh chưa sẵn sàng. Vui lòng thử lại sau." },
       { status: 500 },
     );
   } catch (error) {
+    if (error instanceof ImageValidationError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
+    }
     console.error("[api/upload-image] Failed to process image upload:", error);
-    return NextResponse.json({ error: "Không thể tải ảnh lên Bunny Storage. Vui lòng thử lại." }, { status: 500 });
+    return NextResponse.json({ error: "Không thể tải ảnh lên. Vui lòng thử lại." }, { status: 500 });
   }
 }
 

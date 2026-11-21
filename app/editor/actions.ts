@@ -7,7 +7,10 @@ import { getCurrentUser } from "@/lib/auth";
 import {
   deleteDirectoryFromBunnyStorage,
   deleteFromBunnyStorage,
+  downloadFromBunnyStorage,
+  extractBunnyObjectPathFromUrl,
   isBunnyStorageConfigured,
+  uploadToBunnyStorage,
 } from "@/lib/bunny-storage";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio } from "@/lib/pptmass-types";
@@ -17,6 +20,7 @@ import {
   mapSlideRowToMass,
   mapSlideRowToSummary,
   type SlideFullRow,
+  type SlideSummaryRow,
 } from "@/lib/slides";
 import { formatDateTimeVi } from "@/lib/songs";
 import { createClient } from "@/lib/supabase/server";
@@ -28,6 +32,11 @@ export type SlideActionResult =
       summary: SavedSlideSummary;
       updatedAtLabel: string;
       cleanedImagesCount: number;
+    }
+  | {
+      status: "renamed";
+      summary: SavedSlideSummary;
+      updatedAtLabel: string;
     }
   | { status: "deleted"; id: string; cleanedImagesCount: number }
   | { status: "table_missing"; message: string }
@@ -113,7 +122,7 @@ export async function saveMassSlide(input: {
   if (hasUnresolvedBlobUrl(input.mass.sections)) {
     return {
       status: "error",
-      message: "Vẫn còn hình ảnh cục bộ chưa được tải lên Bunny Storage. Vui lòng thử lưu lại.",
+      message: "Vẫn còn hình ảnh chưa được lưu. Vui lòng thử lưu lại.",
     };
   }
 
@@ -204,7 +213,7 @@ export async function saveMassSlide(input: {
       };
     }
     console.error("[slides] Failed to save slide:", error.code, error.message);
-    return { status: "error", message: "Không thể lưu bài trình chiếu lên Supabase. Vui lòng thử lại." };
+    return { status: "error", message: "Không thể lưu bài trình chiếu. Vui lòng thử lại." };
   }
 
   // Dọn ảnh rác trên Bunny Storage (những ảnh thuộc đúng `mass-images/{userId}/{slideId}/` đã bị gỡ khỏi bài slide)
@@ -293,7 +302,7 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
       console.error("[slides] Failed to delete Bunny images before slide removal:", failedDeletes);
       return {
         status: "error",
-        message: "Không thể xóa hình ảnh đính kèm trên Bunny Storage nên bài trình chiếu chưa bị xóa. Vui lòng thử lại.",
+        message: "Không thể xóa hình ảnh đính kèm nên bài trình chiếu chưa bị xóa. Vui lòng thử lại.",
       };
     }
   }
@@ -312,4 +321,229 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
 
   revalidatePath("/", "layout");
   return { status: "deleted", id: slideId, cleanedImagesCount };
+}
+
+/** Đổi tên nhanh một bài trình chiếu ngay tại trang Quản lý Slide mà không cần mở trình soạn thảo. */
+export async function renameMassSlide(input: { id: string; title: string }): Promise<SlideActionResult> {
+  if (!isValidUuid(input.id)) {
+    return { status: "error", message: "Mã bài trình chiếu không hợp lệ." };
+  }
+
+  const parsedTitle = titleSchema.safeParse(input.title ?? "");
+  if (!parsedTitle.success) {
+    return { status: "error", message: parsedTitle.error.issues[0]?.message ?? "Tên bài trình chiếu chưa hợp lệ." };
+  }
+
+  const user = await getCurrentUser();
+  if (!user) {
+    return { status: "error", message: "Vui lòng đăng nhập để đổi tên bài trình chiếu." };
+  }
+
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("slides")
+    .update({ title: parsedTitle.data })
+    .eq("id", input.id)
+    .eq("created_by", user.id)
+    .select(
+      "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_by_name, created_at, updated_at",
+    )
+    .single();
+
+  if (error) {
+    if (error.code === "PGRST205" || error.code === "42P01") {
+      return { status: "table_missing", message: "Bảng slides chưa được tạo trên hệ thống." };
+    }
+    console.error("[slides] Failed to rename slide:", error.code, error.message);
+    return { status: "error", message: "Không thể đổi tên bài trình chiếu. Vui lòng thử lại." };
+  }
+
+  revalidatePath("/", "layout");
+  const summary = mapSlideRowToSummary(data as SlideSummaryRow);
+  return {
+    status: "renamed",
+    summary,
+    updatedAtLabel: formatDateTimeVi(summary.updatedAt),
+  };
+}
+
+function replaceUrlsInSectionsServer(sections: MassSection[], replacements: Map<string, string>): MassSection[] {
+  if (replacements.size === 0) return sections;
+  return sections.map((section) => {
+    if (section.kind === "image") {
+      const nextUrl = section.imageUrl ? replacements.get(section.imageUrl.trim()) : undefined;
+      return nextUrl ? { ...section, imageUrl: nextUrl } : section;
+    }
+    if (!Array.isArray(section.slides) || section.slides.length === 0) return section;
+    let changed = false;
+    const nextSlides = section.slides.map((slide) => {
+      const curUrl = slide.backgroundImage?.url?.trim();
+      const nextUrl = curUrl ? replacements.get(curUrl) : undefined;
+      if (!nextUrl || !slide.backgroundImage) return slide;
+      changed = true;
+      return {
+        ...slide,
+        backgroundImage: {
+          ...slide.backgroundImage,
+          url: nextUrl,
+        },
+      };
+    });
+    return changed ? { ...section, slides: nextSlides } : section;
+  });
+}
+
+function buildDuplicateSlideTitle(originalTitle: string): string {
+  const base = originalTitle.trim() || "Thánh lễ";
+  const suffix = " (Bản sao)";
+  const maxBaseLen = 180 - suffix.length;
+  return `${base.slice(0, maxBaseLen)}${suffix}`;
+}
+
+/**
+ * Nhân đôi một bài trình chiếu đã lưu thành bản sao hoàn toàn độc lập:
+ * - Tự động sao chép các hình ảnh thuộc slide gốc sang thư mục mới `mass-images/{userId}/{newSlideId}/...`
+ *   để việc sửa hoặc xóa slide gốc sau này không bao giờ làm hỏng ảnh của bản sao (và ngược lại).
+ */
+export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideActionResult> {
+  if (!isValidUuid(sourceSlideId)) {
+    return { status: "error", message: "Mã bài trình chiếu không hợp lệ." };
+  }
+
+  const user = await getCurrentUser();
+  if (!user) {
+    return { status: "error", message: "Vui lòng đăng nhập để nhân đôi bài trình chiếu." };
+  }
+
+  const supabase = await createClient();
+  const { data: sourceData, error: fetchError } = await supabase
+    .from("slides")
+    .select("*")
+    .eq("id", sourceSlideId)
+    .eq("created_by", user.id)
+    .maybeSingle();
+
+  if (fetchError) {
+    if (fetchError.code === "PGRST205" || fetchError.code === "42P01") {
+      return { status: "table_missing", message: "Bảng slides chưa được tạo trên hệ thống." };
+    }
+    console.error("[slides] Failed to load source slide for duplicate:", fetchError.code, fetchError.message);
+    return { status: "error", message: "Không thể tải dữ liệu bài trình chiếu gốc." };
+  }
+
+  if (!sourceData) {
+    return { status: "error", message: "Không tìm thấy bài trình chiếu cần nhân đôi." };
+  }
+
+  const sourceRow = sourceData as SlideFullRow;
+  const sourceSections = Array.isArray(sourceRow.sections) ? sourceRow.sections : [];
+  const newSlideId = crypto.randomUUID();
+
+  // Gom các URL ảnh thuộc sở hữu của slide gốc để nhân bản sang thư mục riêng của slide mới
+  const sourcePrefixes = [`mass-images/${user.id}/${sourceSlideId}/`, `${user.id}/${sourceSlideId}/`];
+  const urlToSourcePath = new Map<string, string>();
+  const registerUrl = (rawUrl?: string) => {
+    const trimmed = rawUrl?.trim();
+    if (!trimmed || urlToSourcePath.has(trimmed)) return;
+    const objectPath = extractBunnyObjectPathFromUrl(trimmed);
+    if (objectPath && sourcePrefixes.some((prefix) => objectPath.startsWith(prefix))) {
+      urlToSourcePath.set(trimmed, objectPath);
+    }
+  };
+
+  for (const section of sourceSections) {
+    if (section.kind === "image") {
+      registerUrl(section.imageUrl);
+    } else {
+      for (const slide of section.slides ?? []) {
+        registerUrl(slide.backgroundImage?.url);
+      }
+    }
+  }
+
+  const urlReplacements = new Map<string, string>();
+  const createdObjectPaths: string[] = [];
+  const newSlideDir = `mass-images/${user.id}/${newSlideId}`;
+
+  if (isBunnyStorageConfigured() && urlToSourcePath.size > 0) {
+    try {
+      for (const [oldUrl, oldObjectPath] of urlToSourcePath.entries()) {
+        const downloaded = await downloadFromBunnyStorage(oldObjectPath);
+        if (!downloaded) {
+          throw new Error("Không thể sao chép hình ảnh đính kèm của bài trình chiếu.");
+        }
+        const rawFileName = oldObjectPath.split("/").pop() || `${Date.now()}.jpg`;
+        const extMatch = /\.[a-zA-Z0-9]+$/.exec(rawFileName);
+        const ext = extMatch ? extMatch[0].toLowerCase() : ".jpg";
+        const newFileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}${ext}`;
+        const newObjectPath = `${newSlideDir}/${newFileName}`;
+
+        const uploaded = await uploadToBunnyStorage({
+          buffer: downloaded.buffer,
+          objectPath: newObjectPath,
+          contentType: downloaded.contentType,
+        });
+        urlReplacements.set(oldUrl, uploaded.publicUrl);
+        createdObjectPaths.push(uploaded.objectPath);
+      }
+    } catch (error) {
+      for (const path of createdObjectPaths) {
+        await deleteFromBunnyStorage(path).catch(() => false);
+      }
+      if (createdObjectPaths.length > 0) {
+        await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
+      }
+      console.error("[slides] Failed to clone Bunny images during slide duplication:", error);
+      return { status: "error", message: "Không thể sao chép hình ảnh cho bản sao. Vui lòng thử lại." };
+    }
+  }
+
+  const clonedSections = replaceUrlsInSectionsServer(sourceSections, urlReplacements).map((section) =>
+    normalizeSectionForStorage(section),
+  );
+  const newTitle = buildDuplicateSlideTitle(sourceRow.title);
+  const newCoverUrl = findCoverImageUrl(clonedSections);
+
+  const { data: insertedData, error: insertError } = await supabase
+    .from("slides")
+    .insert({
+      id: newSlideId,
+      title: newTitle,
+      celebration_date: sourceRow.celebration_date,
+      aspect_ratio: sourceRow.aspect_ratio,
+      theme_id: sourceRow.theme_id,
+      custom_theme: sourceRow.custom_theme,
+      sections: clonedSections,
+      section_count: clonedSections.length,
+      slide_count: computeSlideCount(clonedSections),
+      cover_image_url: newCoverUrl,
+      created_by: user.id,
+      created_by_name: user.name,
+    })
+    .select("*")
+    .single();
+
+  if (insertError) {
+    for (const path of createdObjectPaths) {
+      await deleteFromBunnyStorage(path).catch(() => false);
+    }
+    if (createdObjectPaths.length > 0) {
+      await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
+    }
+    console.error("[slides] Failed to insert duplicated slide:", insertError.code, insertError.message);
+    return { status: "error", message: "Không thể tạo bản sao bài trình chiếu. Vui lòng thử lại." };
+  }
+
+  revalidatePath("/", "layout");
+  const savedRow = insertedData as SlideFullRow;
+  const slide = mapSlideRowToMass(savedRow);
+  const summary = mapSlideRowToSummary(savedRow);
+
+  return {
+    status: "success",
+    slide,
+    summary,
+    updatedAtLabel: formatDateTimeVi(summary.updatedAt),
+    cleanedImagesCount: 0,
+  };
 }

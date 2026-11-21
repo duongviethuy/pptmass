@@ -304,7 +304,7 @@ export default function SongForm({
 
       // Chỉ kiểm tra, nén và tải tệp PDF mới lên Bunny Storage khi người dùng bấm Lưu
       if (selectedPdfFile) {
-        setPdfUploadStatus("Đang kiểm tra, nén PDF (300 PPI · ≤ 200KB/trang) và lưu lên Bunny...");
+        setPdfUploadStatus("Đang kiểm tra, tối ưu và lưu PDF...");
         try {
           const formData = new FormData();
           formData.append("file", selectedPdfFile);
@@ -327,7 +327,7 @@ export default function SongForm({
             | null;
 
           if (!uploadRes.ok || !uploadJson?.url || !uploadJson.objectPath) {
-            const msg = uploadJson?.error ?? "Không thể kiểm tra, nén hoặc tải tệp PDF lên Bunny Storage.";
+            const msg = uploadJson?.error ?? "Không thể xử lý hoặc tải tệp PDF lên. Vui lòng thử lại.";
             setPdfError(msg);
             setPdfUploadStatus(null);
             setFeedback({ status: "error", message: msg });
@@ -343,7 +343,7 @@ export default function SongForm({
             appliedPpi: uploadJson.appliedPpi ?? 300,
           };
         } catch {
-          const msg = "Lỗi kết nối khi xử lý và tải tệp PDF lên Bunny Storage.";
+          const msg = "Lỗi kết nối khi xử lý và tải tệp PDF lên. Vui lòng thử lại.";
           setPdfError(msg);
           setPdfUploadStatus(null);
           setFeedback({ status: "error", message: msg });
@@ -458,7 +458,7 @@ export default function SongForm({
                 {isEditMode
                   ? `Đã cập nhật bài hát "${feedback.song.title}" thành công!`
                   : `Đã lưu bài hát "${feedback.song.title}" thành công!`}
-                {feedback.oldPdfDeleted ? " (Đã tự động xóa tệp PDF cũ trên Bunny Storage)" : ""}
+                {feedback.oldPdfDeleted ? " Tệp PDF cũ đã được thay thế." : ""}
               </p>
               <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-emerald-800">
                 <span>

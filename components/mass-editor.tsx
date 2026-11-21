@@ -709,16 +709,7 @@ export default function MassEditor({
           window.history.replaceState(null, "", `/editor?id=${encodeURIComponent(result.slide.id)}`);
         }
 
-        const extraDetails: string[] = [];
-        if (uploaded.uploadedCount > 0) {
-          extraDetails.push(`đã tải ${uploaded.uploadedCount} ảnh lên Bunny Storage`);
-        }
-        if (result.cleanedImagesCount > 0) {
-          extraDetails.push(`dọn ${result.cleanedImagesCount} ảnh cũ không còn dùng`);
-        }
-        setNotice(
-          `${isExisting ? "Đã lưu thay đổi" : "Đã lưu slide"} "${result.slide.title}"${extraDetails.length > 0 ? ` (${extraDetails.join(" · ")})` : ""}.`,
-        );
+        setNotice(`${isExisting ? "Đã lưu thay đổi cho" : "Đã lưu"} slide "${result.slide.title}".`);
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
         if (result.status === "table_missing" || result.status === "error") {
@@ -749,7 +740,7 @@ export default function MassEditor({
         }
         setNotice(
           result.cleanedImagesCount > 0
-            ? `Đã xóa slide "${slide.title}" và dọn ${result.cleanedImagesCount} ảnh trên Bunny Storage.`
+            ? `Đã xóa slide "${slide.title}" và toàn bộ ảnh đính kèm.`
             : `Đã xóa slide "${slide.title}".`,
         );
       } else if (result.status === "error" || result.status === "table_missing") {
@@ -879,8 +870,8 @@ export default function MassEditor({
             onClick={() => void handleSaveSlide()}
             title={
               pendingImageCount > 0
-                ? `Lưu slide lên Supabase và tải ${pendingImageCount} ảnh mới lên Bunny Storage`
-                : "Lưu bài trình chiếu lên Supabase"
+                ? `Lưu slide và ${pendingImageCount} ảnh mới`
+                : "Lưu bài trình chiếu"
             }
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/40 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
           >

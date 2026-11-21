@@ -99,7 +99,7 @@ export function SongPdfUploader({
         <span className="text-xs font-bold text-slate-700">
           Tờ nhạc PDF{" "}
           <span className="font-normal text-slate-400">
-            (tùy chọn · lưu lên Bunny khi bấm {saveActionLabel})
+            (tùy chọn · được lưu khi bấm {saveActionLabel})
           </span>
         </span>
         <span className="text-[11px] text-slate-400">Tự kiểm tra &amp; nén ≤ 200 KB/trang (300 PPI)</span>
@@ -133,7 +133,7 @@ export function SongPdfUploader({
                   <>
                     Dung lượng gốc: <strong>{formatPdfBytes(value.size)}</strong> ·{" "}
                     {existingPdfUrl
-                      ? `Tệp mới sẽ thay thế và tự xóa tệp cũ trên Bunny khi bấm «${saveActionLabel}»`
+                      ? `Tệp mới sẽ thay thế và tự xóa tệp cũ khi bấm «${saveActionLabel}»`
                       : `Chờ nén & lưu khi bấm «${saveActionLabel}»`}
                   </>
                 )}
@@ -188,7 +188,7 @@ export function SongPdfUploader({
                 <p className="truncate text-xs font-bold text-slate-900">{getFileNameFromUrl(existingPdfUrl)}</p>
               </div>
               <p className="mt-0.5 text-[11px] text-emerald-800">
-                Tờ nhạc PDF hiện tại · Đang lưu trên Bunny CDN
+                Tờ nhạc PDF hiện tại
               </p>
             </div>
 
@@ -230,7 +230,7 @@ export function SongPdfUploader({
           {showingRemovedBanner && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
               <span>
-                Tệp PDF cũ sẽ bị <strong>xóa khỏi Bunny Storage</strong> khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
+                Tệp PDF cũ sẽ bị <strong>xóa</strong> khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
               </span>
               <button
                 type="button"
@@ -265,7 +265,7 @@ export function SongPdfUploader({
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-slate-800">Bấm chọn hoặc kéo thả tệp PDF tờ nhạc vào đây</p>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Hỗ trợ PDF tối đa 30 trang (≤ 30MB). Tệp chỉ được nén và gửi lên Bunny Storage khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
+                Hỗ trợ PDF tối đa 30 trang (≤ 30MB). Tệp chỉ được tối ưu và lưu khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
               </p>
             </div>
           </div>

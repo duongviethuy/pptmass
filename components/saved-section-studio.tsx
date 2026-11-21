@@ -120,7 +120,7 @@ export default function SavedSectionStudio({
       } catch (err) {
         setFeedback({
           type: "error",
-          message: err instanceof Error ? err.message : "Không thể tải ảnh lên Bunny Storage.",
+          message: err instanceof Error ? err.message : "Không thể tải ảnh lên. Vui lòng thử lại.",
         });
         return;
       }

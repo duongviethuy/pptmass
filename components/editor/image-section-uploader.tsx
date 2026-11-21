@@ -124,7 +124,7 @@ export function ImageSectionUploader({
             Chọn {IMAGE_CATEGORY_LABELS[imageCategory].toLowerCase()}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Kéo thả ảnh hoặc chọn từ máy (JPG, PNG, WebP · ≤ 10MB). Ảnh sẽ tải lên Bunny khi bạn bấm Lưu slide.
+            Kéo thả ảnh hoặc chọn từ máy (JPG, PNG, WebP · ≤ 10MB). Ảnh sẽ được lưu khi bạn bấm Lưu slide.
           </p>
 
           {!readOnly && (
@@ -168,8 +168,8 @@ export function ImageSectionUploader({
               <p className="text-xs font-bold text-slate-800">{IMAGE_CATEGORY_LABELS[imageCategory]} đã chọn</p>
               <p className={cn("mt-0.5 text-[11px]", isLocalPending ? "font-medium text-amber-700" : "text-emerald-700")}>
                 {isLocalPending
-                  ? "Ảnh tạm trên máy · sẽ tải lên Bunny khi bấm Lưu slide"
-                  : "Đã lưu trên Bunny CDN · sẵn sàng trình chiếu & xuất PPTX"}
+                  ? "Ảnh tạm trên máy · sẽ được lưu khi bấm Lưu slide"
+                  : "Đã lưu · sẵn sàng trình chiếu & xuất PPTX"}
               </p>
 
               {!readOnly && (

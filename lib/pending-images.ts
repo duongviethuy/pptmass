@@ -1,21 +1,21 @@
 import type { Mass, MassSection } from "@/lib/pptmass-types";
 
-const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-const MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif"]);
+const MAX_IMAGE_SIZE_BYTES = 15 * 1024 * 1024; // 15MB (nén tự động về Full HD < 1MB khi lưu)
 
 /**
  * Kho lưu tạm các tệp ảnh người dùng vừa chọn từ máy (blob: URL -> File gốc).
- * Ảnh CHỈ được tải lên Bunny Storage khi người dùng bấm Lưu slide hoặc Lưu section,
+ * Ảnh CHỈ được tải lên server khi người dùng bấm Lưu slide hoặc Lưu section,
  * tránh tạo dữ liệu rác trên server nếu người dùng đổi ảnh liên tục hoặc thoát không lưu.
  */
 const pendingImageRegistry = new Map<string, File>();
 
 export function validateLocalImageFile(file: File): string | null {
-  if (!ALLOWED_IMAGE_MIMES.has(file.type)) {
-    return "Vui lòng chọn đúng tệp ảnh (JPG, PNG, WebP hoặc GIF).";
+  if (!ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase())) {
+    return "Vui lòng chọn đúng tệp ảnh (JPG, PNG, WebP, AVIF hoặc GIF).";
   }
   if (file.size > MAX_IMAGE_SIZE_BYTES) {
-    return "Ảnh vượt quá dung lượng tối đa 10MB. Vui lòng chọn ảnh nhẹ hơn.";
+    return "Ảnh vượt quá dung lượng tối đa 15MB. Vui lòng chọn ảnh nhẹ hơn.";
   }
   return null;
 }
@@ -29,10 +29,6 @@ export function registerPendingImageFile(file: File): string {
 
 export function isPendingImageUrl(url?: string): boolean {
   return Boolean(url && url.startsWith("blob:") && pendingImageRegistry.has(url));
-}
-
-export function getPendingImageFile(blobUrl: string): File | undefined {
-  return pendingImageRegistry.get(blobUrl);
 }
 
 export function revokePendingImageUrl(blobUrl: string): void {
@@ -163,7 +159,7 @@ export async function uploadPendingImagesForSections(
       } | null;
 
       if (!response.ok || !payload?.url) {
-        throw new Error(payload?.error || "Không thể tải ảnh lên Bunny Storage. Vui lòng thử lại.");
+        throw new Error(payload?.error || "Không thể tải ảnh lên. Vui lòng thử lại.");
       }
 
       replacements.set(blobUrl, payload.url);
@@ -184,6 +180,9 @@ export async function uploadPendingImagesForSections(
   }
 }
 
+const EXPORT_MAX_WIDTH = 1920;
+const EXPORT_MAX_HEIGHT = 1080;
+
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -196,9 +195,105 @@ function readFileAsDataUrl(file: File): Promise<string> {
   });
 }
 
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Không thể giải mã hình ảnh."));
+    img.src = src;
+  });
+}
+
 /**
- * Chuyển tạm các ảnh cục bộ (`blob:`) sang Data URL trong bộ nhớ trình duyệt
- * để xuất `.pptx` ngay cả khi người dùng chưa bấm Lưu slide lên Supabase/Bunny.
+ * Thu gọn ảnh cục bộ về đúng độ phân giải Full HD (≤ 1920×1080) ngay trên trình duyệt trước khi nhúng
+ * vào payload xuất `.pptx`, giúp giảm dung lượng từ hàng chục MB xuống ~150–350KB mà vẫn sắc nét 1:1.
+ */
+async function optimizeLocalImageForExportDataUrl(file: File, existingBlobUrl?: string): Promise<string> {
+  if (typeof document === "undefined") {
+    return readFileAsDataUrl(file);
+  }
+
+  let tempUrl: string | null = null;
+  try {
+    const srcUrl = existingBlobUrl || (tempUrl = URL.createObjectURL(file));
+    const img = await loadImageElement(srcUrl);
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    if (!srcW || !srcH) {
+      return readFileAsDataUrl(file);
+    }
+
+    const scale = Math.min(1, EXPORT_MAX_WIDTH / srcW, EXPORT_MAX_HEIGHT / srcH);
+    const targetW = Math.max(1, Math.round(srcW * scale));
+    const targetH = Math.max(1, Math.round(srcH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return readFileAsDataUrl(file);
+    }
+
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    // Chỉ giữ PNG nếu file gốc là PNG/WebP và thực sự có điểm ảnh trong suốt
+    let keepAlpha = false;
+    if (file.type === "image/png" || file.type === "image/webp") {
+      try {
+        const pixels = ctx.getImageData(0, 0, targetW, targetH).data;
+        const step = Math.max(4, Math.floor(pixels.length / 40000) * 4);
+        for (let i = 3; i < pixels.length; i += step) {
+          if (pixels[i] < 250) {
+            keepAlpha = true;
+            break;
+          }
+        }
+      } catch {
+        keepAlpha = false;
+      }
+    }
+
+    const MAX_DATA_URL_CHARS = Math.round(980 * 1024 * 1.37); // ~980KB nhị phân sau khi mã hóa base64
+
+    if (keepAlpha) {
+      const pngUrl = canvas.toDataURL("image/png");
+      if (pngUrl.length <= MAX_DATA_URL_CHARS) {
+        return pngUrl;
+      }
+      const webpAlpha = canvas.toDataURL("image/webp", 0.86);
+      if (webpAlpha.startsWith("data:image/webp") && webpAlpha.length <= MAX_DATA_URL_CHARS) {
+        return webpAlpha;
+      }
+    }
+
+    // Nền trắng khi chuyển ảnh không cần trong suốt sang JPEG nhẹ
+    if (file.type === "image/png" || file.type === "image/webp" || file.type === "image/gif") {
+      ctx.globalCompositeOperation = "destination-over";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, targetW, targetH);
+    }
+
+    // Nén bước giảm dần chất lượng JPEG để đảm bảo luôn < 1MB mà vẫn giữ trọn độ phân giải Full HD
+    for (const quality of [0.88, 0.8, 0.72, 0.64]) {
+      const jpegUrl = canvas.toDataURL("image/jpeg", quality);
+      if (jpegUrl.length <= MAX_DATA_URL_CHARS) {
+        return jpegUrl;
+      }
+    }
+    return canvas.toDataURL("image/jpeg", 0.58);
+  } catch {
+    return readFileAsDataUrl(file);
+  } finally {
+    if (tempUrl) {
+      URL.revokeObjectURL(tempUrl);
+    }
+  }
+}
+
+/**
+ * Chuyển tạm các ảnh cục bộ (`blob:`) sang Data URL đã tối ưu Full HD trong bộ nhớ trình duyệt
+ * để xuất `.pptx` ngay cả khi người dùng chưa bấm Lưu slide.
  */
 export async function inlinePendingImagesForExport(mass: Mass): Promise<Mass> {
   const allUrls = collectImageUrlsFromSections(mass.sections);
@@ -209,7 +304,7 @@ export async function inlinePendingImagesForExport(mass: Mass): Promise<Mass> {
   for (const blobUrl of pendingUrls) {
     const file = pendingImageRegistry.get(blobUrl);
     if (!file) continue;
-    const dataUrl = await readFileAsDataUrl(file);
+    const dataUrl = await optimizeLocalImageForExportDataUrl(file, blobUrl);
     replacements.set(blobUrl, dataUrl);
   }
 

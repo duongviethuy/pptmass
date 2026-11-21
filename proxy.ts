@@ -7,6 +7,6 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  // Bỏ qua file tĩnh, ảnh và tài nguyên của Next.js.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
+  // Bỏ qua các route `/api/*` (tự xác thực bên trong & tránh giới hạn đệm body 10MB của proxy), file tĩnh và ảnh.
+  matcher: ["/((?!api/|_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)"],
 };

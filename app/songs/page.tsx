@@ -11,21 +11,34 @@ export const metadata: Metadata = {
   description: "Quản lý và tra cứu các bài hát của bạn và bài hát công khai.",
 };
 
-export default function SongsPage() {
+export default function SongsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ id?: string }>;
+}) {
   return (
     <div className="min-h-screen bg-[#f7f8fc] text-slate-900">
       <AppHeader />
       <main>
         <Suspense fallback={<SongLibrarySkeleton />}>
-          <SongLibrarySection />
+          <SongLibrarySection searchParams={searchParams} />
         </Suspense>
       </main>
     </div>
   );
 }
 
-async function SongLibrarySection() {
-  const [user, { songs, tableMissing }] = await Promise.all([getCurrentUser(), listSongs(200)]);
+async function SongLibrarySection({
+  searchParams,
+}: {
+  searchParams: Promise<{ id?: string }>;
+}) {
+  const [params, user, { songs, tableMissing }] = await Promise.all([
+    searchParams,
+    getCurrentUser(),
+    listSongs(200),
+  ]);
+  const initialSelectedSongId = typeof params.id === "string" ? params.id.trim() : undefined;
 
   const songsWithLabels: SongWithLabels[] = songs.map((song) => ({
     ...song,
@@ -33,7 +46,14 @@ async function SongLibrarySection() {
     updatedAtLabel: formatDateTimeVi(song.updatedAt),
   }));
 
-  return <SongLibrary songs={songsWithLabels} currentUserId={user?.id} tableMissing={tableMissing} />;
+  return (
+    <SongLibrary
+      songs={songsWithLabels}
+      currentUserId={user?.id}
+      tableMissing={tableMissing}
+      initialSelectedSongId={initialSelectedSongId}
+    />
+  );
 }
 
 function SongLibrarySkeleton() {

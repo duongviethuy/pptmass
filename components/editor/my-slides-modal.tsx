@@ -94,7 +94,7 @@ export function MySlidesModal({
               <Presentation className="size-8 text-slate-400" />
               <p className="mt-3 text-sm font-bold text-slate-700">Vui lòng đăng nhập để lưu & quản lý slide</p>
               <p className="mt-1 text-xs text-slate-500">
-                Các bài trình chiếu của bạn được bảo mật riêng tư theo tài khoản trên Supabase và Bunny Storage.
+                Các bài trình chiếu của bạn được bảo mật riêng tư theo tài khoản.
               </p>
             </div>
           ) : slides.length === 0 ? (
@@ -162,7 +162,7 @@ export function MySlidesModal({
                     type="button"
                     disabled={isDeleting}
                     onClick={() => onDeleteSlide(slide)}
-                    title="Xóa bài trình chiếu và ảnh đính kèm trên Bunny"
+                    title="Xóa bài trình chiếu và ảnh đính kèm"
                     className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                   >
                     {isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}

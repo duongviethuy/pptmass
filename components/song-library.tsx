@@ -22,7 +22,7 @@ import {
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { deleteSong } from "@/app/songs/actions";
 import type { Song, SongPartKind } from "@/lib/pptmass-types";
@@ -47,16 +47,32 @@ export default function SongLibrary({
   songs,
   currentUserId,
   tableMissing,
+  initialSelectedSongId,
 }: {
   songs: SongWithLabels[];
   currentUserId?: string;
   tableMissing?: boolean;
+  initialSelectedSongId?: string;
 }) {
   const [songList, setSongList] = useState<SongWithLabels[]>(songs);
   const [scope, setScope] = useState<ScopeFilter>("all");
   const [categoryFilter, setCategoryFilter] = useState("Tất cả");
   const [query, setQuery] = useState("");
-  const [selectedSongId, setSelectedSongId] = useState<string | null>(songs[0]?.id ?? null);
+  const [selectedSongId, setSelectedSongId] = useState<string | null>(() => {
+    if (initialSelectedSongId && songs.some((item) => item.id === initialSelectedSongId)) {
+      return initialSelectedSongId;
+    }
+    return songs[0]?.id ?? null;
+  });
+  const songCardRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+
+  useEffect(() => {
+    if (!initialSelectedSongId) return;
+    const el = songCardRefs.current.get(initialSelectedSongId);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [initialSelectedSongId]);
 
   // Modal xóa bài hát (hỗ trợ 2 lựa chọn khi có PDF: tải về rồi mới xóa hoặc xóa luôn PDF)
   const [deleteTarget, setDeleteTarget] = useState<SongWithLabels | null>(null);
@@ -176,9 +192,9 @@ export default function SongLibrary({
         setDeleteTarget(null);
         setNotice(
           downloadFirst && song.pdfUrl
-            ? `Đã tải tệp PDF về máy và xóa bài hát "${song.title}" cùng tệp PDF trên Bunny Storage.`
+            ? `Đã tải tệp PDF về máy và xóa bài hát "${song.title}" cùng tệp đính kèm.`
             : result.pdfDeleted
-              ? `Đã xóa bài hát "${song.title}" và tệp PDF đã lưu trên Bunny Storage.`
+              ? `Đã xóa bài hát "${song.title}" và tệp PDF đính kèm.`
               : `Đã xóa bài hát "${song.title}".`,
         );
       } else {
@@ -340,6 +356,10 @@ export default function SongLibrary({
               return (
                 <button
                   key={song.id}
+                  ref={(node) => {
+                    if (node) songCardRefs.current.set(song.id, node);
+                    else songCardRefs.current.delete(song.id);
+                  }}
                   type="button"
                   onClick={() => setSelectedSongId(song.id)}
                   className={cn(
@@ -567,7 +587,7 @@ export default function SongLibrary({
               {deleteTarget.pdfUrl ? (
                 <>
                   <p className="text-xs leading-5 text-slate-600">
-                    Bài hát này đang đính kèm một <strong>tệp tờ nhạc PDF</strong> lưu trên Bunny Storage. Bạn muốn xử lý tệp PDF như thế nào trước khi xóa?
+                    Bài hát này đang đính kèm một <strong>tệp tờ nhạc PDF</strong>. Bạn muốn xử lý tệp PDF như thế nào trước khi xóa?
                   </p>
 
                   <div className="space-y-2">
@@ -612,7 +632,7 @@ export default function SongLibrary({
                           {deleteAction === "deleting" ? "Đang xóa bài hát & PDF..." : "Xóa luôn bài hát và tệp PDF"}
                         </p>
                         <p className="mt-0.5 text-[11px] text-rose-700/80">
-                          Xóa vĩnh viễn bài hát khỏi thư viện và dọn luôn tệp PDF trên Bunny Storage.
+                          Xóa vĩnh viễn bài hát khỏi thư viện và tệp PDF đính kèm.
                         </p>
                       </div>
                     </button>
