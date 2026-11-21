@@ -162,7 +162,7 @@ export default function PrayerManager({
           )}
         >
           {isAdmin ? <ShieldCheck className="size-4" /> : <ShieldAlert className="size-4" />}
-          {isAdmin ? "Quyền Admin (Được phép tạo & sửa)" : "Thành viên (Chỉ xem)"}
+          {isAdmin ? "Admin / Quản trị viên (Được phép tạo & sửa)" : "Thành viên (Chỉ xem)"}
         </span>
       </div>
 
@@ -171,7 +171,7 @@ export default function PrayerManager({
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
             <div>
-              <p className="text-sm font-bold text-amber-900">Bảng `prayers` hoặc `admin_users` chưa được tạo trên Supabase</p>
+              <p className="text-sm font-bold text-amber-900">Bảng `prayers` hoặc `profiles` chưa được tạo trên Supabase</p>
               <p className="mt-1 text-amber-800">
                 Hãy mở Supabase Dashboard → SQL Editor và chạy lại toàn bộ file <code>supabase/schema.sql</code>.
               </p>
@@ -284,7 +284,7 @@ export default function PrayerManager({
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-[11px] leading-5 text-slate-600">
                   <p className="font-bold text-slate-800">Nếu bạn là chủ dự án, chạy lệnh SQL sau trên Supabase để cấp quyền Admin cho tài khoản này:</p>
                   <pre className="mt-2 overflow-x-auto rounded-lg border border-slate-200 bg-white p-2.5 font-mono text-[11px] text-slate-800">
-                    {`insert into public.admin_users (user_id, note)\nvalues ('${currentUserId}', 'Admin');`}
+                    {`update public.profiles\nset role = 'admin'\nwhere id = '${currentUserId}';`}
                   </pre>
                 </div>
               )}

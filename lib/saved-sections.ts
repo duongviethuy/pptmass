@@ -1,4 +1,4 @@
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import type { MassSection, SavedSection, SectionKind } from "@/lib/pptmass-types";
 import { createClient } from "@/lib/supabase/server";
 
@@ -8,7 +8,6 @@ export type SavedSectionRow = {
   kind: SectionKind;
   section_data: MassSection;
   created_by: string;
-  created_by_name: string;
   created_at: string;
   updated_at: string;
 };
@@ -19,7 +18,7 @@ export type ListSavedSectionsResult = {
   error?: string;
 };
 
-export function mapSavedSectionRow(row: SavedSectionRow): SavedSection {
+export function mapSavedSectionRow(row: SavedSectionRow, displayNames?: ReadonlyMap<string, string>): SavedSection {
   return {
     id: row.id,
     title: row.title,
@@ -29,7 +28,7 @@ export function mapSavedSectionRow(row: SavedSectionRow): SavedSection {
       savedSectionId: row.id,
     },
     createdBy: row.created_by,
-    createdByName: row.created_by_name,
+    createdByName: displayNames?.get(row.created_by) ?? "",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -60,8 +59,14 @@ export async function listSavedSections(limit = 200): Promise<ListSavedSectionsR
     return { sections: [], tableMissing: false, error: error.message };
   }
 
+  const rows = (data ?? []) as SavedSectionRow[];
+  const displayNames = await resolveProfileDisplayNames(
+    rows.map((row) => row.created_by),
+    [user],
+  );
+
   return {
-    sections: (data ?? []).map((row) => mapSavedSectionRow(row as SavedSectionRow)),
+    sections: rows.map((row) => mapSavedSectionRow(row, displayNames)),
     tableMissing: false,
   };
 }

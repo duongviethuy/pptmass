@@ -81,7 +81,7 @@ import {
   resolveSlideVisibility,
   type SlideEditOperation,
 } from "@/lib/slide-utils";
-import { cn } from "@/lib/utils";
+import { cn, generateUuid } from "@/lib/utils";
 
 export type SectionStudioEditorProps = {
   section: MassSection;
@@ -931,7 +931,7 @@ export default function SectionStudioEditor({
     }
 
     const titleSlide: EditableSlideItem = {
-      id: `title-${crypto.randomUUID().slice(0, 8)}`,
+      id: `title-${generateUuid().slice(0, 8)}`,
       heading: section.title,
       showHeading: true,
       body: "",
@@ -1080,7 +1080,7 @@ export default function SectionStudioEditor({
     if (readOnly || section.kind === "image") return;
     const isEmpty = editableSlides.length === 0;
     const newSlide: EditableSlideItem = {
-      id: `slide-${crypto.randomUUID()}`,
+      id: `slide-${generateUuid()}`,
       showHeading: isEmpty ? true : section.style.showTitleOnEverySlide,
       body: "",
       showBody: true,
@@ -1105,7 +1105,7 @@ export default function SectionStudioEditor({
     if (!source) return;
     const cloned: EditableSlideItem = {
       ...source,
-      id: `slide-${crypto.randomUUID()}`,
+      id: `slide-${generateUuid()}`,
       backgroundImage: source.backgroundImage ? { ...source.backgroundImage } : undefined,
       flowWithPrev: false,
       joinSeparator: undefined,
@@ -1126,7 +1126,7 @@ export default function SectionStudioEditor({
       lastSelectedIdx = idx;
       clones.push({
         ...slide,
-        id: `slide-${crypto.randomUUID()}`,
+        id: `slide-${generateUuid()}`,
         backgroundImage: slide.backgroundImage ? { ...slide.backgroundImage } : undefined,
         flowWithPrev: false,
         joinSeparator: undefined,
@@ -1187,7 +1187,7 @@ export default function SectionStudioEditor({
       part,
       section.style,
       aspectRatio,
-      `song-${crypto.randomUUID().slice(0, 8)}`,
+      `song-${generateUuid().slice(0, 8)}`,
       showHeadingOnFirst,
     );
     const syncedSlides = activeBgImage
@@ -1211,7 +1211,7 @@ export default function SectionStudioEditor({
       repeatedOrder,
       section.style,
       aspectRatio,
-      `song-${crypto.randomUUID().slice(0, 8)}`,
+      `song-${generateUuid().slice(0, 8)}`,
       firstSlideHasHeading,
     );
     const syncedGenerated = activeBgImage

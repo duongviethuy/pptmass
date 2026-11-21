@@ -86,8 +86,26 @@ export async function login(_prev: AuthFormState, formData: FormData): Promise<A
   if (!parsed.success) return { status: "error", fieldErrors: toFieldErrors(parsed.error), values };
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword(parsed.data);
+  const { data, error } = await supabase.auth.signInWithPassword(parsed.data);
   if (error) return { status: "error", message: translateAuthError(error), values };
+
+  // Kiểm tra tài khoản có bị Admin tạm khóa hay không
+  if (data.user) {
+    const { data: profileStatus } = await supabase
+      .from("profiles")
+      .select("is_active")
+      .eq("id", data.user.id)
+      .maybeSingle();
+
+    if (profileStatus && profileStatus.is_active === false) {
+      await supabase.auth.signOut();
+      return {
+        status: "error",
+        message: "Tài khoản của bạn hiện đã bị tạm khóa bởi quản trị viên. Vui lòng liên hệ để được hỗ trợ.",
+        values,
+      };
+    }
+  }
 
   revalidatePath("/", "layout");
   redirect("/");
@@ -143,4 +161,44 @@ export async function signOut() {
   await supabase.auth.signOut();
   revalidatePath("/", "layout");
   redirect("/login");
+}
+
+const recoveryPasswordSchema = z
+  .object({
+    password: z
+      .string()
+      .min(8, { error: "Mật khẩu mới cần ít nhất 8 ký tự." })
+      .max(72, { error: "Mật khẩu mới tối đa 72 ký tự." }),
+    confirmPassword: z.string().min(1, { error: "Vui lòng xác nhận mật khẩu mới." }),
+  })
+  .refine((val) => val.password === val.confirmPassword, {
+    message: "Mật khẩu xác nhận không khớp.",
+    path: ["confirmPassword"],
+  });
+
+/** Đặt lại mật khẩu mới sau khi người dùng mở liên kết khôi phục mật khẩu từ email. */
+export async function updatePasswordAfterRecovery(input: {
+  password: string;
+  confirmPassword: string;
+}): Promise<{ status: "success" | "error"; message: string }> {
+  const parsed = recoveryPasswordSchema.safeParse(input);
+  if (!parsed.success) {
+    return { status: "error", message: parsed.error.issues[0]?.message ?? "Mật khẩu chưa hợp lệ." };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { status: "error", message: "Liên kết đặt lại mật khẩu đã hết hạn. Vui lòng yêu cầu gửi lại." };
+  }
+
+  const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
+  if (error) {
+    return { status: "error", message: translateAuthError(error) };
+  }
+
+  revalidatePath("/", "layout");
+  return { status: "success", message: "Đã đặt lại mật khẩu thành công. Bạn có thể tiếp tục sử dụng hệ thống." };
 }

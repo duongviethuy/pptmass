@@ -1,8 +1,9 @@
 "use client";
 
-import { CheckCircle2, Copy, Sparkles, Trash2, Upload } from "lucide-react";
+import { CheckCircle2, Copy, Images, Sparkles, Trash2, Upload } from "lucide-react";
 import { useRef, useState, type DragEvent } from "react";
 
+import { ImageLibraryModal } from "@/components/editor/image-library-modal";
 import { IMAGE_CATEGORY_LABELS, IMAGE_CATEGORY_OPTIONS } from "@/components/editor/section-meta";
 import { isPendingImageUrl, registerPendingImageFile, validateLocalImageFile } from "@/lib/pending-images";
 import type { ImageCategory, ImageFitMode } from "@/lib/pptmass-types";
@@ -35,6 +36,7 @@ export function ImageSectionUploader({
   const [isDragging, setIsDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [appliedAllFeedback, setAppliedAllFeedback] = useState(false);
+  const [showImageLibrary, setShowImageLibrary] = useState(false);
 
   const isLocalPending = isPendingImageUrl(imageUrl);
 
@@ -70,7 +72,7 @@ export function ImageSectionUploader({
       <input
         ref={inputRef}
         type="file"
-        accept="image/jpeg,image/png,image/webp,image/gif"
+        accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
         disabled={readOnly}
         onChange={(event) => {
           const file = event.target.files?.[0];
@@ -124,7 +126,7 @@ export function ImageSectionUploader({
             Chọn {IMAGE_CATEGORY_LABELS[imageCategory].toLowerCase()}
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            Kéo thả ảnh hoặc chọn từ máy (JPG, PNG, WebP · ≤ 10MB). Ảnh sẽ được lưu khi bạn bấm Lưu slide.
+            Kéo thả ảnh hoặc chọn từ máy (JPG, PNG, WebP, AVIF · ≤ 15MB, tự nén Full HD &lt; 1MB). Ảnh sẽ được lưu khi bạn bấm Lưu slide.
           </p>
 
           {!readOnly && (
@@ -132,9 +134,17 @@ export function ImageSectionUploader({
               <button
                 type="button"
                 onClick={() => inputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700"
               >
                 <Upload className="size-3.5" /> Chọn ảnh từ máy
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowImageLibrary(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-white px-3.5 py-2 text-xs font-bold text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
+              >
+                <Images className="size-3.5" /> Chọn từ thư viện
               </button>
 
               {imageCategory === "cover" && existingCoverImage && (
@@ -173,13 +183,20 @@ export function ImageSectionUploader({
               </p>
 
               {!readOnly && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => inputRef.current?.click()}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition hover:border-violet-300 hover:text-violet-700"
                   >
-                    <Upload className="size-3" /> Đổi ảnh
+                    <Upload className="size-3" /> Đổi từ máy
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowImageLibrary(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-violet-50/70 px-2.5 py-1 text-[11px] font-semibold text-violet-700 transition hover:bg-violet-100"
+                  >
+                    <Images className="size-3" /> Thư viện
                   </button>
                   <button
                     type="button"
@@ -190,7 +207,7 @@ export function ImageSectionUploader({
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-600 transition hover:bg-rose-50"
                   >
-                    <Trash2 className="size-3" /> Xóa ảnh
+                    <Trash2 className="size-3" /> Xóa
                   </button>
                 </div>
               )}
@@ -257,6 +274,18 @@ export function ImageSectionUploader({
         <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
           {error}
         </p>
+      )}
+
+      {showImageLibrary && (
+        <ImageLibraryModal
+          currentImageUrl={imageUrl}
+          onSelect={(url) => {
+            setError(null);
+            setAppliedAllFeedback(false);
+            onChangeImage(url);
+          }}
+          onClose={() => setShowImageLibrary(false)}
+        />
       )}
     </div>
   );

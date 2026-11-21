@@ -1,4 +1,4 @@
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import type { Song, SongPart } from "@/lib/pptmass-types";
 import { createClient } from "@/lib/supabase/server";
 
@@ -13,9 +13,7 @@ export type SongRow = {
   topics: string[] | null;
   parts: SongPart[] | null;
   created_by: string;
-  created_by_name: string;
   updated_by: string | null;
-  updated_by_name: string;
   created_at: string;
   updated_at: string;
 };
@@ -46,9 +44,11 @@ export function formatDateTimeVi(iso?: string): string {
   return `${pick("hour")}:${pick("minute")} · ${pick("day")}/${pick("month")}/${pick("year")}`;
 }
 
-export function mapSongRow(row: SongRow): Song {
+export function mapSongRow(row: SongRow, displayNames?: ReadonlyMap<string, string>): Song {
   const categories = row.categories ?? [];
   const topics = row.topics ?? [];
+  const createdByName = displayNames?.get(row.created_by);
+  const updatedByName = row.updated_by ? displayNames?.get(row.updated_by) : undefined;
 
   return {
     id: row.id,
@@ -64,9 +64,9 @@ export function mapSongRow(row: SongRow): Song {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     createdBy: row.created_by,
-    createdByName: row.created_by_name,
+    createdByName,
     updatedBy: row.updated_by ?? undefined,
-    updatedByName: row.updated_by_name,
+    updatedByName,
   };
 }
 
@@ -97,8 +97,14 @@ export async function listSongs(limit = 100): Promise<ListSongsResult> {
     return { songs: [], tableMissing: false, error: error.message };
   }
 
+  const rows = (data ?? []) as SongRow[];
+  const displayNames = await resolveProfileDisplayNames(
+    rows.flatMap((row) => [row.created_by, row.updated_by]),
+    user ? [user] : undefined,
+  );
+
   return {
-    songs: (data ?? []).map((row) => mapSongRow(row as SongRow)),
+    songs: rows.map((row) => mapSongRow(row, displayNames)),
     tableMissing: false,
   };
 }
@@ -125,5 +131,8 @@ export async function getSongByIdForEdit(
     return { song: null, reason: "not_found" };
   }
 
-  return { song: mapSongRow(data as SongRow) };
+  const row = data as SongRow;
+  const displayNames = await resolveProfileDisplayNames([row.created_by, row.updated_by], [user]);
+
+  return { song: mapSongRow(row, displayNames) };
 }

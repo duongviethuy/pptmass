@@ -3,8 +3,9 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import {
+  buildDatedImageFileName,
   deleteDirectoryFromBunnyStorage,
   deleteFromBunnyStorage,
   downloadFromBunnyStorage,
@@ -96,6 +97,41 @@ function findCoverImageUrl(sections: MassSection[]): string | null {
   return null;
 }
 
+/** Thu thập tất cả objectPath đang được tham chiếu ở các slide khác (`id !== excludeSlideId`) và các section cá nhân của user. */
+async function collectPathsReferencedElsewhere(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  excludeSlideId: string,
+): Promise<Set<string>> {
+  const referenced = new Set<string>();
+  const addUrl = (url?: string) => {
+    if (!url) return;
+    const path = extractBunnyObjectPathFromUrl(url);
+    if (path) referenced.add(path);
+  };
+  const walk = (sections: MassSection[]) => {
+    for (const sec of sections) {
+      if (sec.kind === "image") addUrl(sec.imageUrl);
+      else {
+        for (const s of sec.slides ?? []) addUrl(s.backgroundImage?.url);
+      }
+    }
+  };
+
+  const [otherSlidesRes, savedSectionsRes] = await Promise.all([
+    supabase.from("slides").select("sections").eq("created_by", userId).neq("id", excludeSlideId),
+    supabase.from("saved_sections").select("section_data").eq("created_by", userId),
+  ]);
+
+  for (const row of (otherSlidesRes.data ?? []) as Array<{ sections: MassSection[] | null }>) {
+    if (Array.isArray(row.sections)) walk(row.sections);
+  }
+  for (const row of (savedSectionsRes.data ?? []) as Array<{ section_data: MassSection | null }>) {
+    if (row.section_data) walk([row.section_data]);
+  }
+  return referenced;
+}
+
 /**
  * Lưu (tạo mới hoặc cập nhật) một bài trình chiếu Thánh lễ vào bảng `public.slides` trên Supabase.
  * Tự động chuẩn hóa dữ liệu `sections` gọn tối đa và dọn các ảnh cũ trên Bunny Storage
@@ -148,6 +184,7 @@ export async function saveMassSlide(input: {
 
   // Nếu đang cập nhật bài slide đã tồn tại -> đọc danh sách sections cũ để dọn ảnh thừa trên Bunny sau khi lưu
   let previousSections: MassSection[] = [];
+  let actuallyExists = false;
   if (input.isExisting) {
     const { data: existingRow, error: fetchError } = await supabase
       .from("slides")
@@ -167,8 +204,11 @@ export async function saveMassSlide(input: {
       return { status: "error", message: "Không thể kiểm tra bài trình chiếu cũ. Vui lòng thử lại." };
     }
 
-    if (existingRow && Array.isArray(existingRow.sections)) {
-      previousSections = existingRow.sections as MassSection[];
+    if (existingRow) {
+      actuallyExists = true;
+      if (Array.isArray(existingRow.sections)) {
+        previousSections = existingRow.sections as MassSection[];
+      }
     }
   }
 
@@ -184,7 +224,7 @@ export async function saveMassSlide(input: {
     cover_image_url: coverImageUrl,
   };
 
-  const query = input.isExisting
+  const query = actuallyExists
     ? supabase
         .from("slides")
         .update(dbPayload)
@@ -198,7 +238,6 @@ export async function saveMassSlide(input: {
           id: input.id,
           ...dbPayload,
           created_by: user.id,
-          created_by_name: user.name,
         })
         .select("*")
         .single();
@@ -209,20 +248,34 @@ export async function saveMassSlide(input: {
     if (error.code === "PGRST205" || error.code === "42P01") {
       return {
         status: "table_missing",
-        message: "Bảng slides chưa được tạo trên Supabase. Hãy chạy mục 6 trong file supabase/schema.sql.",
+        message: "Bảng slides chưa được tạo trên Supabase. Hãy chạy file supabase/schema.sql trong SQL Editor.",
       };
+    }
+    if (error.code === "23502" || error.code === "PGRST204" || error.code === "42703") {
+      console.error("[slides] Schema mismatch when saving slide:", error.code, error.message);
+      return {
+        status: "error",
+        message:
+          "Cấu trúc bảng slides trên cơ sở dữ liệu chưa đồng bộ (có thể vẫn còn cột cũ như created_by_name). Hãy chạy lại file supabase/schema.sql trong Supabase SQL Editor.",
+      };
+    }
+    if (error.code === "42501") {
+      return { status: "error", message: "Bạn không có quyền lưu bài trình chiếu này." };
     }
     console.error("[slides] Failed to save slide:", error.code, error.message);
     return { status: "error", message: "Không thể lưu bài trình chiếu. Vui lòng thử lại." };
   }
 
-  // Dọn ảnh rác trên Bunny Storage (những ảnh thuộc đúng `mass-images/{userId}/{slideId}/` đã bị gỡ khỏi bài slide)
+  // Dọn ảnh rác trên Bunny Storage (những ảnh thuộc đúng `mass-images/{userId}/{slideId}/` đã bị gỡ khỏi bài slide và KHÔNG được tái sử dụng ở slide/section khác)
   let cleanedImagesCount = 0;
   if (previousSections.length > 0) {
     const oldPaths = extractOwnedBunnyPathsFromSections(previousSections, ownerSlidePrefixes);
     const newPaths = extractOwnedBunnyPathsFromSections(normalizedSections, ownerSlidePrefixes);
-    for (const oldPath of oldPaths) {
-      if (!newPaths.has(oldPath)) {
+    const candidateRemovals = [...oldPaths].filter((p) => !newPaths.has(p));
+    if (candidateRemovals.length > 0) {
+      const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, input.id);
+      for (const oldPath of candidateRemovals) {
+        if (usedElsewhere.has(oldPath)) continue;
         const deleted = await deleteFromBunnyStorage(oldPath).catch(() => false);
         if (deleted) cleanedImagesCount += 1;
       }
@@ -231,8 +284,9 @@ export async function saveMassSlide(input: {
 
   revalidatePath("/", "layout");
   const savedRow = data as SlideFullRow;
-  const slide = mapSlideRowToMass(savedRow);
-  const summary = mapSlideRowToSummary(savedRow);
+  const displayNames = await resolveProfileDisplayNames([savedRow.created_by], [user]);
+  const slide = mapSlideRowToMass(savedRow, displayNames);
+  const summary = mapSlideRowToSummary(savedRow, displayNames);
 
   return {
     status: "success",
@@ -273,7 +327,8 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
     return { status: "error", message: "Không thể xóa bài trình chiếu. Vui lòng thử lại." };
   }
 
-  // Bước 1: Xóa sạch toàn bộ hình ảnh & thư mục của slide này trên Bunny Storage TRƯỚC khi xóa bản ghi Supabase
+  // Bước 1: Xóa các hình ảnh của slide này trên Bunny Storage TRƯỚC khi xóa bản ghi Supabase
+  // (bảo vệ an toàn: giữ lại những ảnh đang được dùng chung từ thư viện ở các slide/section khác)
   const mainSlideDir = `mass-images/${user.id}/${slideId}`;
   const legacySlideDir = `${user.id}/${slideId}`;
   const sections = existingRow && Array.isArray(existingRow.sections) ? (existingRow.sections as MassSection[]) : [];
@@ -281,8 +336,13 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
 
   let cleanedImagesCount = 0;
   if (isBunnyStorageConfigured()) {
+    const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
+    const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
+    const hasSharedInLegacyDir = [...usedElsewhere].some((p) => p.startsWith(`${legacySlideDir}/`));
+
     const failedDeletes: string[] = [];
     for (const objectPath of bunnyPaths) {
+      if (usedElsewhere.has(objectPath)) continue;
       const ok = await deleteFromBunnyStorage(objectPath).catch(() => false);
       if (ok) {
         cleanedImagesCount += 1;
@@ -291,10 +351,12 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
       }
     }
 
-    // Xóa luôn thư mục chứa ảnh của slide trên Bunny (`mass-images/{userId}/{slideId}/`) để không để lại thư mục rỗng
-    const mainDirDeleted = await deleteDirectoryFromBunnyStorage(mainSlideDir).catch(() => false);
+    // Chỉ xóa cả thư mục chứa ảnh của slide trên Bunny nếu không còn ảnh nào đang được dùng chung ở slide/section khác
+    const mainDirDeleted = hasSharedInMainDir
+      ? true
+      : await deleteDirectoryFromBunnyStorage(mainSlideDir).catch(() => false);
     const hasLegacyPaths = [...bunnyPaths].some((p) => p.startsWith(`${legacySlideDir}/`));
-    if (hasLegacyPaths) {
+    if (hasLegacyPaths && !hasSharedInLegacyDir) {
       await deleteDirectoryFromBunnyStorage(legacySlideDir).catch(() => false);
     }
 
@@ -346,7 +408,7 @@ export async function renameMassSlide(input: { id: string; title: string }): Pro
     .eq("id", input.id)
     .eq("created_by", user.id)
     .select(
-      "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_by_name, created_at, updated_at",
+      "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_at, updated_at",
     )
     .single();
 
@@ -359,7 +421,9 @@ export async function renameMassSlide(input: { id: string; title: string }): Pro
   }
 
   revalidatePath("/", "layout");
-  const summary = mapSlideRowToSummary(data as SlideSummaryRow);
+  const summaryRow = data as SlideSummaryRow;
+  const displayNames = await resolveProfileDisplayNames([summaryRow.created_by], [user]);
+  const summary = mapSlideRowToSummary(summaryRow, displayNames);
   return {
     status: "renamed",
     summary,
@@ -472,10 +536,10 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
         if (!downloaded) {
           throw new Error("Không thể sao chép hình ảnh đính kèm của bài trình chiếu.");
         }
-        const rawFileName = oldObjectPath.split("/").pop() || `${Date.now()}.jpg`;
-        const extMatch = /\.[a-zA-Z0-9]+$/.exec(rawFileName);
-        const ext = extMatch ? extMatch[0].toLowerCase() : ".jpg";
-        const newFileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}${ext}`;
+        const rawFileName = oldObjectPath.split("/").pop() || "image.jpg";
+        const extMatch = /\.([a-zA-Z0-9]+)$/.exec(rawFileName);
+        const ext = extMatch ? extMatch[1].toLowerCase() : "jpg";
+        const newFileName = buildDatedImageFileName(ext);
         const newObjectPath = `${newSlideDir}/${newFileName}`;
 
         const uploaded = await uploadToBunnyStorage({
@@ -518,7 +582,6 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
       slide_count: computeSlideCount(clonedSections),
       cover_image_url: newCoverUrl,
       created_by: user.id,
-      created_by_name: user.name,
     })
     .select("*")
     .single();
@@ -530,14 +593,22 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
     if (createdObjectPaths.length > 0) {
       await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
     }
+    if (insertError.code === "23502" || insertError.code === "PGRST204" || insertError.code === "42703") {
+      return {
+        status: "error",
+        message:
+          "Cấu trúc bảng slides chưa đồng bộ (còn cột cũ như created_by_name). Hãy chạy lại file supabase/schema.sql trong Supabase SQL Editor.",
+      };
+    }
     console.error("[slides] Failed to insert duplicated slide:", insertError.code, insertError.message);
     return { status: "error", message: "Không thể tạo bản sao bài trình chiếu. Vui lòng thử lại." };
   }
 
   revalidatePath("/", "layout");
   const savedRow = insertedData as SlideFullRow;
-  const slide = mapSlideRowToMass(savedRow);
-  const summary = mapSlideRowToSummary(savedRow);
+  const displayNames = await resolveProfileDisplayNames([savedRow.created_by], [user]);
+  const slide = mapSlideRowToMass(savedRow, displayNames);
+  const summary = mapSlideRowToSummary(savedRow, displayNames);
 
   return {
     status: "success",

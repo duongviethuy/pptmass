@@ -1,6 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { deleteFromBunnyStorage, isBunnyStorageConfigured, uploadToBunnyStorage } from "@/lib/bunny-storage";
+import {
+  buildDatedImageFileName,
+  deleteFromBunnyStorage,
+  isBunnyStorageConfigured,
+  uploadToBunnyStorage,
+} from "@/lib/bunny-storage";
 import {
   IMAGE_ALLOWED_MIME_TYPES,
   IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
@@ -55,10 +60,12 @@ export async function POST(request: NextRequest) {
       maxBytes: IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
       maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
       maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
-      allowWebpFallback: true,
+      preserveTransparency: false,
+      allowWebpFallback: false,
     });
 
-    const fileName = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}.${compressed.extension}`;
+    // Chuẩn hóa tên tệp ảnh: ddmmyyyy-{id}.jpg
+    const fileName = buildDatedImageFileName(compressed.extension);
 
     // Cấu trúc lưu trữ trên Bunny Storage (luôn nằm trong thư mục gốc `mass-images`):
     // - Slide Thánh lễ: mass-images/{userId}/{slideId}/{ten-anh}

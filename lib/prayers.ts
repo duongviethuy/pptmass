@@ -1,3 +1,4 @@
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import type { Prayer } from "@/lib/pptmass-types";
 import { createClient } from "@/lib/supabase/server";
 
@@ -6,7 +7,6 @@ export type PrayerRow = {
   title: string;
   content: string;
   created_by: string;
-  created_by_name: string;
   created_at: string;
   updated_at: string;
 };
@@ -17,7 +17,7 @@ export type ListPrayersResult = {
   error?: string;
 };
 
-export function mapPrayerRow(row: PrayerRow): Prayer {
+export function mapPrayerRow(row: PrayerRow, displayNames?: ReadonlyMap<string, string>): Prayer {
   return {
     id: row.id,
     title: row.title,
@@ -25,7 +25,7 @@ export function mapPrayerRow(row: PrayerRow): Prayer {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     createdBy: row.created_by,
-    createdByName: row.created_by_name,
+    createdByName: displayNames?.get(row.created_by),
   };
 }
 
@@ -33,6 +33,7 @@ export function mapPrayerRow(row: PrayerRow): Prayer {
 export async function listPrayers(limit = 200): Promise<ListPrayersResult> {
   "use cache: private";
 
+  const user = await getCurrentUser();
   const supabase = await createClient();
   const { data, error } = await supabase.from("prayers").select("*").order("title", { ascending: true }).limit(limit);
 
@@ -44,8 +45,14 @@ export async function listPrayers(limit = 200): Promise<ListPrayersResult> {
     return { prayers: [], tableMissing: false, error: error.message };
   }
 
+  const rows = (data ?? []) as PrayerRow[];
+  const displayNames = await resolveProfileDisplayNames(
+    rows.map((row) => row.created_by),
+    user ? [user] : undefined,
+  );
+
   return {
-    prayers: (data ?? []).map((row) => mapPrayerRow(row as PrayerRow)),
+    prayers: rows.map((row) => mapPrayerRow(row, displayNames)),
     tableMissing: false,
   };
 }

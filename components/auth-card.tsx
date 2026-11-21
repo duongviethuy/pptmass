@@ -18,6 +18,7 @@ const inputClass =
 const urlErrors: Record<string, string> = {
   auth_callback: "Liên kết xác thực không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.",
   google: "Không thể đăng nhập bằng Google. Vui lòng thử lại.",
+  account_disabled: "Tài khoản của bạn đã bị tạm khóa bởi quản trị viên. Vui lòng liên hệ để được hỗ trợ.",
 };
 
 export default function AuthCard({ mode }: { mode: AuthMode }) {

@@ -1,4 +1,4 @@
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import { extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
 import type {
   CustomSlideTheme,
@@ -21,7 +21,6 @@ export type SlideSummaryRow = {
   slide_count: number;
   cover_image_url: string | null;
   created_by: string;
-  created_by_name: string;
   created_at: string;
   updated_at: string;
 };
@@ -38,7 +37,7 @@ export type ListMySlidesResult = {
 };
 
 const SUMMARY_SELECT =
-  "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_by_name, created_at, updated_at";
+  "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_at, updated_at";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -46,7 +45,10 @@ export function isValidUuid(value: string | undefined | null): value is string {
   return Boolean(value && UUID_RE.test(value.trim()));
 }
 
-export function mapSlideRowToSummary(row: SlideSummaryRow): SavedSlideSummary {
+export function mapSlideRowToSummary(
+  row: SlideSummaryRow,
+  displayNames?: ReadonlyMap<string, string>,
+): SavedSlideSummary {
   return {
     id: row.id,
     title: row.title,
@@ -57,13 +59,13 @@ export function mapSlideRowToSummary(row: SlideSummaryRow): SavedSlideSummary {
     slideCount: typeof row.slide_count === "number" ? row.slide_count : 0,
     coverImageUrl: row.cover_image_url ?? undefined,
     createdBy: row.created_by,
-    createdByName: row.created_by_name,
+    createdByName: displayNames?.get(row.created_by) ?? "",
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export function mapSlideRowToMass(row: SlideFullRow): Mass {
+export function mapSlideRowToMass(row: SlideFullRow, displayNames?: ReadonlyMap<string, string>): Mass {
   return {
     id: row.id,
     title: row.title,
@@ -73,7 +75,7 @@ export function mapSlideRowToMass(row: SlideFullRow): Mass {
     customTheme: row.custom_theme ?? DEFAULT_CUSTOM_THEME,
     isPublic: false,
     createdBy: row.created_by,
-    createdByName: row.created_by_name,
+    createdByName: displayNames?.get(row.created_by),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     sections: Array.isArray(row.sections) ? row.sections : [],
@@ -139,8 +141,14 @@ export async function listMySlides(limit = 50): Promise<ListMySlidesResult> {
     return { slides: [], tableMissing: false, error: error.message };
   }
 
+  const rows = (data ?? []) as SlideSummaryRow[];
+  const displayNames = await resolveProfileDisplayNames(
+    rows.map((row) => row.created_by),
+    [user],
+  );
+
   return {
-    slides: (data ?? []).map((row) => mapSlideRowToSummary(row as SlideSummaryRow)),
+    slides: rows.map((row) => mapSlideRowToSummary(row, displayNames)),
     tableMissing: false,
   };
 }
@@ -174,8 +182,15 @@ export async function getMySlideById(id: string): Promise<{ slide: Mass | null; 
     return { slide: null, tableMissing: false };
   }
 
+  if (!data) {
+    return { slide: null, tableMissing: false };
+  }
+
+  const row = data as SlideFullRow;
+  const displayNames = await resolveProfileDisplayNames([row.created_by], [user]);
+
   return {
-    slide: data ? mapSlideRowToMass(data as SlideFullRow) : null,
+    slide: mapSlideRowToMass(row, displayNames),
     tableMissing: false,
   };
 }

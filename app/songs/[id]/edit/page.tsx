@@ -10,7 +10,7 @@ import { getSongByIdForEdit } from "@/lib/songs";
 
 export const metadata: Metadata = {
   title: "Chỉnh sửa bài hát | Pptmass",
-  description: "Chỉnh sửa thông tin, lời bài hát và tờ nhạc PDF trên Pptmass.",
+  description: "Chỉnh sửa thông tin, lời bài hát và sheet nhạc PDF trên Pptmass.",
 };
 
 export default function EditSongPage({ params }: { params: Promise<{ id: string }> }) {
@@ -43,7 +43,7 @@ async function EditSongLoader({ params }: { params: Promise<{ id: string }> }) {
               : "Không tìm thấy bài hát hoặc bạn không có quyền sửa"}
           </h1>
           <p className="mt-1.5 text-xs leading-5 text-slate-500">
-            Chỉ người tạo bài hát mới có quyền chỉnh sửa nội dung và tờ nhạc PDF của bài hát đó.
+            Chỉ người tạo bài hát mới có quyền chỉnh sửa nội dung và sheet nhạc PDF của bài hát đó.
           </p>
           <div className="mt-6 flex justify-center gap-2.5">
             <Link

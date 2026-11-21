@@ -235,46 +235,13 @@ async function optimizeLocalImageForExportDataUrl(file: File, existingBlobUrl?: 
       return readFileAsDataUrl(file);
     }
 
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, targetW, targetH);
     ctx.drawImage(img, 0, 0, targetW, targetH);
-
-    // Chỉ giữ PNG nếu file gốc là PNG/WebP và thực sự có điểm ảnh trong suốt
-    let keepAlpha = false;
-    if (file.type === "image/png" || file.type === "image/webp") {
-      try {
-        const pixels = ctx.getImageData(0, 0, targetW, targetH).data;
-        const step = Math.max(4, Math.floor(pixels.length / 40000) * 4);
-        for (let i = 3; i < pixels.length; i += step) {
-          if (pixels[i] < 250) {
-            keepAlpha = true;
-            break;
-          }
-        }
-      } catch {
-        keepAlpha = false;
-      }
-    }
 
     const MAX_DATA_URL_CHARS = Math.round(980 * 1024 * 1.37); // ~980KB nhị phân sau khi mã hóa base64
 
-    if (keepAlpha) {
-      const pngUrl = canvas.toDataURL("image/png");
-      if (pngUrl.length <= MAX_DATA_URL_CHARS) {
-        return pngUrl;
-      }
-      const webpAlpha = canvas.toDataURL("image/webp", 0.86);
-      if (webpAlpha.startsWith("data:image/webp") && webpAlpha.length <= MAX_DATA_URL_CHARS) {
-        return webpAlpha;
-      }
-    }
-
-    // Nền trắng khi chuyển ảnh không cần trong suốt sang JPEG nhẹ
-    if (file.type === "image/png" || file.type === "image/webp" || file.type === "image/gif") {
-      ctx.globalCompositeOperation = "destination-over";
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, targetW, targetH);
-    }
-
-    // Nén bước giảm dần chất lượng JPEG để đảm bảo luôn < 1MB mà vẫn giữ trọn độ phân giải Full HD
+    // Mặc định chuyển tất cả hình ảnh sang chuẩn JPEG nhẹ dưới 1MB ở độ phân giải Full HD
     for (const quality of [0.88, 0.8, 0.72, 0.64]) {
       const jpegUrl = canvas.toDataURL("image/jpeg", quality);
       if (jpegUrl.length <= MAX_DATA_URL_CHARS) {

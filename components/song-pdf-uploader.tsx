@@ -14,10 +14,10 @@ export function formatPdfBytes(bytes: number): string {
 function getFileNameFromUrl(url: string): string {
   try {
     const pathname = new URL(url).pathname;
-    const raw = pathname.split("/").pop() ?? "to-nhac.pdf";
+    const raw = pathname.split("/").pop() ?? "sheet-nhac.pdf";
     return decodeURIComponent(raw);
   } catch {
-    return "to-nhac.pdf";
+    return "sheet-nhac.pdf";
   }
 }
 
@@ -64,7 +64,7 @@ export function SongPdfUploader({
     if (disabled) return;
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".pdf") && file.type !== "application/pdf") {
-      onError("Vui lòng chọn đúng tệp PDF tờ nhạc (.pdf).");
+      onError("Vui lòng chọn đúng tệp sheet nhạc PDF (.pdf).");
       return;
     }
     if (file.size === 0) {
@@ -97,7 +97,7 @@ export function SongPdfUploader({
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-xs font-bold text-slate-700">
-          Tờ nhạc PDF{" "}
+          Sheet nhạc PDF{" "}
           <span className="font-normal text-slate-400">
             (tùy chọn · được lưu khi bấm {saveActionLabel})
           </span>
@@ -188,7 +188,7 @@ export function SongPdfUploader({
                 <p className="truncate text-xs font-bold text-slate-900">{getFileNameFromUrl(existingPdfUrl)}</p>
               </div>
               <p className="mt-0.5 text-[11px] text-emerald-800">
-                Tờ nhạc PDF hiện tại
+                Sheet nhạc PDF hiện tại
               </p>
             </div>
 
@@ -263,7 +263,7 @@ export function SongPdfUploader({
               <Upload className="size-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-slate-800">Bấm chọn hoặc kéo thả tệp PDF tờ nhạc vào đây</p>
+              <p className="text-xs font-bold text-slate-800">Bấm chọn hoặc kéo thả tệp sheet nhạc PDF vào đây</p>
               <p className="mt-0.5 text-[11px] text-slate-500">
                 Hỗ trợ PDF tối đa 30 trang (≤ 30MB). Tệp chỉ được tối ưu và lưu khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
               </p>

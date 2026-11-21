@@ -56,13 +56,24 @@ export async function GET(request: NextRequest) {
     }
 
     const pdfBytes = await upstream.arrayBuffer();
-    const fileName = `${buildSafeStorageSlug(row.title, "to-nhac")}.pdf`;
+    let originalName = "";
+    try {
+      const urlPath = new URL(pdfUrl).pathname;
+      const lastSeg = urlPath.split("/").pop() ?? "";
+      originalName = decodeURIComponent(lastSeg).trim();
+    } catch {
+      originalName = "";
+    }
+    const displayName = originalName.toLowerCase().endsWith(".pdf")
+      ? originalName.replace(/[\r\n"]/g, "")
+      : `${buildSafeStorageSlug(row.title, "sheet-nhac")}.pdf`;
+    const asciiFallback = `${buildSafeStorageSlug(row.title, "sheet-nhac")}.pdf`;
 
     return new NextResponse(pdfBytes, {
       status: 200,
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${fileName}"`,
+        "Content-Disposition": `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(displayName)}`,
         "Cache-Control": "no-store",
       },
     });

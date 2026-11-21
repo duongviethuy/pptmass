@@ -3,8 +3,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildSafeStorageSlug,
+  bunnyFileExists,
   deleteFromBunnyStorage,
   isBunnyStorageConfigured,
+  sanitizePreservedPdfFileName,
   uploadToBunnyStorage,
 } from "@/lib/bunny-storage";
 import { MAX_PDF_UPLOAD_BYTES, compressPdfForStorage } from "@/lib/pdf-processor";
@@ -14,7 +16,7 @@ export async function POST(request: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json(
-        { error: "Vui lòng đăng nhập trước khi tải tệp PDF tờ nhạc lên." },
+        { error: "Vui lòng đăng nhập trước khi tải tệp sheet nhạc PDF lên." },
         { status: 401 },
       );
     }
@@ -60,9 +62,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
-    const baseName = songTitle || entry.name.replace(/\.pdf$/i, "");
-    const safeSlug = buildSafeStorageSlug(baseName, "to-nhac");
-    const objectPath = `songs/pdfs/${user.id}/${Date.now()}-${safeSlug}.pdf`;
+    // Giữ nguyên tên tệp PDF gốc người dùng tải lên; nếu trùng tên tệp đã có trong thư mục user thì tự thêm hậu tố (2), (3)...
+    const fallbackSlug = buildSafeStorageSlug(songTitle, "sheet-nhac");
+    const preservedName = sanitizePreservedPdfFileName(entry.name, fallbackSlug);
+    const baseWithoutExt = preservedName.replace(/\.pdf$/i, "");
+    let finalFileName = preservedName;
+    let objectPath = `songs/pdfs/${user.id}/${finalFileName}`;
+
+    for (let suffix = 2; suffix <= 20; suffix += 1) {
+      const exists = await bunnyFileExists(objectPath);
+      if (!exists) break;
+      finalFileName = `${baseWithoutExt} (${suffix}).pdf`;
+      objectPath = `songs/pdfs/${user.id}/${finalFileName}`;
+    }
 
     const uploaded = await uploadToBunnyStorage({
       buffer: compressed.buffer,

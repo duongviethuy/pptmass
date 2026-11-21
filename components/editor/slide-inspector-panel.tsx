@@ -6,6 +6,7 @@ import {
   AlignLeft,
   CheckCircle2,
   ImagePlus,
+  Images,
   Loader2,
   Minus,
   Palette,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode, type RefObject } from "react";
 
+import { ImageLibraryModal } from "@/components/editor/image-library-modal";
 import type {
   CustomSlideTheme,
   ImageCategory,
@@ -151,6 +153,7 @@ export function SlideInspectorPanel({
   onUpdateColor,
   onApplyAllSettingsToAllSlides,
 }: SlideInspectorPanelProps) {
+  const [showImageLibrary, setShowImageLibrary] = useState(false);
   const [showCustomThemePanel, setShowCustomThemePanel] = useState(false);
   const [showCustomColorPicker, setShowCustomColorPicker] = useState(false);
 
@@ -224,7 +227,7 @@ export function SlideInspectorPanel({
               <input
                 ref={imageFileInputRef}
                 type="file"
-                accept="image/jpeg,image/png,image/webp,image/gif"
+                accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
                 disabled={readOnly || isUploadingImage}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
@@ -291,7 +294,14 @@ export function SlideInspectorPanel({
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-violet-700 disabled:opacity-60"
                   >
                     {isUploadingImage ? <Loader2 className="size-3.5 animate-spin" /> : <Upload className="size-3.5" />}
-                    {section.imageUrl ? "Đổi ảnh" : "Tải ảnh lên"}
+                    {section.imageUrl ? "Đổi từ máy" : "Tải từ máy"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowImageLibrary(true)}
+                    className="inline-flex items-center justify-center gap-1 rounded-xl border border-violet-200 bg-violet-50/70 px-3 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-100"
+                  >
+                    <Images className="size-3.5" /> Thư viện
                   </button>
                   {section.imageUrl && (
                     <button
@@ -304,6 +314,14 @@ export function SlideInspectorPanel({
                   )}
                 </div>
               )}
+
+              {showImageLibrary && (
+                <ImageLibraryModal
+                  currentImageUrl={section.imageUrl}
+                  onSelect={(url) => onChangeSection({ ...section, imageUrl: url })}
+                  onClose={() => setShowImageLibrary(false)}
+                />
+              )}
             </div>
           )
         ) : (
@@ -311,7 +329,7 @@ export function SlideInspectorPanel({
             <input
               ref={bgFileInputRef}
               type="file"
-              accept="image/jpeg,image/png,image/webp,image/gif"
+              accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
               disabled={readOnly || isUploadingImage}
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -543,7 +561,7 @@ export function SlideInspectorPanel({
                         <p className="text-xs font-bold text-slate-800 group-hover:text-violet-700">
                           {isUploadingImage ? "Đang tải ảnh nền..." : "Tải ảnh nền từ máy tính"}
                         </p>
-                        <p className="truncate text-[10px] text-slate-400">JPG, PNG, WebP, GIF · Tối đa 10MB</p>
+                        <p className="truncate text-[10px] text-slate-400">JPG, PNG, WebP, AVIF, GIF · Tối đa 15MB</p>
                       </div>
                     </button>
                   ) : (

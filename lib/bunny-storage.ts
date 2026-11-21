@@ -307,3 +307,53 @@ export function buildSafeStorageSlug(raw: string, fallback = "file"): string {
 
   return slug || fallback;
 }
+
+/**
+ * Tạo tên tệp hình ảnh chuẩn hóa theo định dạng `ddmmyyyy-{id}.{ext}` (theo múi giờ Việt Nam),
+ * VD: `21112026-7f3a9c12.jpg`.
+ */
+export function buildDatedImageFileName(ext = "jpg", date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(date);
+  const dd = parts.find((p) => p.type === "day")?.value ?? "01";
+  const mm = parts.find((p) => p.type === "month")?.value ?? "01";
+  const yyyy = parts.find((p) => p.type === "year")?.value ?? "2026";
+  const cleanExt = ext.replace(/^\.+/, "").toLowerCase() || "jpg";
+  const shortId = crypto.randomUUID().replace(/-/g, "").slice(0, 10);
+  return `${dd}${mm}${yyyy}-${shortId}.${cleanExt}`;
+}
+
+/**
+ * Giữ nguyên tên tệp PDF gốc người dùng tải lên, chỉ loại bỏ ký tự đường dẫn nguy hiểm (`/\?*#<>:|"`),
+ * bảo đảm luôn kết thúc bằng `.pdf`.
+ */
+export function sanitizePreservedPdfFileName(rawFileName: string, fallbackBase = "sheet-nhac"): string {
+  const withoutPath = rawFileName.split(/[\\/]/).pop() ?? "";
+  const cleaned = withoutPath
+    .replace(/[\u0000-\u001f<>:"/\\|?*#%]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const baseWithoutExt = cleaned.replace(/\.pdf$/i, "").trim().slice(0, 120);
+  return `${baseWithoutExt || fallbackBase}.pdf`;
+}
+
+/** Kiểm tra một đường dẫn tệp đã tồn tại trên Bunny Storage hay chưa (tránh ghi đè tệp trùng tên). */
+export async function bunnyFileExists(objectPath: string): Promise<boolean> {
+  const config = getBunnyStorageConfig();
+  if (!config) return false;
+  const encodedPath = sanitizeObjectPath(objectPath);
+  if (!encodedPath) return false;
+
+  const endpoint = `https://${config.regionHost}/${encodeURIComponent(config.storageZone)}/${encodedPath}`;
+  const response = await fetch(endpoint, {
+    method: "HEAD",
+    headers: { AccessKey: config.accessKey },
+    cache: "no-store",
+  }).catch(() => null);
+
+  return Boolean(response && response.ok);
+}

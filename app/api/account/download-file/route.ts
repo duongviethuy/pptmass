@@ -26,14 +26,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Không tìm thấy tệp trên hệ thống lưu trữ." }, { status: 404 });
     }
 
-    const rawName = objectPath.split("/").pop() || "file";
-    const safeFileName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const rawName = (objectPath.split("/").pop() || "file").replace(/[\r\n"]/g, "");
+    const safeFileName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
 
     return new NextResponse(new Uint8Array(downloaded.buffer), {
       status: 200,
       headers: {
         "Content-Type": downloaded.contentType,
-        "Content-Disposition": `attachment; filename="${safeFileName}"`,
+        "Content-Disposition": `attachment; filename="${safeFileName}"; filename*=UTF-8''${encodeURIComponent(rawName)}`,
         "Cache-Control": "no-store",
       },
     });

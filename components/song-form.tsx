@@ -24,7 +24,7 @@ import { createSong, updateSong } from "@/app/songs/actions";
 import { SongPdfUploader, formatPdfBytes } from "@/components/song-pdf-uploader";
 import { normalizeSongLyrics, normalizeSongPayload } from "@/lib/payload-normalizer";
 import type { Song, SongPart, SongPartKind } from "@/lib/pptmass-types";
-import { cn, toTitleCaseVi } from "@/lib/utils";
+import { cn, generateUuid, toTitleCaseVi } from "@/lib/utils";
 
 type PdfCompressionSummary = {
   pageCount: number;
@@ -206,7 +206,7 @@ export default function SongForm({
 
   function addPart(kind: SongPartKind) {
     setFeedback(null);
-    setParts((current) => [...current, { id: `part-${crypto.randomUUID()}`, kind, label: suggestPartLabel(current, kind), lyrics: "" }]);
+    setParts((current) => [...current, { id: `part-${generateUuid()}`, kind, label: suggestPartLabel(current, kind), lyrics: "" }]);
   }
 
   function updatePart(id: string, patch: Partial<SongPart>) {
@@ -484,7 +484,7 @@ export default function SongForm({
                       rel="noopener noreferrer"
                       className="font-bold text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
                     >
-                      Mở tờ nhạc PDF ↗
+                      Mở sheet nhạc PDF ↗
                     </a>
                   </span>
                 )}

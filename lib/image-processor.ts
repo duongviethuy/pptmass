@@ -28,7 +28,12 @@ export type CompressImageOptions = {
   maxWidth?: number;
   /** Chiều cao tối đa (mặc định 1080px - Full HD). */
   maxHeight?: number;
-  /** Cho phép nâng cao tỷ lệ nén sang WebP khi ảnh quá phức tạp vẫn giữ Full HD. Mặc định `true`. */
+  /**
+   * Giữ kênh trong suốt (PNG/WebP) nếu ảnh có alpha.
+   * Mặc định `false`: luôn chuyển đổi tất cả hình ảnh sang chuẩn `.jpg` (MozJPEG) để đồng nhất và tối ưu dung lượng.
+   */
+  preserveTransparency?: boolean;
+  /** Cho phép chuyển sang WebP khi `preserveTransparency: true` hoặc khi cần dự phòng nén cực đoan. Mặc định `false` để giữ chuẩn JPEG. */
   allowWebpFallback?: boolean;
 };
 
@@ -188,7 +193,8 @@ export async function validateAndCompressImage(
   const maxBytes = Math.max(64 * 1024, Math.round(options?.maxBytes ?? IMAGE_DEFAULT_MAX_OUTPUT_BYTES));
   const maxWidth = Math.max(320, Math.round(options?.maxWidth ?? IMAGE_FULL_HD_MAX_WIDTH));
   const maxHeight = Math.max(240, Math.round(options?.maxHeight ?? IMAGE_FULL_HD_MAX_HEIGHT));
-  const allowWebpFallback = options?.allowWebpFallback !== false;
+  const preserveTransparency = options?.preserveTransparency === true;
+  const allowWebpFallback = options?.allowWebpFallback === true;
 
   let meta: Metadata;
   try {
@@ -233,7 +239,7 @@ export async function validateAndCompressImage(
   const maybeHasAlpha = Boolean(
     meta.hasAlpha && (meta.format === "png" || meta.format === "webp" || meta.format === "gif" || meta.format === "heif"),
   );
-  const hasTransparency = maybeHasAlpha ? await detectRealTransparency(fullHdBuffer) : false;
+  const hasTransparency = preserveTransparency && maybeHasAlpha ? await detectRealTransparency(fullHdBuffer) : false;
 
   const finalize = (
     buffer: Buffer,
@@ -295,11 +301,11 @@ export async function validateAndCompressImage(
       return finalize(palettePng, "png", 85, targetWidth, targetHeight);
     }
   } else {
-    // === NHÁNH 2: ẢNH ĐỤC (ẢNH BÌA, ẢNH NỀN SLIDE, ẢNH CHỤP) ===
-    // 2a. Ưu tiên MozJPEG chất lượng cao nhất (62..90) ở đúng độ phân giải Full HD
+    // === NHÁNH 2: MẶC ĐỊNH CHUYỂN VỀ JPEG (MOZJPEG FULL HD < 1MB) ===
+    // 2a. Tìm kiếm nhị phân chất lượng MozJPEG cao nhất (55..90) ở đúng độ phân giải Full HD
     const mozJpeg = await binarySearchMaxQuality(
       (q) => encodeMozJpeg(fullHdBuffer, q, maybeHasAlpha),
-      62,
+      55,
       90,
       maxBytes,
     );
@@ -307,7 +313,7 @@ export async function validateAndCompressImage(
       return finalize(mozJpeg.buffer, "jpeg", mozJpeg.quality, targetWidth, targetHeight);
     }
 
-    // 2b. Nếu ảnh Full HD quá nhiều chi tiết khiến MozJPEG Q=62 vẫn > 1MB -> chuyển sang WebP giữ trọn Full HD
+    // 2b. Chỉ chuyển sang WebP nếu người gọi bật tường minh `allowWebpFallback: true`
     if (allowWebpFallback) {
       const webpBest = await binarySearchMaxQuality(
         (q) => encodeWebp(fullHdBuffer, q, false),
@@ -337,7 +343,7 @@ export async function validateAndCompressImage(
 
     const candidate = allowWebpFallback
       ? await binarySearchMaxQuality((q) => encodeWebp(scaled.data, q, hasTransparency), 50, 82, maxBytes)
-      : await binarySearchMaxQuality((q) => encodeMozJpeg(scaled.data, q, maybeHasAlpha), 50, 82, maxBytes);
+      : await binarySearchMaxQuality((q) => encodeMozJpeg(scaled.data, q, maybeHasAlpha), 45, 82, maxBytes);
 
     if (candidate) {
       return finalize(
@@ -350,7 +356,9 @@ export async function validateAndCompressImage(
     }
   }
 
-  // Tối thiểu tuyệt đối (không bao giờ trả về > maxBytes với ảnh thực tế)
-  const finalBuf = await encodeWebp(fullHdBuffer, 45, hasTransparency);
-  return finalize(finalBuf, "webp", 45, targetWidth, targetHeight);
+  // Tối thiểu tuyệt đối (luôn trả về định dạng mặc định JPEG nếu không bật WebP fallback)
+  const finalBuf = allowWebpFallback
+    ? await encodeWebp(fullHdBuffer, 45, hasTransparency)
+    : await encodeMozJpeg(fullHdBuffer, 42, maybeHasAlpha);
+  return finalize(finalBuf, allowWebpFallback ? "webp" : "jpeg", allowWebpFallback ? 45 : 42, targetWidth, targetHeight);
 }

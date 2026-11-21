@@ -3,7 +3,7 @@ import { Suspense } from "react";
 
 import AppHeader from "@/components/app-header";
 import PrayerManager, { type PrayerWithLabel } from "@/components/prayer-manager";
-import { getCurrentUser, isAdminUser } from "@/lib/auth";
+import { getCurrentUser, isModeratorOrAdmin } from "@/lib/auth";
 import { listPrayers } from "@/lib/prayers";
 import { formatDateTimeVi } from "@/lib/songs";
 
@@ -27,14 +27,24 @@ export default function PrayersPage() {
 
 async function PrayersSection() {
   const user = await getCurrentUser();
-  const [admin, { prayers, tableMissing }] = await Promise.all([isAdminUser(user?.id), listPrayers(200)]);
+  const [canManagePrayers, { prayers, tableMissing }] = await Promise.all([
+    isModeratorOrAdmin(user?.id),
+    listPrayers(200),
+  ]);
 
   const items: PrayerWithLabel[] = prayers.map((prayer) => ({
     ...prayer,
     updatedAtLabel: formatDateTimeVi(prayer.updatedAt),
   }));
 
-  return <PrayerManager initialPrayers={items} isAdmin={admin} currentUserId={user?.id} tableMissing={tableMissing} />;
+  return (
+    <PrayerManager
+      initialPrayers={items}
+      isAdmin={canManagePrayers}
+      currentUserId={user?.id}
+      tableMissing={tableMissing}
+    />
+  );
 }
 
 function PrayersSkeleton() {

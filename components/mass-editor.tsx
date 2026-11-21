@@ -14,6 +14,7 @@ import {
 } from "@dnd-kit/core";
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
+  AlertCircle,
   BookHeart,
   CalendarDays,
   CheckCircle2,
@@ -86,7 +87,7 @@ import {
   reflowEditableSlides,
   type SlidePreviewItem,
 } from "@/lib/slide-utils";
-import { cn } from "@/lib/utils";
+import { cn, generateUuid } from "@/lib/utils";
 
 function createInitialMass(currentUser?: CurrentUser | null, defaultDate = ""): Mass {
   return {
@@ -164,8 +165,11 @@ export default function MassEditor({
     | null
   >(null);
 
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+
+  const showSuccess = (message: string) => setNotice({ type: "success", message });
+  const showError = (message: string) => setNotice({ type: "error", message });
 
   const readOnly = false;
 
@@ -345,7 +349,7 @@ export default function MassEditor({
 
   function addSong(song: Song) {
     if (readOnly) return;
-    const id = `song-${crypto.randomUUID()}`;
+    const id = `song-${generateUuid()}`;
     const defaultStyle = { fontSize: "xlarge" as const, showTitleOnEverySlide: false };
     // Section bài hát mới bắt đầu rỗng (0 slide); khi người dùng chèn lời mới bắt đầu xuất hiện slide
     const newSection: MassSection = {
@@ -365,7 +369,7 @@ export default function MassEditor({
 
   function addPrayer(prayer: Prayer) {
     if (readOnly) return;
-    const id = `prayer-${crypto.randomUUID()}`;
+    const id = `prayer-${generateUuid()}`;
     // Mặc định hiển thị tiêu đề ở slide đầu tiên, các slide sau ẩn tiêu đề
     const defaultPrayerStyle = { fontSize: "xlarge" as const, showTitleOnEverySlide: false };
     const newSection: MassSection = {
@@ -385,7 +389,7 @@ export default function MassEditor({
 
   function addSection(kind: Exclude<SectionKind, "song" | "prayer">) {
     if (readOnly) return;
-    const id = `${kind}-${crypto.randomUUID()}`;
+    const id = `${kind}-${generateUuid()}`;
     const section: MassSection =
       kind === "image"
         ? { id, kind, title: "Ảnh bìa lễ", imageCategory: "cover", imageFit: "cover" }
@@ -430,7 +434,7 @@ export default function MassEditor({
     const sourceIndex = mass.sections.findIndex((section) => section.id === id);
     if (sourceIndex === -1) return;
     const source = mass.sections[sourceIndex];
-    const newId = `${source.kind}-${crypto.randomUUID()}`;
+    const newId = `${source.kind}-${generateUuid()}`;
     const cloned = cloneSectionWithNewId(source, newId, { keepSavedSectionId: true });
 
     setMass((current) => {
@@ -439,13 +443,13 @@ export default function MassEditor({
       return { ...current, sections: nextSections };
     });
     setSelectedId(newId);
-    setNotice(`Đã nhân đôi section "${source.title || "Chưa đặt tên"}".`);
+    showSuccess(`Đã nhân đôi section "${source.title || "Chưa đặt tên"}".`);
   }
 
   async function handleSaveSectionRow(section: MassSection) {
     if (readOnly || savingSectionId) return;
     if (!currentUser) {
-      setNotice("Vui lòng đăng nhập để lưu section vào thư viện cá nhân.");
+      showError("Vui lòng đăng nhập để lưu section vào thư viện cá nhân.");
       return;
     }
 
@@ -456,7 +460,7 @@ export default function MassEditor({
       const existingSaved = section.savedSectionId
         ? savedSections.find((item) => item.id === section.savedSectionId)
         : undefined;
-      const targetSavedId = existingSaved?.id ?? crypto.randomUUID();
+      const targetSavedId = existingSaved?.id ?? generateUuid();
 
       const uploaded = await uploadPendingImagesForSections([section], {
         slideId: targetSavedId,
@@ -485,7 +489,7 @@ export default function MassEditor({
             item.id === section.id ? { ...sectionWithImages, savedSectionId: saved.id } : item,
           ),
         }));
-        setNotice(
+        showSuccess(
           existingSaved
             ? `Đã cập nhật section đã lưu "${saved.title}".`
             : `Đã lưu section "${saved.title}" vào thư viện cá nhân của bạn.`,
@@ -493,12 +497,12 @@ export default function MassEditor({
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
         if (result.status === "table_missing" || result.status === "error") {
-          setNotice(result.message);
+          showError(result.message);
         }
       }
     } catch (error) {
       await rollbackUploadedImages(uploadedObjectPaths);
-      setNotice(error instanceof Error ? error.message : "Không thể lưu section. Vui lòng thử lại.");
+      showError(error instanceof Error ? error.message : "Không thể lưu section. Vui lòng thử lại.");
     } finally {
       setSavingSectionId(null);
     }
@@ -506,11 +510,11 @@ export default function MassEditor({
 
   function insertSavedSection(saved: SavedSection) {
     if (readOnly) return;
-    const newId = `${saved.kind}-${crypto.randomUUID()}`;
+    const newId = `${saved.kind}-${generateUuid()}`;
     const cloned = cloneSectionWithNewId(saved.sectionData, newId, { overrideSavedSectionId: saved.id });
     setMass((current) => ({ ...current, sections: [...current.sections, cloned] }));
     setSelectedId(newId);
-    setNotice(`Đã thêm section đã lưu "${saved.title}" vào Trình tự Thánh lễ.`);
+    showSuccess(`Đã thêm section đã lưu "${saved.title}" vào Trình tự Thánh lễ.`);
   }
 
   async function handleDeleteSavedSection(saved: SavedSection) {
@@ -523,9 +527,9 @@ export default function MassEditor({
           sec.savedSectionId === saved.id ? { ...sec, savedSectionId: undefined } : sec,
         ),
       }));
-      setNotice(`Đã xóa section đã lưu "${saved.title}".`);
+      showSuccess(`Đã xóa section đã lưu "${saved.title}".`);
     } else if (result.status === "error" || result.status === "table_missing") {
-      setNotice(result.message);
+      showError(result.message);
     }
   }
 
@@ -539,7 +543,7 @@ export default function MassEditor({
   async function handleSaveModalToLibrary() {
     if (!studioModal || isModalSaving) return;
     if (!currentUser) {
-      setNotice("Vui lòng đăng nhập để lưu section cá nhân.");
+      showError("Vui lòng đăng nhập để lưu section cá nhân.");
       return;
     }
 
@@ -579,17 +583,17 @@ export default function MassEditor({
           ),
         }));
 
-        setNotice(`Đã lưu thay đổi cho section "${saved.title}".`);
+        showSuccess(`Đã lưu thay đổi cho section "${saved.title}".`);
         setStudioModal(null);
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
         if (result.status === "table_missing" || result.status === "error") {
-          setNotice(result.message);
+          showError(result.message);
         }
       }
     } catch (error) {
       await rollbackUploadedImages(uploadedObjectPaths);
-      setNotice(error instanceof Error ? error.message : "Không thể cập nhật section.");
+      showError(error instanceof Error ? error.message : "Không thể cập nhật section.");
     } finally {
       setIsModalSaving(false);
     }
@@ -614,7 +618,7 @@ export default function MassEditor({
   function openPresentationModal() {
     const compiledDeck = buildPresentationDeck(mass, songLookup);
     if (compiledDeck.slides.length === 0) {
-      setNotice("Chưa có slide nào để trình chiếu.");
+      showError("Chưa có slide nào để trình chiếu.");
       return;
     }
     setNotice(null);
@@ -642,7 +646,7 @@ export default function MassEditor({
     }
 
     // Chế độ Người trình bày (2 màn hình): mở đồng bộ cửa sổ trình chiếu mới ngay trong sự kiện click để không bị chặn popup
-    const sessionId = crypto.randomUUID().slice(0, 12);
+    const sessionId = generateUuid().slice(0, 12);
     const audienceWindow = window.open(
       `/present?session=${encodeURIComponent(sessionId)}`,
       "pptmass-audience-screen",
@@ -660,18 +664,18 @@ export default function MassEditor({
   async function handleSaveSlide() {
     if (isSavingSlide) return;
     if (!currentUser) {
-      setNotice("Vui lòng đăng nhập để lưu bài trình chiếu và hình ảnh lên hệ thống.");
+      showError("Vui lòng đăng nhập để lưu bài trình chiếu và hình ảnh lên hệ thống.");
       return;
     }
     if (!mass.title.trim()) {
-      setNotice("Vui lòng nhập tên bài trình chiếu trước khi lưu.");
+      showError("Vui lòng nhập tên bài trình chiếu trước khi lưu.");
       return;
     }
 
     setIsSavingSlide(true);
     setNotice(null);
 
-    const targetSlideId = persistedSlideId ?? crypto.randomUUID();
+    const targetSlideId = persistedSlideId ?? generateUuid();
     const isExisting = Boolean(persistedSlideId);
     let uploadedObjectPaths: string[] = [];
     let replacedBlobUrls: string[] = [];
@@ -709,16 +713,16 @@ export default function MassEditor({
           window.history.replaceState(null, "", `/editor?id=${encodeURIComponent(result.slide.id)}`);
         }
 
-        setNotice(`${isExisting ? "Đã lưu thay đổi cho" : "Đã lưu"} slide "${result.slide.title}".`);
+        showSuccess(`${isExisting ? "Đã lưu thay đổi cho" : "Đã lưu"} slide "${result.slide.title}".`);
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
         if (result.status === "table_missing" || result.status === "error") {
-          setNotice(result.message);
+          showError(result.message);
         }
       }
     } catch (error) {
       await rollbackUploadedImages(uploadedObjectPaths);
-      setNotice(error instanceof Error ? error.message : "Không thể lưu bài trình chiếu. Vui lòng thử lại.");
+      showError(error instanceof Error ? error.message : "Không thể lưu bài trình chiếu. Vui lòng thử lại.");
     } finally {
       setIsSavingSlide(false);
       setSavingSlideStage(null);
@@ -738,13 +742,13 @@ export default function MassEditor({
             window.history.replaceState(null, "", "/editor");
           }
         }
-        setNotice(
+        showSuccess(
           result.cleanedImagesCount > 0
             ? `Đã xóa slide "${slide.title}" và toàn bộ ảnh đính kèm.`
             : `Đã xóa slide "${slide.title}".`,
         );
       } else if (result.status === "error" || result.status === "table_missing") {
-        setNotice(result.message);
+        showError(result.message);
       }
     } finally {
       setDeletingSlideId(null);
@@ -786,7 +790,7 @@ export default function MassEditor({
 
       if (!response.ok) {
         const errData = (await response.json().catch(() => null)) as { error?: string } | null;
-        setNotice(errData?.error ?? "Không thể xuất file PowerPoint. Vui lòng thử lại.");
+        showError(errData?.error ?? "Không thể xuất file PowerPoint. Vui lòng thử lại.");
         return;
       }
 
@@ -804,9 +808,9 @@ export default function MassEditor({
       anchor.remove();
       URL.revokeObjectURL(url);
 
-      setNotice(`Đã xuất thành công file PowerPoint "${fileName}" (${totalSlides} slide · tỉ lệ ${mass.aspectRatio})!`);
+      showSuccess(`Đã xuất thành công file PowerPoint "${fileName}" (${totalSlides} slide · tỉ lệ ${mass.aspectRatio})!`);
     } catch {
-      setNotice("Đã có lỗi xảy ra khi tải file PowerPoint. Vui lòng thử lại.");
+      showError("Đã có lỗi xảy ra khi tải file PowerPoint. Vui lòng thử lại.");
     } finally {
       setIsExporting(false);
     }
@@ -909,13 +913,34 @@ export default function MassEditor({
       </header>
 
       {notice && (
-        <div className="border-b border-emerald-200 bg-emerald-50 px-5 py-2.5 lg:px-8">
-          <div className="flex items-center justify-between gap-3 text-xs font-medium text-emerald-900">
+        <div
+          role={notice.type === "error" ? "alert" : "status"}
+          className={cn(
+            "border-b px-5 py-2.5 lg:px-8",
+            notice.type === "error"
+              ? "border-rose-200 bg-rose-50"
+              : "border-emerald-200 bg-emerald-50",
+          )}
+        >
+          <div
+            className={cn(
+              "flex items-center justify-between gap-3 text-xs font-medium",
+              notice.type === "error" ? "text-rose-900" : "text-emerald-900",
+            )}
+          >
             <span className="flex items-center gap-2">
-              <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
-              {notice}
+              {notice.type === "error" ? (
+                <AlertCircle className="size-4 shrink-0 text-rose-600" />
+              ) : (
+                <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+              )}
+              {notice.message}
             </span>
-            <button type="button" onClick={() => setNotice(null)} className="font-bold text-emerald-700 hover:underline">
+            <button
+              type="button"
+              onClick={() => setNotice(null)}
+              className={cn("font-bold hover:underline", notice.type === "error" ? "text-rose-700" : "text-emerald-700")}
+            >
               Đóng
             </button>
           </div>
@@ -1226,7 +1251,7 @@ export default function MassEditor({
                                 : sec,
                             ),
                           }));
-                          setNotice(`Đã áp dụng ảnh bìa lễ cho toàn bộ ${coverSections.length} section Ảnh bìa lễ.`);
+                          showSuccess(`Đã áp dụng ảnh bìa lễ cho toàn bộ ${coverSections.length} section Ảnh bìa lễ.`);
                         }}
                       />
                     );

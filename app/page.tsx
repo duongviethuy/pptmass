@@ -14,13 +14,14 @@ import {
   Music2,
   Plus,
   Presentation,
+  ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 
 import UserMenu, { UserMenuSkeleton } from "@/components/user-menu";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, getUserRole } from "@/lib/auth";
 import { listMySlides } from "@/lib/slides";
 import { formatDateTimeVi, listSongs } from "@/lib/songs";
 import { cn } from "@/lib/utils";
@@ -57,8 +58,8 @@ const bentoTiles: BentoTile[] = [
   {
     href: "/songs",
     title: "Thư viện bài hát",
-    description: "Tra cứu lời hát, tờ nhạc PDF và quản lý các bài hát của bạn.",
-    tag: "Lời hát & tờ nhạc PDF",
+    description: "Tra cứu lời hát, sheet nhạc PDF và quản lý các bài hát của bạn.",
+    tag: "Lời hát & sheet nhạc PDF",
     icon: Library,
     iconTone: "bg-amber-500 text-white",
     hoverBorder: "hover:border-amber-400",
@@ -94,9 +95,14 @@ export default function Home() {
             </div>
           </div>
 
-          <Suspense fallback={<UserMenuSkeleton variant="card" />}>
-            <UserMenu variant="card" />
-          </Suspense>
+          <div className="flex items-center gap-2">
+            <Suspense fallback={null}>
+              <AdminHomeButton />
+            </Suspense>
+            <Suspense fallback={<UserMenuSkeleton variant="card" />}>
+              <UserMenu variant="card" />
+            </Suspense>
+          </div>
         </div>
 
         {/* Khối Bento chính: 1 khối chữ nhật Hero lớn (6 cột × 2 hàng) + 4 ô vuông chức năng (2×2 = 6 cột) */}
@@ -196,6 +202,31 @@ export default function Home() {
 async function Greeting() {
   const user = await getCurrentUser();
   return <>Bình an của Chúa, {user?.name ?? "bạn"}!</>;
+}
+
+/** Chỉ hiển thị nút vào Trung tâm Quản trị trên màn hình chính khi tài khoản có quyền Admin hoặc Quản trị viên. */
+async function AdminHomeButton() {
+  const user = await getCurrentUser();
+  if (!user) return null;
+  const role = await getUserRole(user.id);
+  if (role !== "admin" && role !== "moderator") return null;
+
+  const isSuperAdmin = role === "admin";
+  return (
+    <Link
+      href="/admin"
+      title={isSuperAdmin ? "Mở Trung tâm Quản trị (Admin)" : "Mở trang Kiểm duyệt nội dung (Quản trị viên)"}
+      className={cn(
+        "inline-flex h-11 items-center gap-2 rounded-xl border px-3.5 text-xs font-bold shadow-2xs transition",
+        isSuperAdmin
+          ? "border-slate-800 bg-slate-900 text-amber-200 hover:bg-slate-800 hover:text-amber-100"
+          : "border-violet-200 bg-violet-50 text-violet-700 hover:border-violet-300 hover:bg-violet-100",
+      )}
+    >
+      <ShieldCheck className={cn("size-4", isSuperAdmin ? "text-amber-300" : "text-violet-600")} />
+      <span className="hidden sm:inline">{isSuperAdmin ? "Admin" : "Quản trị viên"}</span>
+    </Link>
+  );
 }
 
 function formatShortDateVi(isoDate: string): string {

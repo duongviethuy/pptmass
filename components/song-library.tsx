@@ -24,6 +24,7 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { adminModerateSong } from "@/app/admin/actions";
 import { deleteSong } from "@/app/songs/actions";
 import type { Song, SongPartKind } from "@/lib/pptmass-types";
 import { cn } from "@/lib/utils";
@@ -46,11 +47,13 @@ const PART_BADGE_CLASS: Record<SongPartKind, string> = {
 export default function SongLibrary({
   songs,
   currentUserId,
+  canModerate = false,
   tableMissing,
   initialSelectedSongId,
 }: {
   songs: SongWithLabels[];
   currentUserId?: string;
+  canModerate?: boolean;
   tableMissing?: boolean;
   initialSelectedSongId?: string;
 }) {
@@ -145,6 +148,9 @@ export default function SongLibrary({
 
   const selectedParts = selectedSong?.parts ?? [];
   const isSelectedSongMine = Boolean(selectedSong && currentUserId && selectedSong.createdBy === currentUserId);
+  const canModeratorDeleteSelected = Boolean(
+    selectedSong && canModerate && !isSelectedSongMine && selectedSong.isPublic !== false,
+  );
 
   async function executeDelete(song: SongWithLabels, downloadFirst: boolean) {
     if (deleteAction !== "idle") return;
@@ -183,22 +189,41 @@ export default function SongLibrary({
 
     setDeleteAction("deleting");
     try {
-      const result = await deleteSong(song.id);
-      if (result.status === "deleted") {
-        setSongList((prev) => prev.filter((item) => item.id !== song.id));
-        if (selectedSongId === song.id) {
-          setSelectedSongId(null);
+      const isOwner = Boolean(currentUserId && song.createdBy === currentUserId);
+      if (isOwner) {
+        const result = await deleteSong(song.id);
+        if (result.status === "deleted") {
+          setSongList((prev) => prev.filter((item) => item.id !== song.id));
+          if (selectedSongId === song.id) {
+            setSelectedSongId(null);
+          }
+          setDeleteTarget(null);
+          setNotice(
+            downloadFirst && song.pdfUrl
+              ? `Đã tải tệp PDF về máy và xóa bài hát "${song.title}" cùng tệp đính kèm.`
+              : result.pdfDeleted
+                ? `Đã xóa bài hát "${song.title}" và tệp PDF đính kèm.`
+                : `Đã xóa bài hát "${song.title}".`,
+          );
+        } else {
+          setDeleteError(result.message);
         }
-        setDeleteTarget(null);
-        setNotice(
-          downloadFirst && song.pdfUrl
-            ? `Đã tải tệp PDF về máy và xóa bài hát "${song.title}" cùng tệp đính kèm.`
-            : result.pdfDeleted
-              ? `Đã xóa bài hát "${song.title}" và tệp PDF đính kèm.`
-              : `Đã xóa bài hát "${song.title}".`,
-        );
-      } else {
-        setDeleteError(result.message);
+      } else if (canModerate) {
+        const result = await adminModerateSong({
+          songId: song.id,
+          songTitle: song.title,
+          action: "delete",
+        });
+        if (result.status === "success") {
+          setSongList((prev) => prev.filter((item) => item.id !== song.id));
+          if (selectedSongId === song.id) {
+            setSelectedSongId(null);
+          }
+          setDeleteTarget(null);
+          setNotice(result.message);
+        } else {
+          setDeleteError(result.message);
+        }
       }
     } finally {
       setDeleteAction("idle");
@@ -446,7 +471,7 @@ export default function SongLibrary({
                     >
                       {selectedSong.isPublic !== false ? <Globe className="size-3.5" /> : <Lock className="size-3.5" />}
                     </span>
-                    {isSelectedSongMine && (
+                    {isSelectedSongMine ? (
                       <>
                         <Link
                           href={`/songs/${selectedSong.id}/edit`}
@@ -467,7 +492,19 @@ export default function SongLibrary({
                           <Trash2 className="size-3.5" /> Xóa
                         </button>
                       </>
-                    )}
+                    ) : canModeratorDeleteSelected ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTarget(selectedSong);
+                        }}
+                        title="Xóa bài hát công khai (quyền Quản trị viên / Admin)"
+                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100"
+                      >
+                        <Trash2 className="size-3.5" /> Xóa (QTV)
+                      </button>
+                    ) : null}
                   </div>
                 </div>
 
@@ -482,7 +519,7 @@ export default function SongLibrary({
                   <div className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
-                        <FileText className="size-3.5 shrink-0" /> Tờ nhạc PDF
+                        <FileText className="size-3.5 shrink-0" /> Sheet nhạc PDF
                       </span>
                       <div className="flex items-center gap-1.5">
                         <a
@@ -504,7 +541,7 @@ export default function SongLibrary({
                     <iframe
                       key={selectedSong.pdfUrl}
                       src={`${selectedSong.pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
-                      title={`Tờ nhạc PDF - ${selectedSong.title}`}
+                      title={`Sheet nhạc PDF - ${selectedSong.title}`}
                       className="h-[460px] w-full bg-slate-100"
                     />
                   </div>
@@ -587,7 +624,7 @@ export default function SongLibrary({
               {deleteTarget.pdfUrl ? (
                 <>
                   <p className="text-xs leading-5 text-slate-600">
-                    Bài hát này đang đính kèm một <strong>tệp tờ nhạc PDF</strong>. Bạn muốn xử lý tệp PDF như thế nào trước khi xóa?
+                    Bài hát này đang đính kèm một <strong>tệp sheet nhạc PDF</strong>. Bạn muốn xử lý tệp PDF như thế nào trước khi xóa?
                   </p>
 
                   <div className="space-y-2">
@@ -609,7 +646,7 @@ export default function SongLibrary({
                           {deleteAction === "downloading" ? "Đang tải PDF về máy..." : "Tải PDF về máy rồi mới xóa"}
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
-                          Lưu bản sao tờ nhạc PDF về máy trước, sau đó xóa bài hát và tệp trên server.
+                          Lưu bản sao sheet nhạc PDF về máy trước, sau đó xóa bài hát và tệp trên server.
                         </p>
                       </div>
                     </button>

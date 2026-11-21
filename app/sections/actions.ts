@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import { deleteDirectoryFromBunnyStorage, deleteFromBunnyStorage } from "@/lib/bunny-storage";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { MassSection, SavedSection } from "@/lib/pptmass-types";
@@ -57,16 +57,15 @@ export async function saveNewSection(input: {
       kind: cleanSection.kind,
       section_data: explicitId ? { ...cleanSection, savedSectionId: explicitId } : cleanSection,
       created_by: user.id,
-      created_by_name: user.name,
     })
     .select("*")
     .single();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (error.code === "PGRST205" || error.code === "42P01" || error.code === "23502" || error.code === "PGRST204") {
       return {
         status: "table_missing",
-        message: "Bảng saved_sections chưa được tạo trên Supabase. Hãy chạy mục 5 trong file supabase/schema.sql.",
+        message: "Bảng saved_sections chưa được tạo hoặc chưa đồng bộ cấu trúc mới. Hãy chạy lại file supabase/schema.sql trong SQL Editor.",
       };
     }
     console.error("[saved-sections] Failed to insert saved section:", error.code, error.message);
@@ -74,7 +73,9 @@ export async function saveNewSection(input: {
   }
 
   revalidatePath("/", "layout");
-  const savedSection = mapSavedSectionRow(data as SavedSectionRow);
+  const sectionRow = data as SavedSectionRow;
+  const displayNames = await resolveProfileDisplayNames([sectionRow.created_by], [user]);
+  const savedSection = mapSavedSectionRow(sectionRow, displayNames);
   return {
     status: "success",
     savedSection,
@@ -146,7 +147,9 @@ export async function updateSavedSection(input: {
   }
 
   revalidatePath("/", "layout");
-  const savedSection = mapSavedSectionRow(data as SavedSectionRow);
+  const sectionRow = data as SavedSectionRow;
+  const displayNames = await resolveProfileDisplayNames([sectionRow.created_by], [user]);
+  const savedSection = mapSavedSectionRow(sectionRow, displayNames);
   return {
     status: "success",
     savedSection,

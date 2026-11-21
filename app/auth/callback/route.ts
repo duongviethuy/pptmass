@@ -11,8 +11,22 @@ export async function GET(request: NextRequest) {
 
   if (code) {
     const supabase = await createClient();
-    const { error } = await supabase.auth.exchangeCodeForSession(code);
-    if (!error) return NextResponse.redirect(`${origin}${safeNext}`);
+    const { data, error } = await supabase.auth.exchangeCodeForSession(code);
+    if (!error) {
+      if (data.user) {
+        const { data: profileStatus } = await supabase
+          .from("profiles")
+          .select("is_active")
+          .eq("id", data.user.id)
+          .maybeSingle();
+
+        if (profileStatus && profileStatus.is_active === false) {
+          await supabase.auth.signOut();
+          return NextResponse.redirect(`${origin}/login?error=account_disabled`);
+        }
+      }
+      return NextResponse.redirect(`${origin}${safeNext}`);
+    }
   }
 
   return NextResponse.redirect(`${origin}/login?error=auth_callback`);

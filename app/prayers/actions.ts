@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser, isAdminUser } from "@/lib/auth";
+import { getCurrentUser, isModeratorOrAdmin, resolveProfileDisplayNames } from "@/lib/auth";
 import { normalizePrayerPayload } from "@/lib/payload-normalizer";
 import type { Prayer } from "@/lib/pptmass-types";
 import { mapPrayerRow, type PrayerRow } from "@/lib/prayers";
@@ -53,11 +53,11 @@ export async function createPrayer(input: { title: string; content: string }): P
   const user = await getCurrentUser();
   if (!user) return { status: "error", message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
 
-  const admin = await isAdminUser(user.id);
-  if (!admin) {
+  const canManage = await isModeratorOrAdmin(user.id);
+  if (!canManage) {
     return {
       status: "forbidden",
-      message: "Chỉ tài khoản Admin mới có quyền thêm kinh mới. Tính năng gửi yêu cầu cho Admin sẽ được bổ sung sau.",
+      message: "Chỉ Admin hoặc Quản trị viên mới có quyền thêm kinh mới.",
     };
   }
 
@@ -68,27 +68,28 @@ export async function createPrayer(input: { title: string; content: string }): P
       title: parsed.data.title,
       content: parsed.data.content,
       created_by: user.id,
-      created_by_name: user.name,
     })
     .select("*")
     .single();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (error.code === "PGRST205" || error.code === "42P01" || error.code === "23502" || error.code === "PGRST204") {
       return {
         status: "table_missing",
-        message: "Bảng prayers chưa được tạo trên Supabase. Hãy chạy file supabase/schema.sql trong SQL Editor.",
+        message: "Bảng prayers chưa được tạo hoặc chưa đồng bộ cấu trúc mới. Hãy chạy lại file supabase/schema.sql trong SQL Editor.",
       };
     }
     if (error.code === "42501") {
-      return { status: "forbidden", message: "Tài khoản của bạn chưa được cấp quyền Admin trong bảng admin_users." };
+      return { status: "forbidden", message: "Tài khoản của bạn chưa được cấp quyền Admin trong bảng profiles." };
     }
     console.error("[prayers] Failed to create prayer:", error.code, error.message);
     return { status: "error", message: "Không thể lưu kinh mới. Vui lòng thử lại." };
   }
 
   revalidatePath("/", "layout");
-  const prayer = mapPrayerRow(data as PrayerRow);
+  const prayerRow = data as PrayerRow;
+  const displayNames = await resolveProfileDisplayNames([prayerRow.created_by], [user]);
+  const prayer = mapPrayerRow(prayerRow, displayNames);
   return { status: "success", prayer, updatedAtLabel: formatDateTimeVi(prayer.updatedAt) };
 }
 
@@ -105,9 +106,9 @@ export async function updatePrayer(input: { id: string; title: string; content: 
   const user = await getCurrentUser();
   if (!user) return { status: "error", message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
 
-  const admin = await isAdminUser(user.id);
-  if (!admin) {
-    return { status: "forbidden", message: "Chỉ tài khoản Admin mới có quyền chỉnh sửa kinh." };
+  const canManage = await isModeratorOrAdmin(user.id);
+  if (!canManage) {
+    return { status: "forbidden", message: "Chỉ Admin hoặc Quản trị viên mới có quyền chỉnh sửa kinh." };
   }
 
   const supabase = await createClient();
@@ -127,7 +128,9 @@ export async function updatePrayer(input: { id: string; title: string; content: 
   }
 
   revalidatePath("/", "layout");
-  const prayer = mapPrayerRow(data as PrayerRow);
+  const prayerRow = data as PrayerRow;
+  const displayNames = await resolveProfileDisplayNames([prayerRow.created_by], [user]);
+  const prayer = mapPrayerRow(prayerRow, displayNames);
   return { status: "success", prayer, updatedAtLabel: formatDateTimeVi(prayer.updatedAt) };
 }
 
@@ -135,9 +138,9 @@ export async function deletePrayer(id: string): Promise<PrayerActionResult> {
   const user = await getCurrentUser();
   if (!user) return { status: "error", message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
 
-  const admin = await isAdminUser(user.id);
-  if (!admin) {
-    return { status: "forbidden", message: "Chỉ tài khoản Admin mới có quyền xóa kinh." };
+  const canManage = await isModeratorOrAdmin(user.id);
+  if (!canManage) {
+    return { status: "forbidden", message: "Chỉ Admin hoặc Quản trị viên mới có quyền xóa kinh." };
   }
 
   const supabase = await createClient();

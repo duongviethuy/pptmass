@@ -24,14 +24,14 @@ import {
   uploadPendingImagesForSections,
 } from "@/lib/pending-images";
 import type { MassSection, MassThemeId, SavedSection, SlideAspectRatio, Song } from "@/lib/pptmass-types";
-import { cn } from "@/lib/utils";
+import { cn, generateUuid } from "@/lib/utils";
 
 export type SavedSectionWithLabel = SavedSection & {
   updatedAtLabel: string;
 };
 
 function createBlankSection(): MassSection {
-  const id = `draft-section-${crypto.randomUUID()}`;
+  const id = `draft-section-${generateUuid()}`;
   return {
     id,
     kind: "text",
@@ -104,7 +104,7 @@ export default function SavedSectionStudio({
 
     setFeedback(null);
     startTransition(async () => {
-      const targetId = activeSavedId ?? crypto.randomUUID();
+      const targetId = activeSavedId ?? generateUuid();
       let uploadedPaths: string[] = [];
       let replacedBlobs: string[] = [];
       let sectionWithUploadedImages = draftSection;

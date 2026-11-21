@@ -1,10 +1,10 @@
-import { isAdminUser } from "@/lib/auth";
+import type { UserRole } from "@/lib/auth";
 import {
   extractBunnyObjectPathFromUrl,
   isBunnyStorageConfigured,
   listBunnyFilesRecursive,
 } from "@/lib/bunny-storage";
-import type { MassSection } from "@/lib/pptmass-types";
+import type { MassSection, SlideAspectRatio } from "@/lib/pptmass-types";
 import { formatDateTimeVi } from "@/lib/songs";
 import { createClient } from "@/lib/supabase/server";
 
@@ -35,13 +35,38 @@ export type AccountProfileData = {
   id: string;
   email: string;
   name: string;
+  saintName: string;
+  dateOfBirth: string;
+  phone: string;
   parishName: string;
-  roleTitle: string;
+  dioceseName: string;
+  ministryRole: string;
+  bio: string;
+  defaultAspectRatio: SlideAspectRatio;
+  role: UserRole;
   isAdmin: boolean;
   emailConfirmed: boolean;
   createdAtLabel: string;
   lastSignInLabel: string;
   providerLabel: string;
+};
+
+type ProfileRow = {
+  id: string;
+  email: string;
+  display_name: string;
+  saint_name: string | null;
+  date_of_birth: string | null;
+  phone: string | null;
+  parish_name: string | null;
+  diocese_name: string | null;
+  ministry_role: string | null;
+  bio: string | null;
+  role: UserRole;
+  default_aspect_ratio: SlideAspectRatio;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
 };
 
 export type AccountStats = {
@@ -63,6 +88,7 @@ export type AccountOverviewResult = {
   stats: AccountStats;
   files: ManagedUploadedFile[];
   storageConfigured: boolean;
+  profileTableMissing: boolean;
 };
 
 function readStringMeta(meta: Record<string, unknown>, keys: string[]): string {
@@ -155,29 +181,41 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       stats: emptyStats,
       files: [],
       storageConfigured: isBunnyStorageConfigured(),
+      profileTableMissing: false,
     };
   }
 
   const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
   const email = user.email ?? "";
-  const name = readStringMeta(meta, ["display_name", "full_name", "name"]) || email.split("@")[0] || "Người dùng";
-  const parishName = readStringMeta(meta, ["parish_name"]);
-  const roleTitle = readStringMeta(meta, ["role_title"]);
+  const fallbackName = readStringMeta(meta, ["display_name", "full_name", "name"]) || email.split("@")[0] || "Thành viên";
   const providerRaw =
     typeof user.app_metadata?.provider === "string" ? user.app_metadata.provider : "email";
   const providerLabel = providerRaw === "email" ? "Email & Mật khẩu" : providerRaw.toUpperCase();
 
   const storageConfigured = isBunnyStorageConfigured();
 
-  // Tải song song: quyền admin, danh sách slide/section/bài hát của user, và tệp trên kho lưu trữ
-  const [adminFlag, slidesRes, sectionsRes, songsRes, massImages, songPdfs] = await Promise.all([
-    isAdminUser(user.id),
+  // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát của user, và tệp trên kho lưu trữ
+  const [profileRes, slidesRes, sectionsRes, songsRes, massImages, songPdfs] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
     supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
     supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
     supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
     storageConfigured ? listBunnyFilesRecursive(`mass-images/${user.id}`) : Promise.resolve([]),
     storageConfigured ? listBunnyFilesRecursive(`songs/pdfs/${user.id}`) : Promise.resolve([]),
   ]);
+
+  const profileTableMissing = Boolean(
+    profileRes.error && (profileRes.error.code === "PGRST205" || profileRes.error.code === "42P01"),
+  );
+  const profileRow = (!profileRes.error && profileRes.data ? (profileRes.data as ProfileRow) : null);
+  const role: UserRole =
+    profileRow?.is_active === false
+      ? "member"
+      : profileRow?.role === "admin"
+        ? "admin"
+        : profileRow?.role === "moderator"
+          ? "moderator"
+          : "member";
 
   const slideRows = (slidesRes.data ?? []) as Array<{ id: string; title: string; sections: MassSection[] | null }>;
   const sectionRows = (sectionsRes.data ?? []) as Array<{ id: string; title: string; section_data: MassSection | null }>;
@@ -292,18 +330,28 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
   return {
     profile: {
       id: user.id,
-      email,
-      name,
-      parishName,
-      roleTitle,
-      isAdmin: adminFlag,
+      email: profileRow?.email || email,
+      name: profileRow?.display_name || fallbackName,
+      saintName: profileRow?.saint_name ?? "",
+      dateOfBirth: profileRow?.date_of_birth ?? "",
+      phone: profileRow?.phone ?? "",
+      parishName: profileRow?.parish_name ?? readStringMeta(meta, ["parish_name"]),
+      dioceseName: profileRow?.diocese_name ?? "",
+      ministryRole: profileRow?.ministry_role ?? readStringMeta(meta, ["role_title"]),
+      bio: profileRow?.bio ?? "",
+      defaultAspectRatio: profileRow?.default_aspect_ratio === "4:3" ? "4:3" : "16:9",
+      role,
+      isAdmin: role === "admin",
       emailConfirmed: Boolean(user.email_confirmed_at),
-      createdAtLabel: user.created_at ? formatDateTimeVi(user.created_at) : "Không rõ",
+      createdAtLabel: (profileRow?.created_at || user.created_at)
+        ? formatDateTimeVi(profileRow?.created_at || user.created_at)
+        : "Không rõ",
       lastSignInLabel: user.last_sign_in_at ? formatDateTimeVi(user.last_sign_in_at) : "Vừa đăng nhập",
       providerLabel,
     },
     stats,
     files,
     storageConfigured,
+    profileTableMissing,
   };
 }

@@ -3,7 +3,7 @@ import { Suspense } from "react";
 
 import AppHeader from "@/components/app-header";
 import SongLibrary, { type SongWithLabels } from "@/components/song-library";
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, isModeratorOrAdmin } from "@/lib/auth";
 import { formatDateTimeVi, listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
@@ -38,6 +38,7 @@ async function SongLibrarySection({
     getCurrentUser(),
     listSongs(200),
   ]);
+  const canModerate = await isModeratorOrAdmin(user?.id);
   const initialSelectedSongId = typeof params.id === "string" ? params.id.trim() : undefined;
 
   const songsWithLabels: SongWithLabels[] = songs.map((song) => ({
@@ -50,6 +51,7 @@ async function SongLibrarySection({
     <SongLibrary
       songs={songsWithLabels}
       currentUserId={user?.id}
+      canModerate={canModerate}
       tableMissing={tableMissing}
       initialSelectedSongId={initialSelectedSongId}
     />

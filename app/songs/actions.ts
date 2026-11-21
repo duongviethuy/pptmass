@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser } from "@/lib/auth";
+import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import { deleteFromBunnyStorage, extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
 import { normalizeSongPayload } from "@/lib/payload-normalizer";
 import type { Song, SongPart } from "@/lib/pptmass-types";
@@ -102,19 +102,23 @@ export async function createSong(input: CreateSongInput): Promise<CreateSongResu
       topics: parsed.data.topics,
       parts: parsed.data.parts,
       created_by: user.id,
-      created_by_name: user.name,
       updated_by: user.id,
-      updated_by_name: user.name,
     })
     .select("*")
     .single();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01" || error.code === "42703" || error.code === "PGRST204") {
+    if (
+      error.code === "PGRST205" ||
+      error.code === "42P01" ||
+      error.code === "42703" ||
+      error.code === "PGRST204" ||
+      error.code === "23502"
+    ) {
       return {
         status: "table_missing",
         message:
-          "Bảng songs trên Supabase chưa có hoặc thiếu cột is_public / pdf_url. Hãy mở Supabase Dashboard -> SQL Editor và chạy lại file supabase/schema.sql trước khi lưu.",
+          "Cấu trúc bảng songs chưa đồng bộ với phiên bản mới. Hãy mở Supabase Dashboard -> SQL Editor và chạy lại file supabase/schema.sql trước khi lưu.",
       };
     }
     console.error("[songs] Failed to create song:", error.code, error.message);
@@ -123,7 +127,9 @@ export async function createSong(input: CreateSongInput): Promise<CreateSongResu
 
   revalidatePath("/", "layout");
 
-  const song = mapSongRow(data as SongRow);
+  const songRow = data as SongRow;
+  const displayNames = await resolveProfileDisplayNames([songRow.created_by, songRow.updated_by], [user]);
+  const song = mapSongRow(songRow, displayNames);
   return {
     status: "success",
     song,
@@ -189,7 +195,6 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
       topics: parsed.data.topics,
       parts: parsed.data.parts,
       updated_by: user.id,
-      updated_by_name: user.name,
     })
     .eq("id", songId)
     .eq("created_by", user.id)
@@ -223,7 +228,9 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
 
   revalidatePath("/", "layout");
 
-  const song = mapSongRow(data as SongRow);
+  const songRow = data as SongRow;
+  const displayNames = await resolveProfileDisplayNames([songRow.created_by, songRow.updated_by], [user]);
+  const song = mapSongRow(songRow, displayNames);
   return {
     status: "success",
     song,
