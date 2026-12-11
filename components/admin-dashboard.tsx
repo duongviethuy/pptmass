@@ -23,12 +23,13 @@ import {
   Mail,
   MapPin,
   Music2,
+  Pencil,
   Phone,
+  Plus,
   Presentation,
   Save,
   Search,
   Shield,
-  ShieldAlert,
   ShieldCheck,
   Trash2,
   UserCheck,
@@ -48,44 +49,41 @@ import {
   adminToggleUserActive,
   adminUpdateUserNote,
 } from "@/app/admin/actions";
-import { formatFileSize } from "@/components/account-file-manager";
+import { createPrayer, deletePrayer, updatePrayer } from "@/app/prayers/actions";
 import type {
   AdminAuditLogItem,
+  AdminPrayerItem,
   AdminPublicSongItem,
   AdminSystemStats,
   AdminUserRecord,
 } from "@/lib/admin";
+import { formatFileSize, formatIsoDateVi } from "@/lib/format";
+import { normalizePrayerPayload } from "@/lib/payload-normalizer";
 import { cn } from "@/lib/utils";
 
-type AdminTab = "users" | "moderation" | "audit";
+type AdminTab = "users" | "prayers" | "moderation" | "audit";
 type UserFilter = "all" | "member" | "moderator" | "admin" | "active" | "disabled";
 
 const AUDIT_ACTION_META: Record<string, { label: string; tone: string }> = {
   disable_user: { label: "Khóa tài khoản", tone: "bg-amber-100 text-amber-800" },
   enable_user: { label: "Mở khóa tài khoản", tone: "bg-emerald-100 text-emerald-800" },
-  send_password_reset: { label: "Gửi email reset mật khẩu", tone: "bg-sky-100 text-sky-800" },
+  send_password_reset: { label: "Gửi email đặt lại mật khẩu", tone: "bg-sky-100 text-sky-800" },
   set_password_direct: { label: "Đặt mật khẩu trực tiếp", tone: "bg-indigo-100 text-indigo-800" },
   delete_user: { label: "Xóa tài khoản", tone: "bg-rose-100 text-rose-800" },
   promote_moderator: { label: "Cấp quyền Quản trị viên", tone: "bg-violet-100 text-violet-800" },
   promote_admin: { label: "Cấp quyền Admin", tone: "bg-violet-100 text-violet-800" },
   demote_member: { label: "Gỡ quyền Quản trị viên", tone: "bg-slate-200 text-slate-700" },
   update_note: { label: "Cập nhật ghi chú", tone: "bg-slate-100 text-slate-700" },
-  hide_public_song: { label: "Ẩn bài hát công khai", tone: "bg-amber-100 text-amber-800" },
-  delete_public_song: { label: "Xóa bài hát công khai", tone: "bg-rose-100 text-rose-800" },
+  delete_public_song: { label: "Xóa bài hát", tone: "bg-rose-100 text-rose-800" },
 };
-
-function formatDateVi(isoDate: string): string {
-  if (!isoDate) return "Chưa cập nhật";
-  const [y, m, d] = isoDate.split("-");
-  if (!y || !m || !d) return isoDate;
-  return `${d}/${m}/${y}`;
-}
 
 export default function AdminDashboard({
   viewerRole,
+  initialTab,
   currentAdminId,
   currentAdminName,
   initialUsers,
+  initialPrayers,
   initialPublicSongs,
   initialAuditLogs,
   initialStats,
@@ -94,9 +92,11 @@ export default function AdminDashboard({
   serviceRoleConfigured,
 }: {
   viewerRole: "admin" | "moderator";
+  initialTab?: AdminTab;
   currentAdminId: string;
   currentAdminName: string;
   initialUsers: AdminUserRecord[];
+  initialPrayers: AdminPrayerItem[];
   initialPublicSongs: AdminPublicSongItem[];
   initialAuditLogs: AdminAuditLogItem[];
   initialStats: AdminSystemStats;
@@ -105,15 +105,26 @@ export default function AdminDashboard({
   serviceRoleConfigured: boolean;
 }) {
   const isSuperAdmin = viewerRole === "admin";
-  const [activeTab, setActiveTab] = useState<AdminTab>(isSuperAdmin ? "users" : "moderation");
+  const defaultTab: AdminTab = initialTab ?? (isSuperAdmin ? "users" : "prayers");
+  const [activeTab, setActiveTab] = useState<AdminTab>(defaultTab);
   const [users, setUsers] = useState<AdminUserRecord[]>(initialUsers);
+  const [prayers, setPrayers] = useState<AdminPrayerItem[]>(initialPrayers);
   const [publicSongs, setPublicSongs] = useState<AdminPublicSongItem[]>(initialPublicSongs);
-  const [auditLogs] = useState<AdminAuditLogItem[]>(initialAuditLogs);
+  const auditLogs = initialAuditLogs;
 
-  // Bộ lọc người dùng
+  // Quản lý kinh phụng vụ (dữ liệu soạn sẵn chỉ Admin & Quản trị viên quản lý)
+  const [prayerQuery, setPrayerQuery] = useState("");
+  const [editingPrayerId, setEditingPrayerId] = useState<string | null>(null);
+  const [prayerTitle, setPrayerTitle] = useState("");
+  const [prayerContent, setPrayerContent] = useState("");
+  const [isSavingPrayer, setIsSavingPrayer] = useState(false);
+  const [deletingPrayerId, setDeletingPrayerId] = useState<string | null>(null);
+
+  // Bộ lọc người dùng & bài hát
   const [userQuery, setUserQuery] = useState("");
   const [userFilter, setUserFilter] = useState<UserFilter>("all");
   const [songQuery, setSongQuery] = useState("");
+  const [songVisibilityFilter, setSongVisibilityFilter] = useState<"all" | "public" | "private">("all");
 
   // Thông báo toàn trang
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
@@ -132,12 +143,17 @@ export default function AdminDashboard({
   const [toggleReason, setToggleReason] = useState("");
   const [isTogglingActive, setIsTogglingActive] = useState(false);
 
-  const [quotaPreviewUser, setQuotaPreviewUser] = useState<AdminUserRecord | null>(null);
-
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
   const [deleteConfirmEmail, setDeleteConfirmEmail] = useState("");
   const [isDeletingUser, setIsDeletingUser] = useState(false);
 
+  const [roleConfirmTarget, setRoleConfirmTarget] = useState<{
+    user: AdminUserRecord;
+    nextRole: "member" | "moderator" | "admin";
+  } | null>(null);
+  const [roleAdminPassword, setRoleAdminPassword] = useState("");
+  const [showRoleAdminPassword, setShowRoleAdminPassword] = useState(false);
+  const [roleConfirmError, setRoleConfirmError] = useState<string | null>(null);
   const [roleUpdatingId, setRoleUpdatingId] = useState<string | null>(null);
 
   const [moderatingSongId, setModeratingSongId] = useState<string | null>(null);
@@ -165,9 +181,22 @@ export default function AdminDashboard({
       adminUsers,
       moderatorUsers,
       memberUsers,
-      publicSongs: publicSongs.length,
+      totalSongs: publicSongs.length,
+      publicSongs: publicSongs.filter((s) => s.isPublic).length,
+      privateSongs: publicSongs.filter((s) => !s.isPublic).length,
+      totalPrayers: prayers.length,
     };
-  }, [users, publicSongs, initialStats]);
+  }, [users, publicSongs, prayers.length, initialStats]);
+
+  const filteredPrayers = useMemo(() => {
+    const q = prayerQuery.trim().toLocaleLowerCase("vi-VN");
+    if (!q) return prayers;
+    return prayers.filter(
+      (item) =>
+        item.title.toLocaleLowerCase("vi-VN").includes(q) ||
+        item.content.toLocaleLowerCase("vi-VN").includes(q),
+    );
+  }, [prayers, prayerQuery]);
 
   const filteredUsers = useMemo(() => {
     const q = userQuery.trim().toLocaleLowerCase("vi-VN");
@@ -195,14 +224,16 @@ export default function AdminDashboard({
 
   const filteredSongs = useMemo(() => {
     const q = songQuery.trim().toLocaleLowerCase("vi-VN");
-    if (!q) return publicSongs;
-    return publicSongs.filter((song) =>
-      [song.title, song.author, song.createdByName, ...song.categories]
+    return publicSongs.filter((song) => {
+      if (songVisibilityFilter === "public" && !song.isPublic) return false;
+      if (songVisibilityFilter === "private" && song.isPublic) return false;
+      if (!q) return true;
+      return [song.title, song.author, song.createdByName, ...song.categories]
         .join(" ")
         .toLocaleLowerCase("vi-VN")
-        .includes(q),
-    );
-  }, [publicSongs, songQuery]);
+        .includes(q);
+    });
+  }, [publicSongs, songQuery, songVisibilityFilter]);
 
   function openDetailModal(user: AdminUserRecord) {
     setDetailUser(user);
@@ -330,49 +361,107 @@ export default function AdminDashboard({
     }
   }
 
-  async function handleToggleModeratorRole(user: AdminUserRecord) {
-    if (roleUpdatingId || user.id === currentAdminId || user.role === "admin") return;
-    const nextRole: "member" | "moderator" = user.role === "moderator" ? "member" : "moderator";
+  function openRoleChangeModal(user: AdminUserRecord, nextRole: "member" | "moderator" | "admin") {
+    if (roleUpdatingId || user.id === currentAdminId || user.role === nextRole) return;
+    setRoleConfirmTarget({ user, nextRole });
+    setRoleAdminPassword("");
+    setShowRoleAdminPassword(false);
+    setRoleConfirmError(null);
+  }
+
+  async function handleConfirmRoleChange() {
+    if (!roleConfirmTarget || roleUpdatingId) return;
+    const { user, nextRole } = roleConfirmTarget;
+    if (!roleAdminPassword.trim()) {
+      setRoleConfirmError("Vui lòng nhập mật khẩu tài khoản Admin để xác nhận.");
+      return;
+    }
+
     setRoleUpdatingId(user.id);
+    setRoleConfirmError(null);
     setFeedback(null);
     try {
       const result = await adminSetUserRole({
         targetUserId: user.id,
         targetEmail: user.email,
         nextRole,
+        adminPassword: roleAdminPassword,
       });
       if (result.status === "success") {
         setUsers((prev) => prev.map((u) => (u.id === user.id ? { ...u, role: nextRole } : u)));
         if (detailUser?.id === user.id) {
           setDetailUser((prev) => (prev ? { ...prev, role: nextRole } : null));
         }
+        setRoleConfirmTarget(null);
+        setRoleAdminPassword("");
+        setRoleConfirmError(null);
         setFeedback({ type: "success", message: result.message });
       } else {
-        setFeedback({ type: "error", message: result.message });
+        setRoleConfirmError(result.message);
       }
     } finally {
       setRoleUpdatingId(null);
     }
   }
 
-  async function handleHideSong(song: AdminPublicSongItem) {
-    if (moderatingSongId) return;
-    setModeratingSongId(song.id);
+  async function handleSavePrayer() {
+    if (isSavingPrayer) return;
+    const payload = normalizePrayerPayload({ title: prayerTitle, content: prayerContent });
+    if (!payload.title) {
+      setFeedback({ type: "error", message: "Vui lòng nhập tên kinh." });
+      return;
+    }
+    if (!payload.content) {
+      setFeedback({ type: "error", message: "Vui lòng nhập nội dung kinh." });
+      return;
+    }
+
+    setIsSavingPrayer(true);
     setFeedback(null);
     try {
-      const result = await adminModerateSong({
-        songId: song.id,
-        songTitle: song.title,
-        action: "set_private",
-      });
+      const result = editingPrayerId
+        ? await updatePrayer({ id: editingPrayerId, ...payload })
+        : await createPrayer(payload);
+
       if (result.status === "success") {
-        setPublicSongs((prev) => prev.filter((s) => s.id !== song.id));
-        setFeedback({ type: "success", message: result.message });
-      } else {
+        const nextItem: AdminPrayerItem = { ...result.prayer, updatedAtLabel: result.updatedAtLabel };
+        if (editingPrayerId) {
+          setPrayers((prev) => prev.map((item) => (item.id === editingPrayerId ? nextItem : item)));
+          setFeedback({ type: "success", message: `Đã cập nhật "${nextItem.title}".` });
+        } else {
+          setPrayers((prev) => [nextItem, ...prev]);
+          setFeedback({ type: "success", message: `Đã thêm "${nextItem.title}" vào kho kinh soạn sẵn.` });
+        }
+        setEditingPrayerId(null);
+        setPrayerTitle("");
+        setPrayerContent("");
+      } else if (result.status !== "deleted") {
         setFeedback({ type: "error", message: result.message });
       }
     } finally {
-      setModeratingSongId(null);
+      setIsSavingPrayer(false);
+    }
+  }
+
+  async function handleDeletePrayer(prayer: AdminPrayerItem) {
+    if (deletingPrayerId) return;
+    setDeletingPrayerId(prayer.id);
+    setFeedback(null);
+    try {
+      const result = await deletePrayer(prayer.id);
+      if (result.status === "deleted") {
+        setPrayers((prev) => prev.filter((item) => item.id !== prayer.id));
+        if (editingPrayerId === prayer.id) {
+          setEditingPrayerId(null);
+          setPrayerTitle("");
+          setPrayerContent("");
+        }
+        setFeedback({ type: "success", message: `Đã xóa kinh "${prayer.title}".` });
+      } else if (result.status !== "success") {
+        setFeedback({ type: "error", message: result.message });
+      }
+    } finally {
+      setDeletingPrayerId(null);
     }
   }
 
@@ -399,7 +488,7 @@ export default function AdminDashboard({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       {/* Đầu trang Quản trị */}
       <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -425,19 +514,13 @@ export default function AdminDashboard({
               <p className="text-xs text-slate-500">
                 {isSuperAdmin ? "Đăng nhập với quyền Admin tối cao: " : "Đăng nhập với quyền Quản trị viên: "}
                 <strong className="text-slate-700">{currentAdminName}</strong>
-                {!isSuperAdmin && " · Chỉ có quyền kiểm duyệt bài hát công khai & quản lý kinh"}
+                {!isSuperAdmin && " · Có quyền quản lý bài hát & quản lý kinh"}
               </p>
             </div>
           </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/prayers"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 shadow-2xs transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800"
-          >
-            <BookHeart className="size-3.5 text-teal-600" /> Quản lý Thư viện Kinh
-          </Link>
           <Link
             href="/songs"
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 shadow-2xs transition hover:border-amber-300 hover:bg-amber-50 hover:text-amber-800"
@@ -530,13 +613,13 @@ export default function AdminDashboard({
             <p className="mt-3 text-2xl font-extrabold text-slate-950">
               {liveStats.totalSlides + liveStats.totalSongs}
             </p>
-            <p className="text-xs font-semibold text-slate-500">Slide &amp; Bài hát toàn hệ thống</p>
+            <p className="text-xs font-semibold text-slate-500">Bài trình chiếu &amp; Bài hát</p>
             <div className="mt-2.5 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-              <span>{liveStats.totalSlides} slide</span>
+              <span>{liveStats.totalSlides} bài chiếu</span>
               <span>·</span>
               <span>{liveStats.totalSongs} bài hát</span>
               <span>·</span>
-              <span>{liveStats.totalSections} section</span>
+              <span>{liveStats.totalSections} mẫu đã lưu</span>
             </div>
           </div>
 
@@ -545,8 +628,8 @@ export default function AdminDashboard({
               <span className="flex size-9 items-center justify-center rounded-lg bg-amber-500 text-white">
                 <HardDrive className="size-4" />
               </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                <Lock className="size-2.5" /> Hạn mức: Đang khóa
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                {liveStats.totalStorageFiles} tệp
               </span>
             </div>
             <p className="mt-3 text-2xl font-extrabold text-slate-950">
@@ -554,7 +637,7 @@ export default function AdminDashboard({
             </p>
             <p className="text-xs font-semibold text-slate-500">Dung lượng lưu trữ đã dùng</p>
             <div className="mt-2.5 flex items-center gap-2 border-t border-slate-100 pt-2 text-[11px] text-slate-500">
-              <span>{liveStats.totalStorageFiles} tệp hình ảnh &amp; PDF</span>
+              <span>Hình ảnh bài trình chiếu, mẫu đã lưu &amp; bản nhạc PDF</span>
             </div>
           </div>
 
@@ -564,7 +647,7 @@ export default function AdminDashboard({
                 <Shield className="size-4" />
               </span>
               <span className="rounded-md bg-violet-50 px-2 py-0.5 text-[11px] font-bold text-violet-700">
-                {liveStats.moderatorUsers} QTV · {liveStats.adminUsers} Admin
+                {liveStats.moderatorUsers} Quản trị viên · {liveStats.adminUsers} Admin
               </span>
             </div>
             <p className="mt-3 text-2xl font-extrabold text-slate-950">{liveStats.memberUsers}</p>
@@ -576,20 +659,10 @@ export default function AdminDashboard({
         </section>
       ) : (
         <section className="mb-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-          <div className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs">
-            <div className="flex items-center gap-3">
-              <span className="flex size-10 items-center justify-center rounded-lg bg-amber-500 text-white">
-                <Globe className="size-5" />
-              </span>
-              <div>
-                <p className="text-2xl font-extrabold text-slate-950">{liveStats.publicSongs}</p>
-                <p className="text-xs font-semibold text-slate-500">Bài hát đang công khai cần kiểm duyệt</p>
-              </div>
-            </div>
-          </div>
-          <Link
-            href="/prayers"
-            className="rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs transition hover:border-teal-300"
+          <button
+            type="button"
+            onClick={() => setActiveTab("prayers")}
+            className="rounded-xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs transition hover:border-teal-300"
           >
             <div className="flex items-center gap-3">
               <span className="flex size-10 items-center justify-center rounded-lg bg-teal-600 text-white">
@@ -597,65 +670,75 @@ export default function AdminDashboard({
               </span>
               <div>
                 <p className="text-2xl font-extrabold text-slate-950">{liveStats.totalPrayers}</p>
-                <p className="text-xs font-semibold text-slate-500">Kinh phụng vụ trong thư viện (bấm để quản lý)</p>
+                <p className="text-xs font-semibold text-slate-500">Kinh soạn sẵn cho bài trình chiếu</p>
               </div>
             </div>
-          </Link>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("moderation")}
+            className="rounded-xl border border-slate-200/90 bg-white p-4 text-left shadow-2xs transition hover:border-amber-300"
+          >
+            <div className="flex items-center gap-3">
+              <span className="flex size-10 items-center justify-center rounded-lg bg-amber-500 text-white">
+                <Music2 className="size-5" />
+              </span>
+              <div>
+                <p className="text-2xl font-extrabold text-slate-950">{liveStats.totalSongs}</p>
+                <p className="text-xs font-semibold text-slate-500">Quản lý bài hát toàn hệ thống</p>
+              </div>
+            </div>
+          </button>
         </section>
       )}
 
       {/* Thanh chuyển tab chức năng quản trị */}
-      {isSuperAdmin && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-2 shadow-2xs">
-          <div role="tablist" aria-label="Phân mục quản trị" className="flex flex-wrap items-center gap-1">
-            {(
-              [
-                { id: "users", label: "Quản lý tài khoản", count: liveStats.totalUsers, icon: Users },
-                { id: "moderation", label: "Kiểm duyệt bài hát công khai", count: liveStats.publicSongs, icon: Globe },
-                { id: "audit", label: "Nhật ký quản trị", count: auditLogs.length, icon: History },
-              ] as const
-            ).map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200/90 bg-white p-2 shadow-2xs">
+        <div role="tablist" aria-label="Phân mục quản trị" className="flex flex-wrap items-center gap-1">
+          {(
+            isSuperAdmin
+              ? ([
+                  { id: "users", label: "Quản lý tài khoản", count: liveStats.totalUsers, icon: Users },
+                  { id: "prayers", label: "Quản lý Kinh", count: liveStats.totalPrayers, icon: BookHeart },
+                  { id: "moderation", label: "Quản lý bài hát", count: liveStats.totalSongs, icon: Music2 },
+                  { id: "audit", label: "Nhật ký quản trị", count: auditLogs.length, icon: History },
+                ] as const)
+              : ([
+                  { id: "prayers", label: "Quản lý Kinh", count: liveStats.totalPrayers, icon: BookHeart },
+                  { id: "moderation", label: "Quản lý bài hát", count: liveStats.totalSongs, icon: Music2 },
+                ] as const)
+          ).map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition",
+                  active
+                    ? "bg-slate-900 text-white shadow-2xs"
+                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-950",
+                )}
+              >
+                <Icon className="size-3.5" />
+                <span>{tab.label}</span>
+                <span
                   className={cn(
-                    "inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-bold transition",
-                    active
-                      ? "bg-slate-900 text-white shadow-2xs"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-950",
+                    "rounded px-1.5 py-0.5 text-[10px] font-extrabold",
+                    active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600",
                   )}
                 >
-                  <Icon className="size-3.5" />
-                  <span>{tab.label}</span>
-                  <span
-                    className={cn(
-                      "rounded px-1.5 py-0.5 text-[10px] font-extrabold",
-                      active ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600",
-                    )}
-                  >
-                    {tab.count}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Thẻ báo trạng thái tính năng Hạn mức bộ nhớ (đang khóa) */}
-          <div
-            title="Tính năng mở rộng hạn mức dung lượng lưu trữ được khóa tạm thời để sử dụng trong giai đoạn sau"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-500"
-          >
-            <Lock className="size-3.5 text-slate-400" />
-            <span>Hạn mức dung lượng bộ nhớ: Đang khóa (dùng sau)</span>
-          </div>
+                  {tab.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
       {/* TAB 1: QUẢN LÝ TÀI KHOẢN (chỉ dành cho Admin tối cao) */}
       {isSuperAdmin && activeTab === "users" && (
@@ -720,8 +803,6 @@ export default function AdminDashboard({
                     {filteredUsers.map((user) => {
                       const isSelf = user.id === currentAdminId;
                       const isManageable = user.role !== "admin" && !isSelf;
-                      const quotaBytes = user.storageQuotaMb * 1024 * 1024;
-                      const usagePct = quotaBytes > 0 ? Math.min(100, Math.round((user.usedStorageBytes / quotaBytes) * 100)) : 0;
                       const initial = user.displayName.trim().charAt(0).toUpperCase() || "?";
 
                       return (
@@ -733,7 +814,7 @@ export default function AdminDashboard({
                             <div className="flex items-start gap-2.5">
                               <span
                                 className={cn(
-                                  "flex size-9 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold",
+                                  "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-lg text-xs font-extrabold",
                                   user.role === "admin"
                                     ? "bg-slate-900 text-amber-300"
                                     : user.role === "moderator"
@@ -743,7 +824,12 @@ export default function AdminDashboard({
                                         : "bg-violet-100 text-violet-700",
                                 )}
                               >
-                                {initial}
+                                {user.avatarUrl ? (
+                                  /* eslint-disable-next-line @next/next/no-img-element */
+                                  <img src={user.avatarUrl} alt={user.displayName} className="size-full object-cover" />
+                                ) : (
+                                  initial
+                                )}
                               </span>
                               <div className="min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -768,7 +854,7 @@ export default function AdminDashboard({
                                 </div>
                                 <p className="mt-0.5 truncate text-[11px] text-slate-500">{user.email}</p>
                                 <p className="mt-0.5 text-[10px] text-slate-400">
-                                  Tạo: {user.createdAtLabel} · ĐN cuối: {user.lastSignInLabel}
+                                  Tạo: {user.createdAtLabel} · Đăng nhập cuối: {user.lastSignInLabel}
                                 </p>
                               </div>
                             </div>
@@ -789,27 +875,16 @@ export default function AdminDashboard({
 
                           <td className="px-4 py-3.5 align-top">
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold text-slate-600">
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5">{user.slidesCount} slide</span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5">{user.songsCount} bài</span>
-                              <span className="rounded bg-slate-100 px-1.5 py-0.5">{user.sectionsCount} sec</span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5">{user.slidesCount} bài chiếu</span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5">{user.songsCount} bài hát</span>
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5">{user.sectionsCount} mẫu</span>
                             </div>
-                            <div className="mt-2 max-w-[180px]">
-                              <div className="flex items-center justify-between text-[10px] text-slate-500">
-                                <span className="font-semibold text-slate-700">
-                                  {formatFileSize(user.usedStorageBytes)}
-                                </span>
-                                <span>/ {user.storageQuotaMb} MB ({user.usedFilesCount} tệp)</span>
-                              </div>
-                              <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                                <div
-                                  style={{ width: `${Math.max(user.usedStorageBytes > 0 ? 4 : 0, usagePct)}%` }}
-                                  className={cn(
-                                    "h-full rounded-full transition-all",
-                                    usagePct >= 90 ? "bg-rose-500" : usagePct >= 70 ? "bg-amber-500" : "bg-violet-600",
-                                  )}
-                                />
-                              </div>
-                            </div>
+                            <p className="mt-1.5 text-[11px] text-slate-500">
+                              <strong className="font-semibold text-slate-700">
+                                {formatFileSize(user.usedStorageBytes)}
+                              </strong>{" "}
+                              ({user.usedFilesCount} tệp)
+                            </p>
                           </td>
 
                           <td className="px-4 py-3.5 align-top">
@@ -830,13 +905,13 @@ export default function AdminDashboard({
                               <button
                                 type="button"
                                 onClick={() => openDetailModal(user)}
-                                title="Xem thông tin chi tiết, ghi chú & phân quyền QTV"
+                                title="Xem thông tin chi tiết, ghi chú và phân quyền"
                                 className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
                               >
                                 <Eye className="size-3.5" /> Chi tiết
                               </button>
 
-                              {/* Reset mật khẩu */}
+                              {/* Đặt lại mật khẩu */}
                               <button
                                 type="button"
                                 onClick={() => {
@@ -847,17 +922,7 @@ export default function AdminDashboard({
                                 title="Đặt lại mật khẩu tài khoản này"
                                 className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50/70 px-2.5 py-1.5 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100"
                               >
-                                <KeyRound className="size-3.5" /> Reset MK
-                              </button>
-
-                              {/* Mở hạn mức dung lượng (ĐANG KHÓA cho sau này) */}
-                              <button
-                                type="button"
-                                onClick={() => setQuotaPreviewUser(user)}
-                                title="Mở hạn mức dung lượng lưu trữ (Đang tạm khóa để dùng sau)"
-                                className="inline-flex items-center gap-1 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-2 py-1.5 text-[11px] font-semibold text-slate-500 transition hover:border-slate-400 hover:bg-slate-100"
-                              >
-                                <Lock className="size-3" /> Hạn mức
+                                <KeyRound className="size-3.5" /> Đặt lại MK
                               </button>
 
                               {/* Tạm khóa / Mở khóa (áp dụng cho Thành viên & Quản trị viên, không tác động Admin) */}
@@ -909,33 +974,203 @@ export default function AdminDashboard({
         </section>
       )}
 
-      {/* TAB 2: KIỂM DUYỆT BÀI HÁT CÔNG KHAI */}
+      {/* TAB 2: QUẢN LÝ KHO KINH SOẠN SẴN (Admin & Quản trị viên) */}
+      {activeTab === "prayers" && (
+        <section className="grid items-start gap-5 lg:grid-cols-[380px_minmax(0,1fr)]">
+          {/* Form thêm / sửa kinh */}
+          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900">
+                {editingPrayerId ? "Chỉnh sửa kinh" : "Thêm kinh soạn sẵn"}
+              </h2>
+              {editingPrayerId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingPrayerId(null);
+                    setPrayerTitle("");
+                    setPrayerContent("");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="size-3" /> Hủy sửa
+                </button>
+              )}
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Kinh được thêm tại đây sẽ xuất hiện sẵn trong trang Soạn bài trình chiếu để mọi người chèn nhanh.
+            </p>
+
+            <div className="mt-4 space-y-3.5 text-xs">
+              <label className="block font-bold text-slate-700">
+                Tên kinh <span className="text-rose-500">*</span>
+                <input
+                  value={prayerTitle}
+                  onChange={(event) => setPrayerTitle(event.target.value)}
+                  placeholder="Ví dụ: KINH LẠY CHA"
+                  maxLength={160}
+                  className="mt-1.5 w-full rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs font-normal outline-none focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
+                />
+              </label>
+
+              <label className="block font-bold text-slate-700">
+                Nội dung kinh <span className="text-rose-500">*</span>
+                <textarea
+                  rows={8}
+                  value={prayerContent}
+                  onChange={(event) => setPrayerContent(event.target.value)}
+                  placeholder={"Nhập nội dung kinh...\nĐể một dòng trống nếu muốn chủ động ngắt sang slide mới."}
+                  maxLength={10000}
+                  className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs font-normal leading-relaxed outline-none focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
+                />
+              </label>
+
+              <button
+                type="button"
+                disabled={isSavingPrayer}
+                onClick={() => void handleSavePrayer()}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-violet-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-violet-700 disabled:opacity-60"
+              >
+                {isSavingPrayer ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : editingPrayerId ? (
+                  <Save className="size-3.5" />
+                ) : (
+                  <Plus className="size-3.5" />
+                )}
+                {isSavingPrayer ? "Đang lưu..." : editingPrayerId ? "Lưu cập nhật" : "Thêm kinh mới"}
+              </button>
+            </div>
+          </div>
+
+          {/* Danh sách kinh đã soạn sẵn */}
+          <div className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">Kho kinh soạn sẵn ({filteredPrayers.length})</h2>
+                <p className="mt-0.5 text-xs text-slate-500">Chỉ Admin và Quản trị viên có quyền thêm, sửa hoặc xóa.</p>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute top-2.5 left-3 size-3.5 text-slate-400" />
+                <input
+                  value={prayerQuery}
+                  onChange={(event) => setPrayerQuery(event.target.value)}
+                  placeholder="Tìm tên kinh hoặc nội dung..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pr-3 pl-8 text-xs outline-none focus:border-violet-400 focus:bg-white"
+                />
+              </div>
+            </div>
+
+            {filteredPrayers.length === 0 ? (
+              <div className="mt-5 rounded-xl border border-dashed border-slate-200 px-6 py-12 text-center text-xs text-slate-500">
+                {prayers.length === 0 ? "Chưa có kinh nào được thêm." : "Không tìm thấy kinh phù hợp với từ khóa."}
+              </div>
+            ) : (
+              <div className="mt-4 space-y-2.5">
+                {filteredPrayers.map((prayer) => (
+                  <article
+                    key={prayer.id}
+                    className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-3.5 transition hover:border-violet-200 hover:bg-white"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-bold text-slate-900">{prayer.title}</h3>
+                        <p className="mt-0.5 text-[11px] text-slate-400">
+                          Tạo bởi: {prayer.createdByName || "Quản trị viên"} · Cập nhật: {prayer.updatedAtLabel}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPrayerId(prayer.id);
+                            setPrayerTitle(prayer.title);
+                            setPrayerContent(prayer.content);
+                          }}
+                          title="Chỉnh sửa kinh"
+                          aria-label={`Sửa ${prayer.title}`}
+                          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-violet-50 hover:text-violet-700"
+                        >
+                          <Pencil className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deletingPrayerId === prayer.id}
+                          onClick={() => void handleDeletePrayer(prayer)}
+                          title="Xóa kinh"
+                          aria-label={`Xóa ${prayer.title}`}
+                          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"
+                        >
+                          {deletingPrayerId === prayer.id ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="size-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    <p className="mt-2 whitespace-pre-line text-xs leading-6 text-slate-700">{prayer.content}</p>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: QUẢN LÝ BÀI HÁT TOÀN HỆ THỐNG (CÔNG KHAI & RIÊNG TƯ) */}
       {activeTab === "moderation" && (
         <section className="space-y-4">
-          <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">
-                Bài hát đang công khai trên toàn hệ thống ({filteredSongs.length})
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">
-                Quản trị viên có thể chuyển bài hát chưa chuẩn về chế độ riêng tư hoặc gỡ bỏ bài hát vi phạm.
-              </p>
+          <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-white p-4 shadow-2xs">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900">
+                  Quản lý bài hát toàn hệ thống ({filteredSongs.length})
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Quản trị viên và Admin có thể xem toàn bộ bài hát (kể cả bài riêng tư) hoặc xóa bài hát vi phạm. Chỉ người tạo mới có quyền chỉnh chế độ riêng tư.
+                </p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-slate-400" />
+                <input
+                  value={songQuery}
+                  onChange={(event) => setSongQuery(event.target.value)}
+                  placeholder="Tìm tên bài hát, tác giả, người đăng..."
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-9 text-xs outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
+                />
+              </div>
             </div>
-            <div className="relative w-full sm:w-72">
-              <Search className="pointer-events-none absolute top-2.5 left-3 size-4 text-slate-400" />
-              <input
-                value={songQuery}
-                onChange={(event) => setSongQuery(event.target.value)}
-                placeholder="Tìm tên bài hát, tác giả, người đăng..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-2 pr-3 pl-9 text-xs outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
-              />
+
+            <div className="inline-flex w-fit flex-wrap items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-100/80 p-1">
+              {(
+                [
+                  { id: "all", label: `Tất cả (${liveStats.totalSongs})` },
+                  { id: "public", label: `Công khai (${liveStats.publicSongs})` },
+                  { id: "private", label: `Riêng tư (${liveStats.privateSongs})` },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSongVisibilityFilter(item.id)}
+                  className={cn(
+                    "rounded-md px-2.5 py-1 text-xs font-semibold transition",
+                    songVisibilityFilter === item.id
+                      ? "bg-white text-violet-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900",
+                  )}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           </div>
 
           <div className="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
             {filteredSongs.length === 0 ? (
               <div className="px-6 py-14 text-center text-xs text-slate-500">
-                Không có bài hát công khai nào phù hợp.
+                Không có bài hát nào phù hợp.
               </div>
             ) : (
               <div className="divide-y divide-slate-100">
@@ -954,6 +1189,15 @@ export default function AdminDashboard({
                           >
                             {song.title}
                           </Link>
+                          {song.isPublic ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                              <Globe className="size-2.5" /> Công khai
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                              <Lock className="size-2.5" /> Riêng tư
+                            </span>
+                          )}
                           {song.hasPdf && (
                             <span className="inline-flex items-center gap-0.5 rounded bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
                               <FileText className="size-2.5" /> PDF
@@ -985,19 +1229,10 @@ export default function AdminDashboard({
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => void handleHideSong(song)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
-                        >
-                          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Lock className="size-3.5" />}
-                          Ẩn riêng tư
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
                           onClick={() => setDeleteSongTarget(song)}
                           className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
                         >
-                          <Trash2 className="size-3.5" /> Xóa
+                          {busy ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />} Xóa
                         </button>
                       </div>
                     </div>
@@ -1013,9 +1248,9 @@ export default function AdminDashboard({
       {isSuperAdmin && activeTab === "audit" && (
         <section className="rounded-xl border border-slate-200/90 bg-white p-5 shadow-2xs">
           <div className="mb-4 border-b border-slate-100 pb-3">
-            <h2 className="text-sm font-bold text-slate-900">Nhật ký thao tác Quản trị viên (60 gần nhất)</h2>
+            <h2 className="text-sm font-bold text-slate-900">Nhật ký quản trị (60 thao tác gần nhất)</h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Tự động ghi lại các thay đổi trạng thái tài khoản, khôi phục mật khẩu, phân quyền và kiểm duyệt nội dung.
+              Tự động ghi lại các thay đổi trạng thái tài khoản, đặt lại mật khẩu, phân quyền và kiểm duyệt nội dung.
             </p>
           </div>
 
@@ -1056,7 +1291,7 @@ export default function AdminDashboard({
         </section>
       )}
 
-      {/* MODAL 1: CHI TIẾT TÀI KHOẢN + GHI CHÚ + QUYỀN + HẠN MỨC (KHÓA) */}
+      {/* MODAL 1: CHI TIẾT TÀI KHOẢN + GHI CHÚ + QUYỀN */}
       {detailUser && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
@@ -1070,8 +1305,13 @@ export default function AdminDashboard({
           <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-3">
-                <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-violet-600 text-base font-extrabold text-white">
-                  {detailUser.displayName.trim().charAt(0).toUpperCase() || "?"}
+                <span className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-violet-600 text-base font-extrabold text-white">
+                  {detailUser.avatarUrl ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img src={detailUser.avatarUrl} alt={detailUser.displayName} className="size-full object-cover" />
+                  ) : (
+                    detailUser.displayName.trim().charAt(0).toUpperCase() || "?"
+                  )}
                 </span>
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1121,7 +1361,7 @@ export default function AdminDashboard({
               <div className="grid gap-2.5 sm:grid-cols-2">
                 <InfoRow icon={Mail} label="Email" value={detailUser.email} />
                 <InfoRow icon={Phone} label="Số điện thoại" value={detailUser.phone || "Chưa cập nhật"} />
-                <InfoRow icon={CalendarDays} label="Ngày sinh" value={formatDateVi(detailUser.dateOfBirth)} />
+                <InfoRow icon={CalendarDays} label="Ngày sinh" value={formatIsoDateVi(detailUser.dateOfBirth, "Chưa cập nhật")} />
                 <InfoRow icon={Building2} label="Giáo xứ / Cộng đoàn" value={detailUser.parishName || "Chưa cập nhật"} />
                 <InfoRow icon={MapPin} label="Giáo phận" value={detailUser.dioceseName || "Chưa cập nhật"} />
                 <InfoRow icon={UserCog} label="Ban ngành / Vai trò" value={detailUser.ministryRole || "Chưa cập nhật"} />
@@ -1141,7 +1381,7 @@ export default function AdminDashboard({
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-center">
                   <Presentation className="mx-auto size-4 text-violet-600" />
                   <p className="mt-1 text-base font-extrabold text-slate-900">{detailUser.slidesCount}</p>
-                  <p className="text-[10px] font-semibold text-slate-500">Slide</p>
+                  <p className="text-[10px] font-semibold text-slate-500">Bài trình chiếu</p>
                 </div>
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-center">
                   <Music2 className="mx-auto size-4 text-amber-600" />
@@ -1151,7 +1391,7 @@ export default function AdminDashboard({
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-center">
                   <Layers className="mx-auto size-4 text-sky-600" />
                   <p className="mt-1 text-base font-extrabold text-slate-900">{detailUser.sectionsCount}</p>
-                  <p className="text-[10px] font-semibold text-slate-500">Section</p>
+                  <p className="text-[10px] font-semibold text-slate-500">Mẫu đã lưu</p>
                 </div>
                 <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3 text-center">
                   <HardDrive className="mx-auto size-4 text-emerald-600" />
@@ -1162,39 +1402,10 @@ export default function AdminDashboard({
                 </div>
               </div>
 
-              {/* Hạn mức bộ nhớ (ĐANG TẠM KHÓA) */}
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/80 p-3.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 font-bold text-slate-700">
-                    <Lock className="size-3.5 text-slate-500" /> Hạn mức dung lượng bộ nhớ
-                  </span>
-                  <span className="rounded bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">
-                    Tạm khóa — Dùng cho giai đoạn sau
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-500">
-                  Mức mặc định hiện tại: <strong>{detailUser.storageQuotaMb} MB</strong> (đang dùng{" "}
-                  <strong>{formatFileSize(detailUser.usedStorageBytes)}</strong>). Chức năng mở rộng/giới hạn dung lượng
-                  từng tài khoản sẽ được mở khóa ở phiên bản sau.
-                </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 opacity-60">
-                  {["500 MB", "1 GB", "2 GB", "5 GB"].map((tier) => (
-                    <button
-                      key={tier}
-                      type="button"
-                      disabled
-                      className="cursor-not-allowed rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-500"
-                    >
-                      {tier}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
               {/* Ghi chú nội bộ của Admin */}
               <div className="rounded-xl border border-slate-200 bg-white p-3.5">
                 <label htmlFor="admin-user-note" className="block font-bold text-slate-800">
-                  Ghi chú nội bộ của Quản trị viên (chỉ Admin nhìn thấy)
+                  Ghi chú nội bộ (chỉ Admin nhìn thấy)
                 </label>
                 <textarea
                   id="admin-user-note"
@@ -1205,43 +1416,84 @@ export default function AdminDashboard({
                   placeholder="Ví dụ: Trưởng ban truyền thông giáo xứ, lý do tạm khóa hoặc ghi chú hỗ trợ..."
                   className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-xs outline-none focus:border-violet-400 focus:bg-white"
                 />
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  {detailUser.role === "admin" ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-                      <ShieldCheck className="size-3.5 text-amber-600" />
-                      Tài khoản Admin được bảo vệ cấp cơ sở dữ liệu
-                    </span>
-                  ) : (
+                <div className="mt-3 space-y-3 border-t border-slate-100 pt-3">
+                  {/* Phân quyền tài khoản (yêu cầu nhập mật khẩu Admin mỗi khi thay đổi) */}
+                  <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-bold text-slate-800">Phân quyền tài khoản</p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">
+                          {detailUser.id === currentAdminId
+                            ? "Không thể tự thay đổi vai trò của tài khoản đang đăng nhập."
+                            : "Mỗi lần cấp hoặc thay đổi quyền đều yêu cầu xác nhận mật khẩu tài khoản Admin."}
+                        </p>
+                      </div>
+                    </div>
+
+                    {detailUser.id !== currentAdminId && (
+                      <div className="mt-2.5 grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { value: "member" as const, label: "Thành viên", desc: "Tài khoản thường" },
+                            { value: "moderator" as const, label: "Quản trị viên", desc: "Kiểm duyệt nội dung" },
+                            { value: "admin" as const, label: "Admin", desc: "Toàn quyền hệ thống" },
+                          ]
+                        ).map((roleOpt) => {
+                          const isCurrent = detailUser.role === roleOpt.value;
+                          return (
+                            <button
+                              key={roleOpt.value}
+                              type="button"
+                              disabled={isCurrent || roleUpdatingId === detailUser.id}
+                              onClick={() => openRoleChangeModal(detailUser, roleOpt.value)}
+                              className={cn(
+                                "flex flex-col items-start rounded-xl border px-2.5 py-2 text-left transition",
+                                isCurrent
+                                  ? roleOpt.value === "admin"
+                                    ? "border-slate-900 bg-slate-900 text-amber-300"
+                                    : roleOpt.value === "moderator"
+                                      ? "border-indigo-600 bg-indigo-50 text-indigo-900"
+                                      : "border-violet-600 bg-violet-50 text-violet-900"
+                                  : "border-slate-200 bg-white text-slate-700 hover:border-violet-300 hover:bg-violet-50/50",
+                                !isCurrent && "cursor-pointer",
+                              )}
+                            >
+                              <span className="flex items-center gap-1 text-[11px] font-extrabold">
+                                {roleOpt.value === "admin" ? (
+                                  <ShieldCheck className="size-3.5 shrink-0" />
+                                ) : roleOpt.value === "moderator" ? (
+                                  <Shield className="size-3.5 shrink-0" />
+                                ) : (
+                                  <Users className="size-3.5 shrink-0" />
+                                )}
+                                {roleOpt.label}
+                              </span>
+                              <span
+                                className={cn(
+                                  "mt-0.5 text-[10px]",
+                                  isCurrent && roleOpt.value === "admin" ? "text-amber-200/80" : "text-slate-400",
+                                )}
+                              >
+                                {isCurrent ? "Đang giữ quyền" : roleOpt.desc}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex justify-end">
                     <button
                       type="button"
-                      disabled={roleUpdatingId === detailUser.id}
-                      onClick={() => void handleToggleModeratorRole(detailUser)}
-                      title="Quản trị viên có quyền kiểm duyệt/xóa bài hát công khai & quản lý kinh, nhưng không có bất kỳ quyền nào trên tài khoản khác"
-                      className={cn(
-                        "inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-bold transition disabled:opacity-50",
-                        detailUser.role === "moderator"
-                          ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
-                          : "border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100",
-                      )}
+                      disabled={isSavingNote}
+                      onClick={() => void handleSaveNote()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-violet-700 disabled:opacity-60"
                     >
-                      {roleUpdatingId === detailUser.id ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : (
-                        <Shield className="size-3.5" />
-                      )}
-                      {detailUser.role === "moderator" ? "Gỡ quyền Quản trị viên" : "Cấp quyền Quản trị viên (QTV)"}
+                      {isSavingNote ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+                      Lưu ghi chú
                     </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isSavingNote}
-                    onClick={() => void handleSaveNote()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-violet-700 disabled:opacity-60"
-                  >
-                    {isSavingNote ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-                    Lưu ghi chú
-                  </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1402,7 +1654,7 @@ export default function AdminDashboard({
             <div className="space-y-4 p-5 text-xs">
               <p className="leading-5 text-slate-600">
                 {toggleTarget.isActive
-                  ? "Khi tạm khóa, tài khoản này sẽ lập tức bị đăng xuất và không thể đăng nhập lại cho tới khi Quản trị viên mở khóa. Dữ liệu và tệp tin của tài khoản vẫn được giữ nguyên."
+                  ? "Khi tạm khóa, tài khoản này sẽ lập tức bị đăng xuất và không thể đăng nhập lại cho tới khi Admin mở khóa. Dữ liệu và tệp tin của tài khoản vẫn được giữ nguyên."
                   : "Tài khoản này sẽ được phép đăng nhập và sử dụng bình thường trở lại."}
               </p>
 
@@ -1444,101 +1696,7 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* MODAL 4: MỞ HẠN MỨC DUNG LƯỢNG BỘ NHỚ (ĐANG KHÓA THEO YÊU CẦU) */}
-      {quotaPreviewUser && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Hạn mức dung lượng lưu trữ"
-          onClick={(event) => {
-            if (event.target === event.currentTarget) setQuotaPreviewUser(null);
-          }}
-        >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
-              <div className="flex items-center gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600">
-                  <Lock className="size-5" />
-                </span>
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900">Mở hạn mức dung lượng bộ nhớ</h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    {quotaPreviewUser.displayName} ({quotaPreviewUser.email})
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setQuotaPreviewUser(null)}
-                aria-label="Đóng"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 p-5 text-xs">
-              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-900">
-                <ShieldAlert className="mt-0.5 size-4 shrink-0 text-amber-600" />
-                <div>
-                  <p className="font-bold">Tính năng đang được tạm khóa</p>
-                  <p className="mt-0.5 leading-5 text-amber-800">
-                    Cơ sở dữ liệu (cột <code>storage_quota_mb</code>) và giao diện quản trị đã được chuẩn bị sẵn sàng
-                    nhưng tạm khóa thao tác theo cấu hình hiện tại để kích hoạt cho giai đoạn sau.
-                  </p>
-                </div>
-              </div>
-
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-600">Dung lượng đang sử dụng</span>
-                  <span className="font-bold text-slate-900">
-                    {formatFileSize(quotaPreviewUser.usedStorageBytes)} / {quotaPreviewUser.storageQuotaMb} MB
-                  </span>
-                </div>
-                <p className="mt-1 text-[11px] text-slate-400">
-                  Tổng số tệp hiện có: {quotaPreviewUser.usedFilesCount} tệp (hình ảnh slide, section &amp; sheet nhạc PDF).
-                </p>
-              </div>
-
-              <div className="space-y-2 opacity-55">
-                <span className="block font-bold text-slate-600">Các gói hạn mức dự kiến (Đang khóa)</span>
-                <div className="grid grid-cols-2 gap-2">
-                  {[
-                    { label: "500 MB (Mặc định)", desc: "Tài khoản chuẩn" },
-                    { label: "1 GB", desc: "Giáo xứ vừa" },
-                    { label: "2 GB", desc: "Giáo xứ lớn" },
-                    { label: "5 GB", desc: "Mở rộng đặc biệt" },
-                  ].map((tier) => (
-                    <button
-                      key={tier.label}
-                      type="button"
-                      disabled
-                      className="cursor-not-allowed rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-left"
-                    >
-                      <p className="font-bold text-slate-700">{tier.label}</p>
-                      <p className="text-[10px] text-slate-400">{tier.desc}</p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => setQuotaPreviewUser(null)}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-bold text-white hover:bg-slate-800"
-                >
-                  Đóng
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 5: XÓA VĨNH VIỄN TÀI KHOẢN */}
+      {/* MODAL 4: XÓA VĨNH VIỄN TÀI KHOẢN */}
       {deleteTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
@@ -1574,9 +1732,9 @@ export default function AdminDashboard({
             <div className="space-y-4 p-5 text-xs">
               <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 leading-5 text-rose-900">
                 Thao tác này sẽ <strong>xóa vĩnh viễn</strong> tài khoản <strong>{deleteTarget.displayName}</strong> cùng
-                toàn bộ {deleteTarget.slidesCount} slide, {deleteTarget.songsCount} bài hát, {deleteTarget.sectionsCount}{" "}
-                section và {deleteTarget.usedFilesCount} tệp tin ({formatFileSize(deleteTarget.usedStorageBytes)}).{" "}
-                <strong>Không thể hoàn tác.</strong>
+                toàn bộ {deleteTarget.slidesCount} bài trình chiếu, {deleteTarget.songsCount} bài hát,{" "}
+                {deleteTarget.sectionsCount} mẫu đã lưu và {deleteTarget.usedFilesCount} tệp tin (
+                {formatFileSize(deleteTarget.usedStorageBytes)}). <strong>Không thể hoàn tác.</strong>
               </div>
 
               <label className="block font-bold text-slate-700">
@@ -1617,26 +1775,166 @@ export default function AdminDashboard({
         </div>
       )}
 
-      {/* MODAL 6: XÁC NHẬN XÓA BÀI HÁT CÔNG KHAI */}
+      {/* MODAL 5: XÁC NHẬN PHÂN QUYỀN (BẮT BUỘC NHẬP MẬT KHẨU ADMIN) */}
+      {roleConfirmTarget && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận phân quyền tài khoản"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !roleUpdatingId) {
+              setRoleConfirmTarget(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span
+                  className={cn(
+                    "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                    roleConfirmTarget.nextRole === "admin"
+                      ? "bg-slate-900 text-amber-300"
+                      : roleConfirmTarget.nextRole === "moderator"
+                        ? "bg-indigo-100 text-indigo-700"
+                        : "bg-slate-100 text-slate-700",
+                  )}
+                >
+                  {roleConfirmTarget.nextRole === "admin" ? (
+                    <ShieldCheck className="size-5" />
+                  ) : (
+                    <Shield className="size-5" />
+                  )}
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    {roleConfirmTarget.nextRole === "admin"
+                      ? "Xác nhận cấp quyền Admin"
+                      : roleConfirmTarget.nextRole === "moderator"
+                        ? "Xác nhận cấp quyền Quản trị viên"
+                        : "Xác nhận chuyển về Thành viên"}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {roleConfirmTarget.user.displayName} ({roleConfirmTarget.user.email})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(roleUpdatingId)}
+                onClick={() => setRoleConfirmTarget(null)}
+                aria-label="Đóng"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleConfirmRoleChange();
+              }}
+              className="space-y-4 p-5 text-xs"
+            >
+              {roleConfirmTarget.nextRole === "admin" ? (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 leading-5 text-amber-950">
+                  <strong>Lưu ý quan trọng:</strong> Tài khoản này sẽ có <strong>toàn quyền Admin</strong> (quản lý tất cả
+                  tài khoản, phân quyền, kiểm duyệt nội dung và xem nhật ký hệ thống).
+                </div>
+              ) : (
+                <p className="leading-5 text-slate-600">
+                  {roleConfirmTarget.nextRole === "moderator"
+                    ? "Tài khoản này sẽ có quyền Quản trị viên (kiểm duyệt/xóa bài hát công khai và quản lý kho kinh phụng vụ)."
+                    : "Tài khoản này sẽ được chuyển về quyền Thành viên thường."}
+                </p>
+              )}
+
+              <div>
+                <label htmlFor="admin-role-confirm-password" className="block font-bold text-slate-700">
+                  Nhập mật khẩu tài khoản Admin của bạn để xác nhận <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative mt-1.5">
+                  <Lock className="pointer-events-none absolute top-2.5 left-3 size-3.5 text-slate-400" />
+                  <input
+                    id="admin-role-confirm-password"
+                    type={showRoleAdminPassword ? "text" : "password"}
+                    value={roleAdminPassword}
+                    disabled={Boolean(roleUpdatingId)}
+                    autoFocus
+                    autoComplete="current-password"
+                    onChange={(event) => {
+                      setRoleAdminPassword(event.target.value);
+                      if (roleConfirmError) setRoleConfirmError(null);
+                    }}
+                    placeholder="Nhập mật khẩu đăng nhập hiện tại của bạn..."
+                    className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-9 pl-8 text-xs outline-none focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRoleAdminPassword((v) => !v)}
+                    aria-label="Hiện hoặc ẩn mật khẩu"
+                    className="absolute top-2 right-2.5 text-slate-400 hover:text-slate-700"
+                  >
+                    {showRoleAdminPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                  </button>
+                </div>
+                {roleConfirmError && (
+                  <p className="mt-1.5 flex items-center gap-1 text-[11px] font-semibold text-rose-600">
+                    <AlertCircle className="size-3.5 shrink-0" /> {roleConfirmError}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={Boolean(roleUpdatingId)}
+                  onClick={() => setRoleConfirmTarget(null)}
+                  className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={Boolean(roleUpdatingId) || !roleAdminPassword.trim()}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white transition disabled:cursor-not-allowed disabled:opacity-50",
+                    roleConfirmTarget.nextRole === "admin"
+                      ? "bg-slate-900 hover:bg-slate-800"
+                      : "bg-violet-600 hover:bg-violet-700",
+                  )}
+                >
+                  {roleUpdatingId ? <Loader2 className="size-3.5 animate-spin" /> : <ShieldCheck className="size-3.5" />}
+                  {roleUpdatingId ? "Đang xác thực..." : "Xác nhận phân quyền"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 6: XÁC NHẬN XÓA BÀI HÁT */}
       {deleteSongTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
-          aria-label="Xóa bài hát công khai"
+          aria-label="Xóa bài hát"
           onClick={(event) => {
             if (event.target === event.currentTarget && !moderatingSongId) setDeleteSongTarget(null);
           }}
         >
           <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="border-b border-slate-100 px-5 py-4">
-              <h3 className="text-sm font-bold text-slate-900">Xóa bài hát công khai</h3>
+              <h3 className="text-sm font-bold text-slate-900">Xóa bài hát</h3>
               <p className="mt-0.5 text-xs text-slate-500">&ldquo;{deleteSongTarget.title}&rdquo;</p>
             </div>
             <div className="space-y-4 p-5 text-xs">
               <p className="leading-5 text-slate-600">
-                Bạn có chắc chắn muốn xóa vĩnh viễn bài hát <strong>{deleteSongTarget.title}</strong> (do{" "}
-                <strong>{deleteSongTarget.createdByName}</strong> đăng) cùng tệp sheet nhạc PDF đính kèm (nếu có)?
+                Bạn có chắc muốn xóa vĩnh viễn bài hát <strong>{deleteSongTarget.title}</strong> (do{" "}
+                <strong>{deleteSongTarget.createdByName}</strong> đăng) cùng bản nhạc PDF đính kèm (nếu có)?
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button

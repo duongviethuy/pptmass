@@ -1,8 +1,15 @@
 import { getCurrentUser, getUserRole, resolveProfileDisplayNames, type UserRole } from "@/lib/auth";
 import { isBunnyStorageConfigured, listBunnyFilesRecursive } from "@/lib/bunny-storage";
-import { formatDateTimeVi } from "@/lib/songs";
+import { formatDateTimeVi } from "@/lib/format";
+import type { Prayer } from "@/lib/pptmass-types";
+import { listPrayers } from "@/lib/prayers";
 import { isSupabaseAdminKeyConfigured } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { normalizeFavoriteColor } from "@/lib/theme-colors";
+
+export type AdminPrayerItem = Prayer & {
+  updatedAtLabel: string;
+};
 
 export type AdminUserRecord = {
   id: string;
@@ -14,10 +21,10 @@ export type AdminUserRecord = {
   parishName: string;
   dioceseName: string;
   ministryRole: string;
+  avatarUrl: string;
   bio: string;
   role: UserRole;
-  defaultAspectRatio: "16:9" | "4:3";
-  storageQuotaMb: number;
+  favoriteColor: string;
   adminNote: string;
   isActive: boolean;
   emailConfirmed: boolean;
@@ -84,6 +91,7 @@ export type AdminOverviewResult =
       currentAdminId: string;
       currentAdminName: string;
       users: AdminUserRecord[];
+      prayers: AdminPrayerItem[];
       publicSongs: AdminPublicSongItem[];
       auditLogs: AdminAuditLogItem[];
       stats: AdminSystemStats;
@@ -102,10 +110,10 @@ type AdminUserRpcRow = {
   parish_name: string | null;
   diocese_name: string | null;
   ministry_role: string | null;
+  avatar_url?: string | null;
   bio: string | null;
   role: string;
-  default_aspect_ratio: string | null;
-  storage_quota_mb: number | null;
+  favorite_color?: string | null;
   admin_note: string | null;
   is_active: boolean;
   created_at: string;
@@ -120,6 +128,10 @@ type AdminUserRpcRow = {
 
 function extractOwnerIdFromBunnyPath(objectPath: string): string | null {
   const segments = objectPath.split("/").filter(Boolean);
+  // avatar/{userId}.jpg
+  if (segments[0] === "avatar" && segments[1]) {
+    return segments[1].replace(/\.[a-z0-9]+$/i, "");
+  }
   // mass-images/{userId}/...
   if (segments[0] === "mass-images" && segments[1]) return segments[1];
   // songs/pdfs/{userId}/...
@@ -156,17 +168,21 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
 
   // Nhánh Quản trị viên nội dung (moderator): TUYỆT ĐỐI không truy vấn danh sách tài khoản, nhật ký tài khoản hay bộ nhớ người khác
   if (viewerRole === "moderator") {
-    const [publicSongsRes, prayersCountRes] = await Promise.all([
+    const [allSongsRes, prayersRes] = await Promise.all([
       supabase
         .from("songs")
         .select("id, title, author, categories, is_public, pdf_url, created_by, updated_at")
-        .eq("is_public", true)
         .order("updated_at", { ascending: false })
-        .limit(150),
-      supabase.from("prayers").select("id", { count: "exact", head: true }),
+        .limit(250),
+      listPrayers(200),
     ]);
 
-    const rawSongRows = (publicSongsRes.data ?? []) as Array<{
+    const prayers: AdminPrayerItem[] = prayersRes.prayers.map((prayer) => ({
+      ...prayer,
+      updatedAtLabel: formatDateTimeVi(prayer.updatedAt),
+    }));
+
+    const rawSongRows = (allSongsRes.data ?? []) as Array<{
       id: string;
       title: string;
       author: string | null;
@@ -201,6 +217,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       currentAdminId: currentUser.id,
       currentAdminName: resolvedNames.get(currentUser.id) ?? currentUser.name,
       users: [],
+      prayers,
       publicSongs,
       auditLogs: [],
       stats: {
@@ -212,10 +229,10 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         memberUsers: 0,
         newUsersLast7Days: 0,
         totalSongs: publicSongs.length,
-        publicSongs: publicSongs.length,
+        publicSongs: publicSongs.filter((s) => s.isPublic).length,
         totalSlides: 0,
         totalSections: 0,
-        totalPrayers: prayersCountRes.count ?? 0,
+        totalPrayers: prayers.length,
         totalStorageBytes: 0,
         totalStorageFiles: 0,
       },
@@ -228,24 +245,30 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
   const storageConfigured = isBunnyStorageConfigured();
   const serviceRoleConfigured = isSupabaseAdminKeyConfigured();
 
-  // Tải song song: RPC danh sách tài khoản, bài hát công khai, nhật ký quản trị, và thống kê dung lượng Bunny
-  const [usersRpcRes, publicSongsRes, auditLogsRes, prayersCountRes, allMassImages, allSongPdfs] = await Promise.all([
-    supabase.rpc("admin_list_users"),
-    supabase
-      .from("songs")
-      .select("id, title, author, categories, is_public, pdf_url, created_by, updated_at")
-      .eq("is_public", true)
-      .order("updated_at", { ascending: false })
-      .limit(150),
-    supabase
-      .from("admin_audit_logs")
-      .select("id, actor_id, target_user_id, target_label, action, details, created_at")
-      .order("created_at", { ascending: false })
-      .limit(60),
-    supabase.from("prayers").select("id", { count: "exact", head: true }),
-    storageConfigured ? listBunnyFilesRecursive("mass-images", 5) : Promise.resolve([]),
-    storageConfigured ? listBunnyFilesRecursive("songs/pdfs", 3) : Promise.resolve([]),
-  ]);
+  // Tải song song: RPC danh sách tài khoản, toàn bộ bài hát (công khai & riêng tư), nhật ký quản trị, danh sách kinh và thống kê dung lượng Bunny
+  const [usersRpcRes, publicSongsRes, auditLogsRes, prayersRes, allAvatars, allMassImages, allSongPdfs] =
+    await Promise.all([
+      supabase.rpc("admin_list_users"),
+      supabase
+        .from("songs")
+        .select("id, title, author, categories, is_public, pdf_url, created_by, updated_at")
+        .order("updated_at", { ascending: false })
+        .limit(250),
+      supabase
+        .from("admin_audit_logs")
+        .select("id, actor_id, target_user_id, target_label, action, details, created_at")
+        .order("created_at", { ascending: false })
+        .limit(60),
+      listPrayers(200),
+      storageConfigured ? listBunnyFilesRecursive("avatar", 1) : Promise.resolve([]),
+      storageConfigured ? listBunnyFilesRecursive("mass-images", 5) : Promise.resolve([]),
+      storageConfigured ? listBunnyFilesRecursive("songs/pdfs", 3) : Promise.resolve([]),
+    ]);
+
+  const prayers: AdminPrayerItem[] = prayersRes.prayers.map((prayer) => ({
+    ...prayer,
+    updatedAtLabel: formatDateTimeVi(prayer.updatedAt),
+  }));
 
   let rpcMissing = false;
   let rawUserRows: AdminUserRpcRow[] = [];
@@ -266,7 +289,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
   let totalStorageBytes = 0;
   let totalStorageFiles = 0;
 
-  for (const file of [...allMassImages, ...allSongPdfs]) {
+  for (const file of [...allAvatars, ...allMassImages, ...allSongPdfs]) {
     totalStorageBytes += file.sizeBytes;
     totalStorageFiles += 1;
     const ownerId = extractOwnerIdFromBunnyPath(file.objectPath);
@@ -294,10 +317,10 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       parishName: row.parish_name ?? "",
       dioceseName: row.diocese_name ?? "",
       ministryRole: row.ministry_role ?? "",
+      avatarUrl: row.avatar_url ?? "",
       bio: row.bio ?? "",
       role,
-      defaultAspectRatio: row.default_aspect_ratio === "4:3" ? "4:3" : "16:9",
-      storageQuotaMb: typeof row.storage_quota_mb === "number" && row.storage_quota_mb > 0 ? row.storage_quota_mb : 500,
+      favoriteColor: normalizeFavoriteColor(row.favorite_color),
       adminNote: row.admin_note ?? "",
       isActive: row.is_active !== false,
       emailConfirmed: Boolean(row.email_confirmed_at),
@@ -405,6 +428,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     currentAdminId: currentUser.id,
     currentAdminName: userNameMap.get(currentUser.id) ?? currentUser.name,
     users,
+    prayers,
     publicSongs,
     auditLogs,
     stats: {
@@ -416,10 +440,10 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       memberUsers,
       newUsersLast7Days,
       totalSongs,
-      publicSongs: publicSongs.length,
+      publicSongs: publicSongs.filter((s) => s.isPublic).length,
       totalSlides,
       totalSections,
-      totalPrayers: prayersCountRes.count ?? 0,
+      totalPrayers: prayers.length,
       totalStorageBytes,
       totalStorageFiles,
     },

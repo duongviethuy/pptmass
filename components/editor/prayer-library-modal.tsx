@@ -1,7 +1,6 @@
 "use client";
 
 import { BookHeart, Plus, Search, X } from "lucide-react";
-import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import type { Prayer } from "@/lib/pptmass-types";
@@ -29,7 +28,7 @@ export function PrayerLibraryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-xs sm:p-6"
+      className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label="Thư viện kinh"
@@ -37,16 +36,16 @@ export function PrayerLibraryModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+      <div className="animate-modal-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span className="flex size-8 items-center justify-center rounded-xl bg-teal-100 text-teal-700">
               <BookHeart className="size-4" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Chọn kinh từ Thư viện kinh</h2>
+              <h2 className="text-sm font-bold text-slate-900">Chọn kinh đọc hoặc lời nguyện</h2>
               <p className="text-[11px] text-slate-500">
-                {prayers.length} bài kinh khả dụng · Nhấn &ldquo;Thêm&rdquo; để đưa vào Trình tự Thánh lễ
+                {prayers.length} bài kinh có sẵn · Bấm &ldquo;Thêm&rdquo; để đưa vào bài trình chiếu
               </p>
             </div>
           </div>
@@ -110,12 +109,9 @@ export function PrayerLibraryModal({
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
-          <Link
-            href="/prayers"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-dashed border-teal-300 bg-white px-3.5 py-2 text-xs font-bold text-teal-700 transition hover:bg-teal-50"
-          >
-            <Plus className="size-3.5" /> Quản lý &amp; tạo kinh mới
-          </Link>
+          <p className="text-[11px] text-slate-400">
+            Danh sách kinh soạn sẵn do Ban quản trị cập nhật.
+          </p>
           <button
             type="button"
             onClick={onClose}

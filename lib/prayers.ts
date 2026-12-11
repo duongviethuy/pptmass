@@ -1,12 +1,13 @@
 import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import type { Prayer } from "@/lib/pptmass-types";
+import { isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export type PrayerRow = {
   id: string;
   title: string;
   content: string;
-  created_by: string;
+  created_by: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -24,8 +25,8 @@ export function mapPrayerRow(row: PrayerRow, displayNames?: ReadonlyMap<string, 
     content: row.content,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    createdBy: row.created_by,
-    createdByName: displayNames?.get(row.created_by),
+    createdBy: row.created_by ?? undefined,
+    createdByName: row.created_by ? displayNames?.get(row.created_by) : undefined,
   };
 }
 
@@ -38,7 +39,7 @@ export async function listPrayers(limit = 200): Promise<ListPrayersResult> {
   const { data, error } = await supabase.from("prayers").select("*").order("title", { ascending: true }).limit(limit);
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (isMissingTableError(error)) {
       return { prayers: [], tableMissing: true };
     }
     console.error("[prayers] Failed to list prayers:", error.code, error.message);

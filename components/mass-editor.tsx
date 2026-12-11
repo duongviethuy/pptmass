@@ -15,41 +15,44 @@ import {
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
   AlertCircle,
-  BookHeart,
   CalendarDays,
   CheckCircle2,
-  Church,
   Download,
-  FolderOpen,
+  House,
+  Info,
   Layers,
+  Layers3,
   LayoutList,
   Loader2,
+  Monitor,
   Music2,
   Pencil,
   Play,
   Plus,
+  Presentation,
   Save,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { deleteMassSlide, saveMassSlide } from "@/app/editor/actions";
+import { saveMassSlide } from "@/app/editor/actions";
 import { deleteSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
 import { ImageSectionUploader } from "@/components/editor/image-section-uploader";
-import { MySlidesModal } from "@/components/editor/my-slides-modal";
-import { PrayerLibraryModal } from "@/components/editor/prayer-library-modal";
+import { SaveSectionModal } from "@/components/editor/save-section-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
 import { SectionRowOverlay, SortableSectionRow } from "@/components/editor/sortable-section-row";
 import { FullscreenPlayer } from "@/components/presentation/fullscreen-player";
 import { PresentationLaunchModal } from "@/components/presentation/presentation-launch-modal";
+import { openAudienceWindow } from "@/components/presentation/presentation-utils";
 import { PresenterConsole } from "@/components/presentation/presenter-console";
 import SectionStudioEditor from "@/components/section-studio-editor";
 import type { CurrentUser } from "@/lib/auth";
 import { demoPrayers, songLibrary as demoSongs } from "@/lib/demo-data";
+import { extractFilenameFromDisposition, formatIsoDateVi, triggerBlobDownload } from "@/lib/format";
 import { buildExportPptxPayload, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import {
   countPendingImagesInSections,
@@ -72,18 +75,18 @@ import type {
   MassThemeId,
   Prayer,
   SavedSection,
-  SavedSlideSummary,
   SectionKind,
-  SlideAspectRatio,
   SlideBackgroundImage,
   Song,
 } from "@/lib/pptmass-types";
 import {
   DEFAULT_CUSTOM_THEME,
+  DEFAULT_SLIDE_PADDING,
   buildSectionSlides,
   cloneSectionWithNewId,
-  createEditableSlidesFromPrayer,
+  findSlidePaddingPreset,
   getEffectiveEditableSlides,
+  normalizeSlidePadding,
   reflowEditableSlides,
   type SlidePreviewItem,
 } from "@/lib/slide-utils";
@@ -94,7 +97,10 @@ function createInitialMass(currentUser?: CurrentUser | null, defaultDate = ""): 
     id: "draft-mass-1",
     title: "Thánh Lễ Chúa Nhật",
     celebrationDate: defaultDate,
-    aspectRatio: "16:9",
+    aspectRatio: currentUser?.defaultAspectRatio ?? "16:9",
+    slidePadding: currentUser?.defaultSlidePadding
+      ? normalizeSlidePadding(currentUser.defaultSlidePadding)
+      : { ...DEFAULT_SLIDE_PADDING },
     themeId: "pure-white",
     customTheme: DEFAULT_CUSTOM_THEME,
     isPublic: false,
@@ -109,8 +115,6 @@ function createInitialMass(currentUser?: CurrentUser | null, defaultDate = ""): 
 export default function MassEditor({
   userMenu,
   initialMass = null,
-  initialSavedSlides = [],
-  slidesTableMissing = false,
   initialSongs = [],
   initialPrayers = [],
   initialSavedSections = [],
@@ -119,37 +123,51 @@ export default function MassEditor({
 }: {
   userMenu?: ReactNode;
   initialMass?: Mass | null;
-  initialSavedSlides?: SavedSlideSummary[];
-  slidesTableMissing?: boolean;
   initialSongs?: Song[];
   initialPrayers?: Prayer[];
   initialSavedSections?: SavedSection[];
   currentUser?: CurrentUser | null;
   defaultDate?: string;
 }) {
-  const router = useRouter();
   const usingDemoSongs = initialSongs.length === 0;
   const availableSongs = useMemo(() => (initialSongs.length > 0 ? initialSongs : demoSongs), [initialSongs]);
   const availablePrayers = useMemo(() => (initialPrayers.length > 0 ? initialPrayers : demoPrayers), [initialPrayers]);
 
-  const [mass, setMass] = useState<Mass>(() => initialMass ?? createInitialMass(currentUser, defaultDate));
+  const [mass, setMass] = useState<Mass>(() => {
+    if (!initialMass) return createInitialMass(currentUser, defaultDate);
+    if (!currentUser) return initialMass;
+    return {
+      ...initialMass,
+      aspectRatio: currentUser.defaultAspectRatio,
+      slidePadding: normalizeSlidePadding(currentUser.defaultSlidePadding),
+    };
+  });
   const [persistedSlideId, setPersistedSlideId] = useState<string | null>(() => initialMass?.id ?? null);
-  const [savedSlides, setSavedSlides] = useState<SavedSlideSummary[]>(initialSavedSlides);
   const [isSavingSlide, setIsSavingSlide] = useState(false);
   const [savingSlideStage, setSavingSlideStage] = useState<"uploading" | "saving" | null>(null);
-  const [showMySlidesModal, setShowMySlidesModal] = useState(false);
-  const [deletingSlideId, setDeletingSlideId] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string>(() => (initialMass ?? mass).sections[0]?.id ?? "");
   const [activeSlideIdxInSection, setActiveSlideIdxInSection] = useState(0);
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [savedSections, setSavedSections] = useState<SavedSection[]>(initialSavedSections);
+  const [savedSectionQuery, setSavedSectionQuery] = useState("");
   const [savingSectionId, setSavingSectionId] = useState<string | null>(null);
-  const [studioModal, setStudioModal] = useState<{ savedId: string; draft: MassSection } | null>(null);
+  const [sectionToPromptSave, setSectionToPromptSave] = useState<MassSection | null>(null);
+  const [studioModal, setStudioModal] = useState<{ savedId: string; savedTitle: string; draft: MassSection } | null>(
+    null,
+  );
   const [isModalSaving, setIsModalSaving] = useState(false);
 
   const [showSongLibraryModal, setShowSongLibraryModal] = useState(false);
-  const [showPrayerLibraryModal, setShowPrayerLibraryModal] = useState(false);
+  const [showAddSectionModal, setShowAddSectionModal] = useState(false);
+  const [pendingInsertIndex, setPendingInsertIndex] = useState<number | null>(null);
+  const [pendingInsertLabel, setPendingInsertLabel] = useState<string>("");
+  const dateInputRef = useRef<HTMLInputElement>(null);
+
+  const activePaddingLabel = useMemo(
+    () => findSlidePaddingPreset(mass.slidePadding)?.label ?? "Mặc định",
+    [mass.slidePadding],
+  );
 
   // Chế độ trình chiếu (Modal chọn tùy chọn -> Toàn màn hình hoặc 2 màn hình kiểu MS PowerPoint)
   const [launchDeck, setLaunchDeck] = useState<PresentationDeck | null>(null);
@@ -170,6 +188,12 @@ export default function MassEditor({
 
   const showSuccess = (message: string) => setNotice({ type: "success", message });
   const showError = (message: string) => setNotice({ type: "error", message });
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 3500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const readOnly = false;
 
@@ -194,10 +218,10 @@ export default function MassEditor({
     const map = new Map<string, SlidePreviewItem[]>();
     for (const section of mass.sections) {
       const linkedSong = section.kind === "song" ? songLookup.get(section.songId) : undefined;
-      map.set(section.id, buildSectionSlides(section, linkedSong, mass.aspectRatio));
+      map.set(section.id, buildSectionSlides(section, linkedSong, mass.aspectRatio, mass.slidePadding));
     }
     return map;
-  }, [mass.sections, mass.aspectRatio, songLookup]);
+  }, [mass.sections, mass.aspectRatio, mass.slidePadding, songLookup]);
 
   const totalSlides = useMemo(
     () => mass.sections.reduce((sum, section) => sum + (sectionSlidesMap.get(section.id)?.length ?? 0), 0),
@@ -208,143 +232,184 @@ export default function MassEditor({
   const customTheme = mass.customTheme ?? DEFAULT_CUSTOM_THEME;
   const pendingImageCount = useMemo(() => countPendingImagesInSections(mass.sections), [mass.sections]);
 
+  const filteredSavedSections = useMemo(() => {
+    const q = savedSectionQuery.trim().toLocaleLowerCase("vi-VN");
+    if (!q) return savedSections;
+    return savedSections.filter(
+      (item) =>
+        item.title.toLocaleLowerCase("vi-VN").includes(q) ||
+        (item.sectionData.title ?? "").toLocaleLowerCase("vi-VN").includes(q),
+    );
+  }, [savedSections, savedSectionQuery]);
+
   function updateMassField<K extends keyof Mass>(key: K, value: Mass[K]) {
     if (readOnly) return;
     setNotice(null);
-    setMass((current) => {
-      if (key === "aspectRatio") {
-        const nextRatio = value as SlideAspectRatio;
+    setMass((current) => ({ ...current, [key]: value }));
+  }
+
+  const applyThemeToAllNonImageSections = useCallback(
+    (
+      nextThemeId: MassThemeId,
+      nextCustomTheme?: CustomSlideTheme,
+      nextBgImage?: SlideBackgroundImage,
+    ) => {
+      if (readOnly) return;
+      setNotice(null);
+      setMass((current) => ({
+        ...current,
+        themeId: nextThemeId,
+        customTheme: nextThemeId === "custom" && nextCustomTheme ? { ...nextCustomTheme } : current.customTheme,
+        sections: current.sections.map((sec) => {
+          if (sec.kind === "image") return sec;
+          const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
+          const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio);
+          const syncedSlides = baseSlides.map((s) => ({
+            ...s,
+            backgroundImage: nextBgImage ? { ...nextBgImage } : undefined,
+          }));
+          return {
+            ...sec,
+            themeId: nextThemeId,
+            customTheme: nextThemeId === "custom" && nextCustomTheme ? { ...nextCustomTheme } : undefined,
+            slides: syncedSlides,
+          };
+        }),
+      }));
+    },
+    [readOnly, songLookup],
+  );
+
+  const applyStyleToAllNonImageSections = useCallback(
+    (
+      sourceSection: Exclude<MassSection, { kind: "image" }>,
+      activeBgImage?: SlideBackgroundImage,
+    ) => {
+      if (readOnly) return;
+      setNotice(null);
+      const sharedStyle = {
+        ...sourceSection.style,
+        ...(sourceSection.kind === "text"
+          ? {
+              titleFontFamily: sourceSection.style.titleFontFamily ?? sourceSection.titleFontFamily,
+              titleFontSizePt: sourceSection.style.titleFontSizePt ?? sourceSection.titleFontSizePt,
+              titleLineSpacingPt: sourceSection.style.titleLineSpacingPt ?? sourceSection.titleLineSpacingPt,
+              titleAlign: sourceSection.style.titleAlign ?? sourceSection.titleAlign,
+              titleColor: sourceSection.style.titleColor ?? sourceSection.titleColor,
+              contentColor: sourceSection.style.contentColor ?? sourceSection.contentColor,
+            }
+          : {}),
+      };
+
+      setMass((current) => {
+        const sharedThemeId = sourceSection.themeId ?? current.themeId;
+        const sharedCustomTheme =
+          sharedThemeId === "custom"
+            ? sourceSection.customTheme
+              ? { ...sourceSection.customTheme }
+              : current.customTheme
+                ? { ...current.customTheme }
+                : undefined
+            : undefined;
         return {
           ...current,
-          aspectRatio: nextRatio,
+          themeId: sharedThemeId,
+          customTheme: sharedCustomTheme ?? current.customTheme,
           sections: current.sections.map((sec) => {
             if (sec.kind === "image") return sec;
             const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
-            const baseSlides = getEffectiveEditableSlides(sec, linked, nextRatio);
-            const { slides: reflowedSlides } = reflowEditableSlides(baseSlides, sec, nextRatio);
-            if (sec.kind === "text") {
-              return { ...sec, slides: reflowedSlides, content: reflowedSlides[0]?.body ?? sec.content };
+            const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio).map((s) => ({
+              ...s,
+              backgroundImage: activeBgImage ? { ...activeBgImage } : undefined,
+            }));
+            const nextSec: Exclude<MassSection, { kind: "image" }> =
+              sec.kind === "text"
+                ? {
+                    ...sec,
+                    themeId: sharedThemeId,
+                    customTheme: sharedCustomTheme,
+                    style: { ...sec.style, ...sharedStyle },
+                    titleFontFamily: sharedStyle.titleFontFamily ?? sec.titleFontFamily,
+                    titleFontSizePt: sharedStyle.titleFontSizePt ?? sec.titleFontSizePt,
+                    titleLineSpacingPt: sharedStyle.titleLineSpacingPt ?? sec.titleLineSpacingPt,
+                    titleAlign: sharedStyle.titleAlign ?? sec.titleAlign,
+                    titleColor: sharedStyle.titleColor ?? sec.titleColor,
+                    contentColor: sharedStyle.contentColor ?? sec.contentColor,
+                  }
+                : {
+                    ...sec,
+                    themeId: sharedThemeId,
+                    customTheme: sharedCustomTheme,
+                    style: { ...sec.style, ...sharedStyle },
+                  };
+            const { slides: reflowedSlides } = reflowEditableSlides(
+              baseSlides,
+              nextSec,
+              current.aspectRatio,
+              undefined,
+              undefined,
+              undefined,
+              current.slidePadding,
+            );
+            if (nextSec.kind === "text") {
+              return {
+                ...nextSec,
+                slides: reflowedSlides,
+                content: reflowedSlides[0]?.body ?? nextSec.content,
+              };
             }
-            return { ...sec, slides: reflowedSlides };
+            return {
+              ...nextSec,
+              slides: reflowedSlides,
+            };
           }),
         };
+      });
+    },
+    [readOnly, songLookup],
+  );
+
+  const updateSection = useCallback(
+    (id: string, updater: (section: MassSection) => MassSection) => {
+      if (readOnly) return;
+      setNotice(null);
+      setMass((current) => ({
+        ...current,
+        sections: current.sections.map((section) => (section.id === id ? updater(section) : section)),
+      }));
+    },
+    [readOnly],
+  );
+
+  const selectedSectionId = selectedSection?.id;
+  const handleSelectedSectionChange = useCallback(
+    (nextSection: MassSection) => {
+      if (!selectedSectionId) return;
+      updateSection(selectedSectionId, () => nextSection);
+    },
+    [selectedSectionId, updateSection],
+  );
+
+  function insertSectionAt(newSection: MassSection, targetIndex: number | null) {
+    setMass((current) => {
+      if (targetIndex === null || targetIndex < 0 || targetIndex >= current.sections.length) {
+        return { ...current, sections: [...current.sections, newSection] };
       }
-      return { ...current, [key]: value };
+      const nextSections = [...current.sections];
+      nextSections.splice(targetIndex, 0, newSection);
+      return { ...current, sections: nextSections };
     });
+    setSelectedId(newSection.id);
+    setActiveSlideIdxInSection(0);
   }
 
-  function applyThemeToAllNonImageSections(
-    nextThemeId: MassThemeId,
-    nextCustomTheme?: CustomSlideTheme,
-    nextBgImage?: SlideBackgroundImage,
-  ) {
+  function openAddSectionModal(insertIndex: number, contextLabel?: string) {
     if (readOnly) return;
-    setNotice(null);
-    setMass((current) => ({
-      ...current,
-      themeId: nextThemeId,
-      customTheme: nextThemeId === "custom" && nextCustomTheme ? { ...nextCustomTheme } : current.customTheme,
-      sections: current.sections.map((sec) => {
-        if (sec.kind === "image") return sec;
-        const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
-        const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio);
-        const syncedSlides = baseSlides.map((s) => ({
-          ...s,
-          backgroundImage: nextBgImage ? { ...nextBgImage } : undefined,
-        }));
-        return {
-          ...sec,
-          themeId: nextThemeId,
-          customTheme: nextThemeId === "custom" && nextCustomTheme ? { ...nextCustomTheme } : undefined,
-          slides: syncedSlides,
-        };
-      }),
-    }));
-  }
-
-  function applyStyleToAllNonImageSections(
-    sourceSection: Exclude<MassSection, { kind: "image" }>,
-    activeBgImage?: SlideBackgroundImage,
-  ) {
-    if (readOnly) return;
-    setNotice(null);
-    const sharedThemeId = sourceSection.themeId ?? mass.themeId;
-    const sharedCustomTheme =
-      sharedThemeId === "custom"
-        ? sourceSection.customTheme
-          ? { ...sourceSection.customTheme }
-          : mass.customTheme
-            ? { ...mass.customTheme }
-            : undefined
-        : undefined;
-    const sharedStyle = {
-      ...sourceSection.style,
-      ...(sourceSection.kind === "text"
-        ? {
-            titleFontFamily: sourceSection.style.titleFontFamily ?? sourceSection.titleFontFamily,
-            titleFontSizePt: sourceSection.style.titleFontSizePt ?? sourceSection.titleFontSizePt,
-            titleLineSpacingPt: sourceSection.style.titleLineSpacingPt ?? sourceSection.titleLineSpacingPt,
-            titleAlign: sourceSection.style.titleAlign ?? sourceSection.titleAlign,
-            titleColor: sourceSection.style.titleColor ?? sourceSection.titleColor,
-            contentColor: sourceSection.style.contentColor ?? sourceSection.contentColor,
-          }
-        : {}),
-    };
-
-    setMass((current) => ({
-      ...current,
-      themeId: sharedThemeId,
-      customTheme: sharedCustomTheme ?? current.customTheme,
-      sections: current.sections.map((sec) => {
-        if (sec.kind === "image") return sec;
-        const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
-        const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio).map((s) => ({
-          ...s,
-          backgroundImage: activeBgImage ? { ...activeBgImage } : undefined,
-        }));
-        const nextSec: Exclude<MassSection, { kind: "image" }> =
-          sec.kind === "text"
-            ? {
-                ...sec,
-                themeId: sharedThemeId,
-                customTheme: sharedCustomTheme,
-                style: { ...sec.style, ...sharedStyle },
-                titleFontFamily: sharedStyle.titleFontFamily ?? sec.titleFontFamily,
-                titleFontSizePt: sharedStyle.titleFontSizePt ?? sec.titleFontSizePt,
-                titleLineSpacingPt: sharedStyle.titleLineSpacingPt ?? sec.titleLineSpacingPt,
-                titleAlign: sharedStyle.titleAlign ?? sec.titleAlign,
-                titleColor: sharedStyle.titleColor ?? sec.titleColor,
-                contentColor: sharedStyle.contentColor ?? sec.contentColor,
-              }
-            : {
-                ...sec,
-                themeId: sharedThemeId,
-                customTheme: sharedCustomTheme,
-                style: { ...sec.style, ...sharedStyle },
-              };
-        const { slides: reflowedSlides } = reflowEditableSlides(baseSlides, nextSec, current.aspectRatio);
-        if (nextSec.kind === "text") {
-          return {
-            ...nextSec,
-            slides: reflowedSlides,
-            content: reflowedSlides[0]?.body ?? nextSec.content,
-          };
-        }
-        return {
-          ...nextSec,
-          slides: reflowedSlides,
-        };
-      }),
-    }));
-  }
-
-  function updateSection(id: string, updater: (section: MassSection) => MassSection) {
-    if (readOnly) return;
-    setNotice(null);
-    setMass((current) => ({
-      ...current,
-      sections: current.sections.map((section) => (section.id === id ? updater(section) : section)),
-    }));
+    setPendingInsertIndex(insertIndex);
+    setPendingInsertLabel(
+      contextLabel ?? `Thêm vào cuối trình tự Thánh lễ (vị trí số ${mass.sections.length + 1})`,
+    );
+    setShowAddSectionModal(true);
   }
 
   function addSong(song: Song) {
@@ -362,32 +427,12 @@ export default function MassEditor({
       style: defaultStyle,
     };
     setNotice(null);
-    setMass((current) => ({ ...current, sections: [...current.sections, newSection] }));
-    setSelectedId(id);
+    insertSectionAt(newSection, pendingInsertIndex);
+    setPendingInsertIndex(null);
     setShowSongLibraryModal(false);
   }
 
-  function addPrayer(prayer: Prayer) {
-    if (readOnly) return;
-    const id = `prayer-${generateUuid()}`;
-    // Mặc định hiển thị tiêu đề ở slide đầu tiên, các slide sau ẩn tiêu đề
-    const defaultPrayerStyle = { fontSize: "xlarge" as const, showTitleOnEverySlide: false };
-    const newSection: MassSection = {
-      id,
-      kind: "prayer",
-      title: prayer.title,
-      prayerId: prayer.id,
-      content: prayer.content,
-      slides: createEditableSlidesFromPrayer(prayer.title, prayer.content, defaultPrayerStyle, mass.aspectRatio, id),
-      style: defaultPrayerStyle,
-    };
-    setNotice(null);
-    setMass((current) => ({ ...current, sections: [...current.sections, newSection] }));
-    setSelectedId(id);
-    setShowPrayerLibraryModal(false);
-  }
-
-  function addSection(kind: Exclude<SectionKind, "song" | "prayer">) {
+  function addSection(kind: Exclude<SectionKind, "song" | "prayer">, targetIndex: number | null = pendingInsertIndex) {
     if (readOnly) return;
     const id = `${kind}-${generateUuid()}`;
     const section: MassSection =
@@ -413,8 +458,9 @@ export default function MassEditor({
             style: { fontSize: "xlarge", fontFamily: "Arial", showTitleOnEverySlide: false },
           };
     setNotice(null);
-    setMass((current) => ({ ...current, sections: [...current.sections, section] }));
-    setSelectedId(id);
+    insertSectionAt(section, targetIndex);
+    setPendingInsertIndex(null);
+    setShowAddSectionModal(false);
   }
 
   function removeSection(id: string) {
@@ -443,13 +489,25 @@ export default function MassEditor({
       return { ...current, sections: nextSections };
     });
     setSelectedId(newId);
-    showSuccess(`Đã nhân đôi section "${source.title || "Chưa đặt tên"}".`);
   }
 
-  async function handleSaveSectionRow(section: MassSection) {
+  function openSaveSectionPrompt(section: MassSection) {
     if (readOnly || savingSectionId) return;
     if (!currentUser) {
-      showError("Vui lòng đăng nhập để lưu section vào thư viện cá nhân.");
+      showError("Vui lòng đăng nhập để lưu mục này thành mẫu dùng lại.");
+      return;
+    }
+    setSectionToPromptSave(section);
+  }
+
+  async function handleConfirmSaveSectionRow(
+    section: MassSection,
+    savedName: string,
+    mode: "update" | "new",
+  ) {
+    if (readOnly || savingSectionId) return;
+    if (!currentUser) {
+      showError("Vui lòng đăng nhập để lưu mục này thành mẫu dùng lại.");
       return;
     }
 
@@ -457,9 +515,10 @@ export default function MassEditor({
     let uploadedObjectPaths: string[] = [];
     let replacedBlobUrls: string[] = [];
     try {
-      const existingSaved = section.savedSectionId
-        ? savedSections.find((item) => item.id === section.savedSectionId)
-        : undefined;
+      const existingSaved =
+        mode === "update" && section.savedSectionId
+          ? savedSections.find((item) => item.id === section.savedSectionId)
+          : undefined;
       const targetSavedId = existingSaved?.id ?? generateUuid();
 
       const uploaded = await uploadPendingImagesForSections([section], {
@@ -470,11 +529,12 @@ export default function MassEditor({
       replacedBlobUrls = uploaded.replacedBlobUrls;
       const sectionWithImages = uploaded.sections[0] ?? section;
 
+      // Giữ nguyên `section.title` (tiêu đề cụm slide) hoàn toàn độc lập với `savedName` (tên cụm slide đã lưu)
       const cleanSection = normalizeSectionForStorage(sectionWithImages);
 
       const result = existingSaved
-        ? await updateSavedSection({ id: existingSaved.id, title: cleanSection.title, section: cleanSection })
-        : await saveNewSection({ id: targetSavedId, title: cleanSection.title, section: cleanSection });
+        ? await updateSavedSection({ id: existingSaved.id, title: savedName, section: cleanSection })
+        : await saveNewSection({ id: targetSavedId, title: savedName, section: cleanSection });
 
       if (result.status === "success") {
         replacedBlobUrls.forEach((blobUrl) => revokePendingImageUrl(blobUrl));
@@ -489,10 +549,11 @@ export default function MassEditor({
             item.id === section.id ? { ...sectionWithImages, savedSectionId: saved.id } : item,
           ),
         }));
+        setSectionToPromptSave(null);
         showSuccess(
           existingSaved
-            ? `Đã cập nhật section đã lưu "${saved.title}".`
-            : `Đã lưu section "${saved.title}" vào thư viện cá nhân của bạn.`,
+            ? `Đã cập nhật mẫu "${saved.title}".`
+            : `Đã lưu mẫu "${saved.title}" để dùng lại cho các Thánh lễ sau.`,
         );
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
@@ -502,7 +563,7 @@ export default function MassEditor({
       }
     } catch (error) {
       await rollbackUploadedImages(uploadedObjectPaths);
-      showError(error instanceof Error ? error.message : "Không thể lưu section. Vui lòng thử lại.");
+      showError(error instanceof Error ? error.message : "Không thể lưu mẫu. Vui lòng thử lại.");
     } finally {
       setSavingSectionId(null);
     }
@@ -514,7 +575,6 @@ export default function MassEditor({
     const cloned = cloneSectionWithNewId(saved.sectionData, newId, { overrideSavedSectionId: saved.id });
     setMass((current) => ({ ...current, sections: [...current.sections, cloned] }));
     setSelectedId(newId);
-    showSuccess(`Đã thêm section đã lưu "${saved.title}" vào Trình tự Thánh lễ.`);
   }
 
   async function handleDeleteSavedSection(saved: SavedSection) {
@@ -527,7 +587,7 @@ export default function MassEditor({
           sec.savedSectionId === saved.id ? { ...sec, savedSectionId: undefined } : sec,
         ),
       }));
-      showSuccess(`Đã xóa section đã lưu "${saved.title}".`);
+      showSuccess(`Đã xóa mẫu "${saved.title}".`);
     } else if (result.status === "error" || result.status === "table_missing") {
       showError(result.message);
     }
@@ -536,6 +596,7 @@ export default function MassEditor({
   function openSavedSectionInModal(saved: SavedSection) {
     setStudioModal({
       savedId: saved.id,
+      savedTitle: saved.title,
       draft: cloneSectionWithNewId(saved.sectionData, saved.sectionData.id, { overrideSavedSectionId: saved.id }),
     });
   }
@@ -543,7 +604,13 @@ export default function MassEditor({
   async function handleSaveModalToLibrary() {
     if (!studioModal || isModalSaving) return;
     if (!currentUser) {
-      showError("Vui lòng đăng nhập để lưu section cá nhân.");
+      showError("Vui lòng đăng nhập để lưu mẫu của bạn.");
+      return;
+    }
+
+    const trimmedSavedTitle = studioModal.savedTitle.trim();
+    if (!trimmedSavedTitle) {
+      showError("Vui lòng đặt tên cho mẫu này.");
       return;
     }
 
@@ -562,7 +629,7 @@ export default function MassEditor({
       const cleanSection = normalizeSectionForStorage(draftWithImages);
       const result = await updateSavedSection({
         id: studioModal.savedId,
-        title: cleanSection.title,
+        title: trimmedSavedTitle,
         section: cleanSection,
       });
 
@@ -583,7 +650,7 @@ export default function MassEditor({
           ),
         }));
 
-        showSuccess(`Đã lưu thay đổi cho section "${saved.title}".`);
+        showSuccess(`Đã cập nhật mẫu "${saved.title}".`);
         setStudioModal(null);
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
@@ -593,7 +660,7 @@ export default function MassEditor({
       }
     } catch (error) {
       await rollbackUploadedImages(uploadedObjectPaths);
-      showError(error instanceof Error ? error.message : "Không thể cập nhật section.");
+      showError(error instanceof Error ? error.message : "Không thể cập nhật mẫu. Vui lòng thử lại.");
     } finally {
       setIsModalSaving(false);
     }
@@ -647,11 +714,7 @@ export default function MassEditor({
 
     // Chế độ Người trình bày (2 màn hình): mở đồng bộ cửa sổ trình chiếu mới ngay trong sự kiện click để không bị chặn popup
     const sessionId = generateUuid().slice(0, 12);
-    const audienceWindow = window.open(
-      `/present?session=${encodeURIComponent(sessionId)}`,
-      "pptmass-audience-screen",
-      "popup=yes,width=1280,height=720,menubar=no,toolbar=no,location=no,status=no",
-    );
+    const audienceWindow = openAudienceWindow(sessionId);
     setActivePresentation({
       mode: "presenter",
       sessionId,
@@ -664,7 +727,7 @@ export default function MassEditor({
   async function handleSaveSlide() {
     if (isSavingSlide) return;
     if (!currentUser) {
-      showError("Vui lòng đăng nhập để lưu bài trình chiếu và hình ảnh lên hệ thống.");
+      showError("Vui lòng đăng nhập để lưu bài trình chiếu.");
       return;
     }
     if (!mass.title.trim()) {
@@ -705,15 +768,11 @@ export default function MassEditor({
         replacedBlobUrls.forEach((blobUrl) => revokePendingImageUrl(blobUrl));
         setMass(result.slide);
         setPersistedSlideId(result.slide.id);
-        setSavedSlides((prev) => {
-          const filtered = prev.filter((item) => item.id !== result.summary.id);
-          return [result.summary, ...filtered];
-        });
         if (typeof window !== "undefined") {
           window.history.replaceState(null, "", `/editor?id=${encodeURIComponent(result.slide.id)}`);
         }
 
-        showSuccess(`${isExisting ? "Đã lưu thay đổi cho" : "Đã lưu"} slide "${result.slide.title}".`);
+        showSuccess(`${isExisting ? "Đã lưu thay đổi cho" : "Đã lưu"} bài trình chiếu "${result.slide.title}".`);
       } else {
         await rollbackUploadedImages(uploadedObjectPaths);
         if (result.status === "table_missing" || result.status === "error") {
@@ -726,50 +785,6 @@ export default function MassEditor({
     } finally {
       setIsSavingSlide(false);
       setSavingSlideStage(null);
-    }
-  }
-
-  async function handleDeleteSavedSlide(slide: SavedSlideSummary) {
-    if (deletingSlideId) return;
-    setDeletingSlideId(slide.id);
-    try {
-      const result = await deleteMassSlide(slide.id);
-      if (result.status === "deleted") {
-        setSavedSlides((prev) => prev.filter((item) => item.id !== slide.id));
-        if (persistedSlideId === slide.id) {
-          setPersistedSlideId(null);
-          if (typeof window !== "undefined") {
-            window.history.replaceState(null, "", "/editor");
-          }
-        }
-        showSuccess(
-          result.cleanedImagesCount > 0
-            ? `Đã xóa slide "${slide.title}" và toàn bộ ảnh đính kèm.`
-            : `Đã xóa slide "${slide.title}".`,
-        );
-      } else if (result.status === "error" || result.status === "table_missing") {
-        showError(result.message);
-      }
-    } finally {
-      setDeletingSlideId(null);
-    }
-  }
-
-  function handleOpenSavedSlide(slideId: string) {
-    setShowMySlidesModal(false);
-    router.push(`/editor?id=${encodeURIComponent(slideId)}`);
-  }
-
-  function handleCreateNewSlide() {
-    setShowMySlidesModal(false);
-    const fresh = createInitialMass(currentUser, defaultDate);
-    setMass(fresh);
-    setPersistedSlideId(null);
-    setSelectedId(fresh.sections[0]?.id ?? "");
-    setActiveSlideIdxInSection(0);
-    setNotice(null);
-    if (typeof window !== "undefined") {
-      window.history.replaceState(null, "", "/editor");
     }
   }
 
@@ -790,27 +805,19 @@ export default function MassEditor({
 
       if (!response.ok) {
         const errData = (await response.json().catch(() => null)) as { error?: string } | null;
-        showError(errData?.error ?? "Không thể xuất file PowerPoint. Vui lòng thử lại.");
+        showError(errData?.error ?? "Không thể xuất tệp PowerPoint. Vui lòng thử lại.");
         return;
       }
 
       const disposition = response.headers.get("Content-Disposition") ?? "";
-      const match = /filename="([^"]+)"/.exec(disposition);
-      const fileName = match?.[1] ?? "thanh-le.pptx";
+      const fileName = extractFilenameFromDisposition(disposition, "thanh-le.pptx");
 
       const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = fileName;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, fileName);
 
-      showSuccess(`Đã xuất thành công file PowerPoint "${fileName}" (${totalSlides} slide · tỉ lệ ${mass.aspectRatio})!`);
+      showSuccess(`Đã xuất tệp PowerPoint "${fileName}" (${totalSlides} slide · tỉ lệ ${mass.aspectRatio}).`);
     } catch {
-      showError("Đã có lỗi xảy ra khi tải file PowerPoint. Vui lòng thử lại.");
+      showError("Không thể tải tệp PowerPoint. Vui lòng thử lại.");
     } finally {
       setIsExporting(false);
     }
@@ -819,54 +826,135 @@ export default function MassEditor({
   const meta = selectedSection ? SECTION_META[selectedSection.kind] : null;
   const SelectedIcon = meta?.icon;
 
-  return (
-    <main className="min-h-screen bg-[#f7f8fc] text-slate-900">
-      {/* Thanh Header */}
-      <header className="sticky top-0 z-20 flex h-13 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur lg:px-6">
-        <div className="flex items-center gap-4">
-          <Link href="/" className="flex items-center gap-2.5" title="Về trang chủ">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-violet-600 text-white shadow-lg shadow-violet-200">
-              <Church className="size-5" />
-            </span>
-            <span className="text-lg font-bold tracking-tight">pptmass</span>
-          </Link>
-          <span className="hidden rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700 sm:inline">
-            Soạn slide Thánh lễ
+  const studioHeaderSlot = useMemo(() => {
+    if (!selectedSection || !meta || !SelectedIcon) return null;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", meta.color)}>
+            <SelectedIcon className="size-3.5" /> {meta.label}
           </span>
-          <Link href="/slides" className="hidden text-xs font-semibold text-slate-500 transition hover:text-violet-700 md:inline">
-            Slide của tôi
+          <h2 className="text-base font-bold text-slate-900">{selectedSection.title || "Chưa đặt tiêu đề"}</h2>
+        </div>
+        <span className="rounded-full bg-slate-200/70 px-2.5 py-1 text-xs font-bold text-slate-600">
+          {activeSlides.length} slide
+        </span>
+      </div>
+    );
+  }, [selectedSection, meta, SelectedIcon, activeSlides.length]);
+
+  const studioImageInspectorSlot = useMemo(() => {
+    if (!selectedSection || selectedSection.kind !== "image") return undefined;
+    const coverSections = mass.sections.filter(
+      (sec) => sec.kind === "image" && (sec.imageCategory ?? "cover") === "cover",
+    );
+    const otherCoverWithImage = coverSections.find(
+      (sec) => sec.kind === "image" && sec.id !== selectedSection.id && Boolean(sec.imageUrl),
+    );
+    const existingCoverImage =
+      otherCoverWithImage && otherCoverWithImage.kind === "image" && otherCoverWithImage.imageUrl
+        ? { imageUrl: otherCoverWithImage.imageUrl, imageFit: otherCoverWithImage.imageFit ?? "cover" }
+        : undefined;
+
+    return (
+      <ImageSectionUploader
+        key={selectedSection.id}
+        imageCategory={selectedSection.imageCategory ?? "cover"}
+        imageUrl={selectedSection.imageUrl}
+        imageFit={selectedSection.imageFit ?? "cover"}
+        coverSectionCount={coverSections.length}
+        existingCoverImage={existingCoverImage}
+        readOnly={readOnly}
+        onChangeCategory={(imageCategory) =>
+          updateSection(selectedSection.id, (sec) => {
+            if (sec.kind !== "image") return sec;
+            const shouldUpdateTitle = !sec.title.trim() || DEFAULT_IMAGE_TITLES.has(sec.title.trim());
+            return {
+              ...sec,
+              imageCategory,
+              title: shouldUpdateTitle ? IMAGE_CATEGORY_LABELS[imageCategory] : sec.title,
+            };
+          })
+        }
+        onChangeImage={(imageUrl) =>
+          updateSection(selectedSection.id, (sec) => (sec.kind === "image" ? { ...sec, imageUrl } : sec))
+        }
+        onChangeFit={(imageFit) =>
+          updateSection(selectedSection.id, (sec) => (sec.kind === "image" ? { ...sec, imageFit } : sec))
+        }
+        onApplyToAllCovers={() => {
+          if (readOnly || !selectedSection.imageUrl) return;
+          const targetUrl = selectedSection.imageUrl;
+          const targetFit = selectedSection.imageFit ?? "cover";
+          setMass((current) => ({
+            ...current,
+            sections: current.sections.map((sec) =>
+              sec.kind === "image" && (sec.imageCategory ?? "cover") === "cover"
+                ? { ...sec, imageUrl: targetUrl, imageFit: targetFit }
+                : sec,
+            ),
+          }));
+          setNotice({
+            type: "success",
+            message: `Đã áp dụng ảnh bìa lễ cho cả ${coverSections.length} mục Ảnh bìa lễ.`,
+          });
+        }}
+      />
+    );
+  }, [selectedSection, mass.sections, readOnly, updateSection]);
+
+  return (
+    <main className="min-h-screen bg-[#f7f7f4] text-[#292331]">
+      {/* Thanh Header */}
+      <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#eae5ed]/90 bg-[#fbfbf9]/95 px-4 backdrop-blur-xl sm:px-6">
+        <div className="flex min-w-0 items-center gap-3 lg:gap-6">
+          <Link href="/" className="flex shrink-0 items-center gap-2.5" title="Về trang chủ">
+            <span className="grid size-9 place-items-center rounded-lg bg-violet-700 text-white shadow-md shadow-violet-200/70">
+              <Presentation className="size-[18px]" />
+            </span>
+            <span className="text-lg font-extrabold tracking-[-0.04em] text-violet-950">pptmass</span>
           </Link>
-          <Link href="/songs" className="hidden text-xs font-semibold text-slate-500 transition hover:text-violet-700 md:inline">
-            Thư viện bài hát
-          </Link>
-          <Link href="/sections" className="hidden text-xs font-semibold text-slate-500 transition hover:text-violet-700 md:inline">
-            Section đã lưu
-          </Link>
+
+          <nav aria-label="Điều hướng chính" className="hidden items-center gap-1 lg:flex">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
+            >
+              <House className="size-3.5" /> Tổng quan
+            </Link>
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-violet-100/90 px-2.5 py-1.5 text-xs font-bold text-violet-800">
+              <Presentation className="size-3.5" /> Soạn bài
+            </span>
+            <Link
+              href="/slides"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
+            >
+              Bài trình chiếu
+            </Link>
+            <Link
+              href="/sections"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
+            >
+              <Layers3 className="size-3.5" /> Mẫu đã lưu
+            </Link>
+            <Link
+              href="/songs"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
+            >
+              <Music2 className="size-3.5" /> Thư viện bài hát
+            </Link>
+          </nav>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setShowMySlidesModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:border-violet-200 hover:bg-violet-50/50 hover:text-violet-700 sm:px-3"
-            title="Mở danh sách các bài slide đã lưu hoặc tạo bài mới"
-          >
-            <FolderOpen className="size-4 text-violet-600" />
-            <span className="hidden sm:inline">Slide đã lưu</span>
-            {savedSlides.length > 0 && (
-              <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-extrabold text-violet-700">
-                {savedSlides.length}
-              </span>
-            )}
-          </button>
+        <div className="flex shrink-0 items-center gap-2">
           <button
             type="button"
             disabled={totalSlides === 0}
             onClick={openPresentationModal}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-sm"
-            title="Biên dịch toàn bộ section và trình chiếu toàn màn hình hoặc chế độ 2 màn hình máy chiếu"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px]"
+            title="Trình chiếu toàn màn hình hoặc chiếu ra máy chiếu (2 màn hình)"
           >
-            <Play className="size-4 fill-current" /> Trình chiếu
+            <Play className="size-3.5 fill-current" /> Trình chiếu
           </button>
           <button
             type="button"
@@ -874,10 +962,10 @@ export default function MassEditor({
             onClick={() => void handleSaveSlide()}
             title={
               pendingImageCount > 0
-                ? `Lưu slide và ${pendingImageCount} ảnh mới`
+                ? `Lưu bài và ${pendingImageCount} ảnh mới`
                 : "Lưu bài trình chiếu"
             }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/40 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/40 disabled:cursor-not-allowed disabled:opacity-60 sm:text-[13px]"
           >
             {isSavingSlide ? (
               <Loader2 className="size-4 animate-spin text-violet-600" />
@@ -891,7 +979,7 @@ export default function MassEditor({
                   ? "Đang lưu..."
                   : persistedSlideId
                     ? "Lưu thay đổi"
-                    : "Lưu slide"}
+                    : "Lưu bài"}
             </span>
             {!isSavingSlide && pendingImageCount > 0 && (
               <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800">
@@ -903,7 +991,7 @@ export default function MassEditor({
             type="button"
             disabled={isExporting}
             onClick={handleExportPptx}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 sm:text-[13px]"
           >
             {isExporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
             {isExporting ? "Đang xuất..." : "Xuất PowerPoint"}
@@ -916,42 +1004,39 @@ export default function MassEditor({
         <div
           role={notice.type === "error" ? "alert" : "status"}
           className={cn(
-            "border-b px-5 py-2.5 lg:px-8",
+            "animate-in fade-in slide-in-from-bottom-2 duration-150 fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg",
             notice.type === "error"
-              ? "border-rose-200 bg-rose-50"
-              : "border-emerald-200 bg-emerald-50",
+              ? "border-rose-200 bg-rose-50 text-rose-900"
+              : "border-emerald-200 bg-emerald-50 text-emerald-900",
           )}
         >
-          <div
+          {notice.type === "error" ? (
+            <AlertCircle className="size-4 shrink-0 text-rose-600" />
+          ) : (
+            <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
+          )}
+          <span className="leading-4">{notice.message}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            aria-label="Đóng thông báo"
             className={cn(
-              "flex items-center justify-between gap-3 text-xs font-medium",
-              notice.type === "error" ? "text-rose-900" : "text-emerald-900",
+              "ml-1 shrink-0 rounded-md p-0.5 transition hover:bg-black/5",
+              notice.type === "error" ? "text-rose-700" : "text-emerald-700",
             )}
           >
-            <span className="flex items-center gap-2">
-              {notice.type === "error" ? (
-                <AlertCircle className="size-4 shrink-0 text-rose-600" />
-              ) : (
-                <CheckCircle2 className="size-4 shrink-0 text-emerald-600" />
-              )}
-              {notice.message}
-            </span>
-            <button
-              type="button"
-              onClick={() => setNotice(null)}
-              className={cn("font-bold hover:underline", notice.type === "error" ? "text-rose-700" : "text-emerald-700")}
-            >
-              Đóng
-            </button>
-          </div>
+            <X className="size-3.5" />
+          </button>
         </div>
       )}
 
       {/* Thanh thông tin bài trình chiếu */}
-      <section className="border-b border-slate-200 bg-white px-4 py-2 lg:px-6">
+      <section className="border-b border-slate-200 bg-white px-4 py-2.5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex min-w-[200px] flex-1 items-center gap-2">
-            <span className="hidden shrink-0 text-[11px] font-bold text-slate-400 sm:inline">Tên lễ:</span>
+            <span className="hidden shrink-0 text-[11px] font-bold text-slate-400 sm:inline">
+              Tên bài trình chiếu:
+            </span>
             <input
               value={mass.title}
               disabled={readOnly}
@@ -961,38 +1046,55 @@ export default function MassEditor({
             />
           </div>
 
-          <div className="relative w-36 shrink-0">
-            <CalendarDays className="pointer-events-none absolute top-1.5 left-2.5 size-3.5 text-slate-400" />
+          <div
+            onClick={() => {
+              if (readOnly) return;
+              const input = dateInputRef.current;
+              if (!input) return;
+              if (typeof input.showPicker === "function") {
+                try {
+                  input.showPicker();
+                } catch {
+                  input.focus();
+                }
+              } else {
+                input.focus();
+              }
+            }}
+            className={cn(
+              "relative flex w-32 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition focus-within:border-violet-400 focus-within:bg-white",
+              readOnly ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-violet-300",
+            )}
+          >
+            <CalendarDays className="pointer-events-none size-3.5 shrink-0 text-slate-400" />
+            <span className={cn("pointer-events-none select-none", !mass.celebrationDate && "text-slate-400")}>
+              {mass.celebrationDate ? formatIsoDateVi(mass.celebrationDate) : "Chọn ngày"}
+            </span>
             <input
+              ref={dateInputRef}
               type="date"
               value={mass.celebrationDate}
               disabled={readOnly}
               onChange={(event) => updateMassField("celebrationDate", event.target.value)}
               aria-label="Ngày cử hành"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/60 py-1 pr-2 pl-7 text-[11px] font-semibold text-slate-800 outline-none transition focus:border-violet-400 focus:bg-white disabled:cursor-not-allowed disabled:opacity-70"
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
             />
           </div>
 
-          <div className="inline-flex rounded-full border border-slate-200 bg-slate-100/80 p-0.5">
-            {(["16:9", "4:3"] as SlideAspectRatio[]).map((ratio) => (
-              <button
-                key={ratio}
-                type="button"
-                disabled={readOnly}
-                onClick={() => updateMassField("aspectRatio", ratio)}
-                className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[11px] font-bold transition",
-                  mass.aspectRatio === ratio ? "bg-white text-violet-700 shadow-xs" : "text-slate-500 hover:text-slate-800",
-                )}
-              >
-                {ratio}
-              </button>
-            ))}
-          </div>
+          <Link
+            href="/account?tab=presentation"
+            title="Tỉ lệ màn hình và lề màn hình được chỉnh trong Tài khoản → Cài đặt trình chiếu"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700"
+          >
+            <Monitor className="size-3.5 text-violet-600" />
+            <span>{mass.aspectRatio}</span>
+            <span className="text-slate-300">·</span>
+            <span>{activePaddingLabel}</span>
+          </Link>
 
           <div className="ml-auto hidden items-center gap-2 text-[11px] text-slate-500 xl:flex">
             <span>
-              <strong className="font-semibold text-slate-700">{mass.sections.length} phần</strong> ·{" "}
+              <strong className="font-semibold text-slate-700">{mass.sections.length} mục</strong> ·{" "}
               <strong className="font-semibold text-slate-700">{totalSlides} slide</strong>
             </span>
           </div>
@@ -1000,130 +1102,156 @@ export default function MassEditor({
       </section>
 
       {/* Bố cục 3 cột: Trái = Trình tự | Giữa = 1 Slide duy nhất + Hình thu nhỏ | Phải = Chỉnh sửa nội dung */}
-      <div className="grid min-h-[calc(100vh-98px)] grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
-        <aside className="border-b border-slate-200 bg-white p-4 lg:border-r lg:border-b-0">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div>
-              <h2 className="flex items-center gap-2 text-sm font-bold">
-                <LayoutList className="size-4 text-violet-600" /> Trình tự Thánh lễ
-              </h2>
-              <p className="mt-0.5 text-[11px] text-slate-400">
-                {readOnly ? "Chọn section để xem slide." : "Kéo thả để sắp xếp thứ tự."}
-              </p>
+      <div className="grid min-h-[calc(100vh-109px)] grid-cols-1 lg:grid-cols-[265px_minmax(0,1fr)] xl:grid-cols-[285px_minmax(0,1fr)]">
+        <aside className="flex flex-col border-b border-slate-200 bg-white p-4 sm:p-5 lg:sticky lg:top-16 lg:h-[calc(100vh-64px)] lg:border-r lg:border-b-0">
+          <div className="flex min-h-0 flex-col lg:max-h-[55%]">
+            <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold">
+                  <LayoutList className="size-4 text-violet-600" /> Trình tự Thánh lễ
+                </h2>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  {readOnly ? "Chọn một mục để xem." : "Kéo thả để sắp xếp thứ tự."}
+                </p>
+              </div>
+              <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                {totalSlides} slide
+              </span>
             </div>
-            <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-              {totalSlides} slide
-            </span>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-0.5 py-0.5">
+              <DndContext
+                id="mass-sections-dnd"
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+                onDragStart={handleDragStart}
+                onDragEnd={handleDragEnd}
+                onDragCancel={() => setActiveDragId(null)}
+              >
+                <SortableContext items={mass.sections.map((section) => section.id)} strategy={verticalListSortingStrategy}>
+                  <div className="space-y-1.5">
+                    {mass.sections.map((section, index) => {
+                      const isSaved = Boolean(
+                        section.savedSectionId && savedSections.some((item) => item.id === section.savedSectionId),
+                      );
+                      const isLastSection = index === mass.sections.length - 1;
+                      return (
+                        <SortableSectionRow
+                          key={section.id}
+                          section={section}
+                          slideCount={sectionSlidesMap.get(section.id)?.length ?? 0}
+                          selected={section.id === selectedSection?.id}
+                          readOnly={readOnly}
+                          canDelete={!readOnly && mass.sections.length > 1}
+                          isSaved={isSaved}
+                          isSaving={savingSectionId === section.id}
+                          anyDragging={Boolean(activeDragId)}
+                          onSelect={() => {
+                            setSelectedId(section.id);
+                            setActiveSlideIdxInSection(0);
+                          }}
+                          onInsertAfter={
+                            isLastSection
+                              ? undefined
+                              : () =>
+                                  openAddSectionModal(
+                                    index + 1,
+                                    `Chèn ngay bên dưới "${section.title || "Mục"}" (vị trí số ${index + 2})`,
+                                  )
+                          }
+                          onDuplicate={() => duplicateSection(section.id)}
+                          onSave={() => openSaveSectionPrompt(section)}
+                          onDelete={() => removeSection(section.id)}
+                        />
+                      );
+                    })}
+                  </div>
+                </SortableContext>
+
+                <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+                  {activeDragId
+                    ? (() => {
+                        const dragged = mass.sections.find((sec) => sec.id === activeDragId);
+                        if (!dragged) return null;
+                        return (
+                          <SectionRowOverlay
+                            section={dragged}
+                            slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0}
+                          />
+                        );
+                      })()
+                    : null}
+                </DragOverlay>
+              </DndContext>
+            </div>
+
+            {!readOnly && (
+              <div className="mt-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => openAddSectionModal(mass.sections.length)}
+                  title="Thêm mục mới vào cuối trình tự"
+                  aria-label="Thêm mục mới vào cuối trình tự"
+                  className="group flex w-full items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-2 text-slate-500 transition hover:border-violet-400 hover:bg-violet-50/70 hover:text-violet-700"
+                >
+                  <span className="flex size-6 items-center justify-center rounded-full bg-slate-200/80 text-slate-600 transition group-hover:bg-violet-600 group-hover:text-white">
+                    <Plus className="size-3.5 stroke-[2.5]" />
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
-          <DndContext
-            id="mass-sections-dnd"
-            sensors={sensors}
-            collisionDetection={closestCenter}
-            measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
-            onDragStart={handleDragStart}
-            onDragEnd={handleDragEnd}
-            onDragCancel={() => setActiveDragId(null)}
-          >
-            <SortableContext items={mass.sections.map((section) => section.id)} strategy={verticalListSortingStrategy}>
-              <div className="space-y-1.5">
-                {mass.sections.map((section) => {
-                  const isSaved = Boolean(
-                    section.savedSectionId && savedSections.some((item) => item.id === section.savedSectionId),
-                  );
-                  return (
-                    <SortableSectionRow
-                      key={section.id}
-                      section={section}
-                      slideCount={sectionSlidesMap.get(section.id)?.length ?? 0}
-                      selected={section.id === selectedSection?.id}
-                      readOnly={readOnly}
-                      canDelete={!readOnly && mass.sections.length > 1}
-                      isSaved={isSaved}
-                      isSaving={savingSectionId === section.id}
-                      onSelect={() => {
-                        setSelectedId(section.id);
-                        setActiveSlideIdxInSection(0);
-                      }}
-                      onDuplicate={() => duplicateSection(section.id)}
-                      onSave={() => void handleSaveSectionRow(section)}
-                      onDelete={() => removeSection(section.id)}
-                    />
-                  );
-                })}
-              </div>
-            </SortableContext>
-
-            <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
-              {activeDragId
-                ? (() => {
-                    const dragged = mass.sections.find((sec) => sec.id === activeDragId);
-                    if (!dragged) return null;
-                    return (
-                      <SectionRowOverlay
-                        section={dragged}
-                        slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0}
-                      />
-                    );
-                  })()
-                : null}
-            </DragOverlay>
-          </DndContext>
-
-          {!readOnly && (
-            <div className="mt-4 border-t border-slate-100 pt-4">
-              <span className="mb-2 block text-[11px] font-bold text-slate-400">Thêm section vào trình tự</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowSongLibraryModal(true)}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-rose-300 bg-rose-50/50 px-2 py-2.5 text-[11px] font-bold text-rose-700 transition hover:border-rose-400 hover:bg-rose-50"
-                >
-                  <Music2 className="size-3.5" /> Bài hát
-                </button>
-                {(["image", "text"] as const).map((kind) => {
-                  const Icon = SECTION_META[kind].icon;
-                  return (
-                    <button
-                      key={kind}
-                      type="button"
-                      onClick={() => addSection(kind)}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-slate-300 bg-white px-2 py-2.5 text-[11px] font-semibold text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
-                    >
-                      <Icon className="size-3.5 shrink-0" />
-                      <span className="truncate">{kind === "text" ? "Tùy chỉnh" : SECTION_META[kind].label}</span>
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setShowPrayerLibraryModal(true)}
-                  className="flex items-center justify-center gap-1.5 rounded-xl border border-dashed border-teal-300 bg-teal-50/50 px-2 py-2.5 text-[11px] font-bold text-teal-700 transition hover:border-teal-400 hover:bg-teal-50"
-                >
-                  <BookHeart className="size-3.5" /> Kinh
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Thư viện Section đã lưu cá nhân */}
-          <div className="mt-5 border-t border-slate-100 pt-4">
-            <div className="mb-2.5 flex items-center justify-between gap-2">
+          {/* Thư viện Mẫu đã lưu cá nhân (tự co giãn theo chiều cao màn hình + có ô tìm kiếm) */}
+          <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-slate-100 pt-3.5">
+            <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                <Layers className="size-3.5 text-violet-600" /> Section đã lưu ({savedSections.length})
+                <Layers className="size-3.5 text-violet-600" /> Mẫu đã lưu (
+                {savedSectionQuery.trim()
+                  ? `${filteredSavedSections.length}/${savedSections.length}`
+                  : savedSections.length}
+                )
               </h3>
-              <Link href="/sections" className="text-[11px] font-bold text-violet-700 hover:underline">
+              <Link href="/sections" className="shrink-0 text-[11px] font-bold text-violet-700 hover:underline">
                 Mở trang riêng →
               </Link>
             </div>
 
+            {savedSections.length > 0 && (
+              <div className="relative mb-2 shrink-0">
+                <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={savedSectionQuery}
+                  onChange={(event) => setSavedSectionQuery(event.target.value)}
+                  placeholder="Tìm mẫu đã lưu..."
+                  aria-label="Tìm mẫu đã lưu"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50/80 py-1.5 pr-7 pl-8 text-[11px] text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white"
+                />
+                {savedSectionQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSavedSectionQuery("")}
+                    aria-label="Xóa từ khóa tìm kiếm"
+                    className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                  >
+                    <X className="size-3" />
+                  </button>
+                )}
+              </div>
+            )}
+
             {savedSections.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-3 text-[11px] leading-4 text-slate-400">
-                Bấm nút <strong className="font-semibold text-slate-600">Lưu</strong> trên từng section để lưu riêng cho tài khoản của bạn.
+                Bấm biểu tượng <strong className="font-semibold text-slate-600">Lưu mẫu</strong> (hình dấu trang) trên từng mục để lưu lại dùng cho các Thánh lễ sau.
+              </p>
+            ) : filteredSavedSections.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-4 text-center text-[11px] text-slate-400">
+                Không tìm thấy mẫu phù hợp với &ldquo;{savedSectionQuery.trim()}&rdquo;.
               </p>
             ) : (
-              <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
-                {savedSections.map((saved) => (
+              <div className="max-h-56 min-h-0 flex-1 space-y-1.5 overflow-y-auto px-0.5 py-0.5 sm:max-h-72 lg:max-h-none">
+                {filteredSavedSections.map((saved) => (
                   <div
                     key={saved.id}
                     className="group flex items-center gap-2 rounded-xl border border-slate-200/80 bg-slate-50/60 px-2 py-1.5 transition-colors hover:border-violet-200 hover:bg-white"
@@ -1133,13 +1261,19 @@ export default function MassEditor({
                     </span>
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-[11px] font-bold text-slate-800">{saved.title}</p>
+                      {saved.sectionData.title &&
+                        saved.sectionData.title.trim().toLowerCase() !== saved.title.trim().toLowerCase() && (
+                          <p className="truncate text-[10px] text-slate-400">
+                            Tiêu đề: {saved.sectionData.title}
+                          </p>
+                        )}
                     </div>
                     <div className="flex shrink-0 items-center gap-0.5">
                       {!readOnly && (
                         <button
                           type="button"
                           onClick={() => insertSavedSection(saved)}
-                          title="Thêm vào Trình tự Thánh lễ"
+                          title="Chèn vào Trình tự Thánh lễ"
                           aria-label={`Thêm ${saved.title} vào Thánh lễ`}
                           className="rounded-md p-1 text-violet-600 transition hover:bg-violet-50"
                         >
@@ -1149,7 +1283,7 @@ export default function MassEditor({
                       <button
                         type="button"
                         onClick={() => openSavedSectionInModal(saved)}
-                        title="Chỉnh sửa trực tiếp qua Modal (kiểu PowerPoint)"
+                        title="Chỉnh sửa mẫu này"
                         aria-label={`Sửa ${saved.title}`}
                         className="rounded-md p-1 text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
                       >
@@ -1158,7 +1292,7 @@ export default function MassEditor({
                       <button
                         type="button"
                         onClick={() => void handleDeleteSavedSection(saved)}
-                        title="Xóa khỏi Section đã lưu"
+                        title="Xóa khỏi Mẫu đã lưu"
                         aria-label={`Xóa ${saved.title}`}
                         className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
                       >
@@ -1178,93 +1312,148 @@ export default function MassEditor({
             workspaceMode
             section={selectedSection}
             aspectRatio={mass.aspectRatio}
+            slidePadding={mass.slidePadding}
             themeId={mass.themeId}
             customTheme={customTheme}
             songs={availableSongs}
+            prayers={availablePrayers}
+            usingDemoSongs={usingDemoSongs}
+            currentUserId={currentUser?.id}
             readOnly={readOnly}
-            onChange={(nextSection) => updateSection(selectedSection.id, () => nextSection)}
+            onChange={handleSelectedSectionChange}
             onActiveSlideIndexChange={setActiveSlideIdxInSection}
             onApplyThemeToAllSections={applyThemeToAllNonImageSections}
             onApplyStyleToAllSlides={applyStyleToAllNonImageSections}
-            headerSlot={
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", meta.color)}>
-                    <SelectedIcon className="size-3.5" /> {meta.label}
-                  </span>
-                  <h2 className="text-base font-bold text-slate-900">{selectedSection.title || "Chưa đặt tiêu đề"}</h2>
-                </div>
-                <span className="rounded-full bg-slate-200/70 px-2.5 py-1 text-xs font-bold text-slate-600">
-                  {activeSlides.length} slide
-                </span>
-              </div>
-            }
-            imageInspectorSlot={
-              selectedSection.kind === "image"
-                ? (() => {
-                    const coverSections = mass.sections.filter(
-                      (sec) => sec.kind === "image" && (sec.imageCategory ?? "cover") === "cover",
-                    );
-                    const otherCoverWithImage = coverSections.find(
-                      (sec) => sec.kind === "image" && sec.id !== selectedSection.id && Boolean(sec.imageUrl),
-                    );
-                    const existingCoverImage =
-                      otherCoverWithImage && otherCoverWithImage.kind === "image" && otherCoverWithImage.imageUrl
-                        ? { imageUrl: otherCoverWithImage.imageUrl, imageFit: otherCoverWithImage.imageFit ?? "cover" }
-                        : undefined;
-
-                    return (
-                      <ImageSectionUploader
-                        key={selectedSection.id}
-                        imageCategory={selectedSection.imageCategory ?? "cover"}
-                        imageUrl={selectedSection.imageUrl}
-                        imageFit={selectedSection.imageFit ?? "cover"}
-                        coverSectionCount={coverSections.length}
-                        existingCoverImage={existingCoverImage}
-                        readOnly={readOnly}
-                        onChangeCategory={(imageCategory) =>
-                          updateSection(selectedSection.id, (sec) => {
-                            if (sec.kind !== "image") return sec;
-                            const shouldUpdateTitle = !sec.title.trim() || DEFAULT_IMAGE_TITLES.has(sec.title.trim());
-                            return {
-                              ...sec,
-                              imageCategory,
-                              title: shouldUpdateTitle ? IMAGE_CATEGORY_LABELS[imageCategory] : sec.title,
-                            };
-                          })
-                        }
-                        onChangeImage={(imageUrl) =>
-                          updateSection(selectedSection.id, (sec) => (sec.kind === "image" ? { ...sec, imageUrl } : sec))
-                        }
-                        onChangeFit={(imageFit) =>
-                          updateSection(selectedSection.id, (sec) => (sec.kind === "image" ? { ...sec, imageFit } : sec))
-                        }
-                        onApplyToAllCovers={() => {
-                          if (readOnly || !selectedSection.imageUrl) return;
-                          const targetUrl = selectedSection.imageUrl;
-                          const targetFit = selectedSection.imageFit ?? "cover";
-                          setMass((current) => ({
-                            ...current,
-                            sections: current.sections.map((sec) =>
-                              sec.kind === "image" && (sec.imageCategory ?? "cover") === "cover"
-                                ? { ...sec, imageUrl: targetUrl, imageFit: targetFit }
-                                : sec,
-                            ),
-                          }));
-                          showSuccess(`Đã áp dụng ảnh bìa lễ cho toàn bộ ${coverSections.length} section Ảnh bìa lễ.`);
-                        }}
-                      />
-                    );
-                  })()
-                : undefined
-            }
+            headerSlot={studioHeaderSlot}
+            imageInspectorSlot={studioImageInspectorSlot}
           />
         ) : (
           <div className="flex items-center justify-center p-10 text-sm text-slate-400">
-            Chọn hoặc thêm một section để bắt đầu chỉnh sửa slide.
+            Chọn hoặc thêm một mục để bắt đầu soạn nội dung.
           </div>
         )}
       </div>
+
+      {/* Modal chọn loại Mục muốn thêm vào trình tự */}
+      {showAddSectionModal && (
+        <div
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Chọn loại mục muốn thêm"
+          onClick={() => {
+            setShowAddSectionModal(false);
+            setPendingInsertIndex(null);
+          }}
+        >
+          <div
+            className="animate-modal-panel transform-gpu w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900">Thêm mục mới</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {pendingInsertLabel || `Thêm vào cuối trình tự Thánh lễ (vị trí số ${mass.sections.length + 1})`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowAddSectionModal(false);
+                  setPendingInsertIndex(null);
+                }}
+                aria-label="Đóng hộp thoại thêm mục"
+                className="rounded-xl p-1.5 text-slate-400 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 p-5">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {(["text", "image"] as const).map((kind) => {
+                  const Icon = SECTION_META[kind].icon;
+                  const isText = kind === "text";
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      onClick={() => addSection(kind, pendingInsertIndex)}
+                      className={cn(
+                        "group transform-gpu flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.985]",
+                        isText
+                          ? "border-sky-200/80 bg-sky-50/40 hover:border-sky-400 hover:bg-sky-50"
+                          : "border-amber-200/80 bg-amber-50/40 hover:border-amber-400 hover:bg-amber-50",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "transform-gpu flex size-9 items-center justify-center rounded-xl transition-transform duration-150 ease-out group-hover:scale-105",
+                          SECTION_META[kind].color,
+                        )}
+                      >
+                        <Icon className="size-4" />
+                      </span>
+                      <div>
+                        <p
+                          className={cn(
+                            "text-xs font-extrabold",
+                            isText ? "text-sky-900" : "text-amber-900",
+                          )}
+                        >
+                          {SECTION_META[kind].label}
+                        </p>
+                        <p
+                          className={cn(
+                            "mt-0.5 text-[11px] leading-4",
+                            isText ? "text-sky-700/85" : "text-amber-700/85",
+                          )}
+                        >
+                          {isText
+                            ? "Soạn kinh đọc, lời nguyện, lời dẫn hoặc chèn từ kho có sẵn"
+                            : "Ảnh bìa lễ, ảnh bài đọc hoặc thông báo"}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAddSectionModal(false);
+                    setShowSongLibraryModal(true);
+                  }}
+                  className="group transform-gpu flex flex-col items-start gap-2 rounded-xl border border-rose-200/80 bg-rose-50/40 p-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-rose-400 hover:bg-rose-50 active:translate-y-0 active:scale-[0.985]"
+                >
+                  <span className="transform-gpu flex size-9 items-center justify-center rounded-xl bg-rose-100 text-rose-700 transition-transform duration-150 ease-out group-hover:scale-105">
+                    <Music2 className="size-4" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-extrabold text-rose-800">Bài hát</p>
+                    <p className="mt-0.5 text-[11px] leading-4 text-rose-600/85">
+                      Chọn bài hát từ thư viện thánh ca
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              <div className="flex items-start gap-2.5 rounded-xl border border-violet-200/80 bg-violet-50/60 px-3.5 py-2.5 text-[11px] leading-4.5 text-slate-600">
+                <Info className="mt-0.5 size-4 shrink-0 text-violet-600" />
+                <p>
+                  <strong className="font-bold text-slate-800">Mẹo nhỏ:</strong>{" "}
+                  Mọi chỉnh sửa trên <strong className="font-semibold text-slate-700">Bài hát</strong> hay nội dung chèn
+                  từ thư viện chỉ áp dụng cho bài trình chiếu này, không làm thay đổi bản gốc trong thư viện. Sau khi soạn
+                  ưng ý, bạn có thể bấm biểu tượng{" "}
+                  <strong className="font-bold text-violet-700">Lưu mẫu</strong> (hình dấu trang) trên từng mục để dùng
+                  lại cho các lần sau.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal Thư viện bài hát */}
       {showSongLibraryModal && (
@@ -1274,38 +1463,31 @@ export default function MassEditor({
           currentUserId={currentUser?.id}
           readOnly={readOnly}
           onSelectSong={addSong}
-          onClose={() => setShowSongLibraryModal(false)}
+          onClose={() => {
+            setShowSongLibraryModal(false);
+            setPendingInsertIndex(null);
+          }}
         />
       )}
 
-      {/* Modal Thư viện kinh */}
-      {showPrayerLibraryModal && (
-        <PrayerLibraryModal
-          prayers={availablePrayers}
-          readOnly={readOnly}
-          onSelectPrayer={addPrayer}
-          onClose={() => setShowPrayerLibraryModal(false)}
-        />
-      )}
-
-      {/* Modal chỉnh sửa Section đã lưu trực tiếp kiểu PowerPoint */}
+      {/* Modal chỉnh sửa Mẫu đã lưu trực tiếp */}
       {studioModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-xs sm:p-6"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
-          aria-label="Trình chỉnh sửa section đã lưu"
+          aria-label="Chỉnh sửa mẫu đã lưu"
         >
-          <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-[#f7f8fc] shadow-2xl">
+          <div className="animate-modal-panel flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-[#e8e1ed] bg-[#f7f7f4] shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", SECTION_META[studioModal.draft.kind].color)}>
                   {SECTION_META[studioModal.draft.kind].label}
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Chỉnh sửa Section đã lưu</h2>
+                  <h2 className="text-sm font-bold text-slate-900">Chỉnh sửa mẫu đã lưu</h2>
                   <p className="text-[11px] text-slate-500">
-                    Bấm thẳng vào Tiêu đề hoặc Nội dung trên slide để gõ, chỉnh font, cỡ chữ, màu sắc và căn lề.
+                    Bấm thẳng vào Tiêu đề hoặc Nội dung trên slide để gõ, chỉnh phông chữ, cỡ chữ, màu sắc và căn lề.
                   </p>
                 </div>
               </div>
@@ -1324,10 +1506,18 @@ export default function MassEditor({
               <SectionStudioEditor
                 key={studioModal.savedId}
                 section={studioModal.draft}
+                savedSectionTitle={studioModal.savedTitle}
+                onSavedSectionTitleChange={(nextSavedTitle) =>
+                  setStudioModal((prev) => (prev ? { ...prev, savedTitle: nextSavedTitle } : null))
+                }
                 aspectRatio={mass.aspectRatio}
+                slidePadding={mass.slidePadding}
                 themeId={mass.themeId}
                 customTheme={customTheme}
                 songs={availableSongs}
+                prayers={availablePrayers}
+                usingDemoSongs={usingDemoSongs}
+                currentUserId={currentUser?.id}
                 onChange={(nextDraft) => setStudioModal((prev) => (prev ? { ...prev, draft: nextDraft } : null))}
               />
             </div>
@@ -1348,24 +1538,31 @@ export default function MassEditor({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 disabled:opacity-60"
               >
                 {isModalSaving ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
-                Cập nhật Section đã lưu
+                Cập nhật mẫu
               </button>
             </div>
           </div>
         </div>
       )}
-      {/* Modal danh sách bài slide đã lưu */}
-      {showMySlidesModal && (
-        <MySlidesModal
-          slides={savedSlides}
-          currentSlideId={persistedSlideId}
-          deletingSlideId={deletingSlideId}
-          tableMissing={slidesTableMissing}
-          isLoggedIn={Boolean(currentUser)}
-          onOpenSlide={handleOpenSavedSlide}
-          onCreateNew={handleCreateNewSlide}
-          onDeleteSlide={(slide) => void handleDeleteSavedSlide(slide)}
-          onClose={() => setShowMySlidesModal(false)}
+      {/* Modal hỏi đặt tên khi bấm Lưu cụm slide */}
+      {sectionToPromptSave && (
+        <SaveSectionModal
+          section={sectionToPromptSave}
+          initialName={
+            (sectionToPromptSave.savedSectionId
+              ? savedSections.find((item) => item.id === sectionToPromptSave.savedSectionId)?.title
+              : undefined) ?? sectionToPromptSave.title
+          }
+          slideHeading={sectionToPromptSave.kind === "image" ? undefined : sectionToPromptSave.title}
+          isExistingSaved={Boolean(
+            sectionToPromptSave.savedSectionId &&
+              savedSections.some((item) => item.id === sectionToPromptSave.savedSectionId),
+          )}
+          isSaving={savingSectionId === sectionToPromptSave.id}
+          onConfirm={(savedName, mode) => void handleConfirmSaveSectionRow(sectionToPromptSave, savedName, mode)}
+          onClose={() => {
+            if (!savingSectionId) setSectionToPromptSave(null);
+          }}
         />
       )}
 

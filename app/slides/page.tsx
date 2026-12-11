@@ -4,16 +4,16 @@ import { Suspense } from "react";
 import AppHeader from "@/components/app-header";
 import SlideManager, { type SavedSlideWithLabels } from "@/components/slide-manager";
 import { getCurrentUser } from "@/lib/auth";
+import { formatDateTimeVi } from "@/lib/format";
 import { listMySlides } from "@/lib/slides";
-import { formatDateTimeVi } from "@/lib/songs";
 
 export const metadata: Metadata = {
-  title: "Quản lý Slide Thánh lễ | Pptmass",
+  title: "Bài trình chiếu | Pptmass",
 };
 
 export default function SlidesPage() {
   return (
-    <div className="min-h-screen bg-[#f7f8fc] text-slate-900">
+    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
       <AppHeader />
       <Suspense fallback={<SlidesSkeleton />}>
         <SlidesLoader />
@@ -42,7 +42,7 @@ async function SlidesLoader() {
 
 function SlidesSkeleton() {
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="mb-6 h-16 w-72 animate-pulse rounded-2xl bg-white" />
       <div className="mb-6 h-16 animate-pulse rounded-2xl bg-white" />
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

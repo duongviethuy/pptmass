@@ -4,7 +4,8 @@ import { Suspense } from "react";
 import AppHeader from "@/components/app-header";
 import SongLibrary, { type SongWithLabels } from "@/components/song-library";
 import { getCurrentUser, isModeratorOrAdmin } from "@/lib/auth";
-import { formatDateTimeVi, listSongs } from "@/lib/songs";
+import { formatDateTimeVi } from "@/lib/format";
+import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
   title: "Thư viện bài hát | Pptmass",
@@ -17,7 +18,7 @@ export default function SongsPage({
   searchParams: Promise<{ id?: string }>;
 }) {
   return (
-    <div className="min-h-screen bg-[#f7f8fc] text-slate-900">
+    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
       <AppHeader />
       <main>
         <Suspense fallback={<SongLibrarySkeleton />}>
@@ -60,8 +61,8 @@ async function SongLibrarySection({
 
 function SongLibrarySkeleton() {
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
-      <div className="h-8 w-52 animate-pulse rounded-lg bg-slate-200" />
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="h-16 w-64 animate-pulse rounded-2xl bg-white" />
       <div className="mt-6 h-24 animate-pulse rounded-2xl border border-slate-200 bg-white" />
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         <div className="space-y-3">

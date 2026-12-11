@@ -4,26 +4,37 @@ import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
-  ChevronLeft,
-  ChevronRight,
-  Eye,
+  Circle,
+  ExternalLink,
+  FileText,
   Globe,
+  ListChecks,
   Loader2,
   Lock,
+  Maximize2,
   Music2,
   Plus,
   Save,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
 import { createSong, updateSong } from "@/app/songs/actions";
 import { SongPdfUploader, formatPdfBytes } from "@/components/song-pdf-uploader";
+import { getFileNameFromUrl } from "@/lib/format";
 import { normalizeSongLyrics, normalizeSongPayload } from "@/lib/payload-normalizer";
 import type { Song, SongPart, SongPartKind } from "@/lib/pptmass-types";
+import {
+  SONG_CATEGORIES,
+  SONG_PART_KIND_META,
+  SONG_PART_KIND_OPTIONS,
+  SONG_TOPIC_OPTIONS,
+} from "@/lib/song-constants";
 import { cn, generateUuid, toTitleCaseVi } from "@/lib/utils";
 
 type PdfCompressionSummary = {
@@ -45,62 +56,6 @@ type SaveFeedback =
   | { status: "table_missing"; message: string }
   | { status: "error"; message: string };
 
-const CATEGORY_OPTIONS = ["Nhập lễ", "Đáp ca", "Alleluia", "Dâng lễ", "Hiệp lễ", "Kết lễ", "Chầu Thánh Thể"];
-
-const TOPIC_OPTIONS = [
-  "Đức Mẹ",
-  "Thánh Giuse",
-  "Các Thánh",
-  "Chúa Giêsu",
-  "Lòng Chúa Thương Xót",
-  "Mùa Vọng",
-  "Mùa Giáng Sinh",
-  "Mùa Chay",
-  "Mùa Phục Sinh",
-  "Thường Niên",
-  "Cầu cho Tín hữu qua đời",
-  "Khác",
-];
-
-const PART_KIND_OPTIONS: {
-  value: SongPartKind;
-  label: string;
-  defaultLabel: string;
-  dotClass: string;
-  activeClass: string;
-  badgeClass: string;
-}[] = [
-  {
-    value: "verse",
-    label: "Phiên khúc",
-    defaultLabel: "Phiên khúc",
-    dotClass: "bg-sky-500",
-    activeClass: "border-sky-200/80 bg-sky-50 text-sky-800 shadow-xs",
-    badgeClass: "bg-sky-100 text-sky-700",
-  },
-  {
-    value: "chorus",
-    label: "Điệp khúc",
-    defaultLabel: "Điệp khúc",
-    dotClass: "bg-rose-500",
-    activeClass: "border-rose-200/80 bg-rose-50 text-rose-800 shadow-xs",
-    badgeClass: "bg-rose-100 text-rose-700",
-  },
-  {
-    value: "bridge",
-    label: "Coda / Kết",
-    defaultLabel: "Coda",
-    dotClass: "bg-amber-500",
-    activeClass: "border-amber-200/80 bg-amber-50 text-amber-800 shadow-xs",
-    badgeClass: "bg-amber-100 text-amber-700",
-  },
-];
-
-const PART_KIND_META = Object.fromEntries(PART_KIND_OPTIONS.map((item) => [item.value, item])) as Record<
-  SongPartKind,
-  (typeof PART_KIND_OPTIONS)[number]
->;
-
 const INITIAL_PARTS: SongPart[] = [
   { id: "part-1", kind: "verse", label: "Phiên khúc 1", lyrics: "" },
   { id: "part-2", kind: "chorus", label: "Điệp khúc", lyrics: "" },
@@ -113,6 +68,12 @@ function suggestPartLabel(parts: SongPart[], kind: SongPartKind, excludeId?: str
   if (kind === "verse") return `Phiên khúc ${count + 1}`;
   if (kind === "chorus") return count === 0 ? "Điệp khúc" : `Điệp khúc ${count + 1}`;
   return count === 0 ? "Coda" : `Coda ${count + 1}`;
+}
+
+function countWords(text: string): number {
+  const trimmed = text.trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).length;
 }
 
 export default function SongForm({
@@ -143,26 +104,69 @@ export default function SongForm({
       ? initialSong.parts.map((part) => ({ ...part }))
       : INITIAL_PARTS.map((part) => ({ ...part })),
   );
-  const [activePartIndex, setActivePartIndex] = useState(0);
+  const [rightPanelTab, setRightPanelTab] = useState<"pdf" | "summary">(() =>
+    initialSong?.pdfUrl ? "pdf" : "summary",
+  );
+  const [isPdfExpanded, setIsPdfExpanded] = useState(false);
 
   const [errors, setErrors] = useState<{ title?: string; parts?: string }>({});
   const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
   const [isPending, startTransition] = useTransition();
 
+  const localPdfPreviewUrl = useMemo(
+    () => (selectedPdfFile ? URL.createObjectURL(selectedPdfFile) : null),
+    [selectedPdfFile],
+  );
+
+  useEffect(() => {
+    return () => {
+      if (localPdfPreviewUrl) URL.revokeObjectURL(localPdfPreviewUrl);
+    };
+  }, [localPdfPreviewUrl]);
+
+  const activePdfUrl = localPdfPreviewUrl ?? (!removeExistingPdf ? existingPdfUrl : null);
+  const activePdfName = selectedPdfFile
+    ? selectedPdfFile.name
+    : activePdfUrl
+      ? getFileNameFromUrl(activePdfUrl)
+      : null;
+  const hasPdf = Boolean(activePdfUrl);
+  const effectiveRightTab: "pdf" | "summary" = hasPdf ? rightPanelTab : "summary";
+
+  useEffect(() => {
+    if (!isPdfExpanded) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setIsPdfExpanded(false);
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isPdfExpanded]);
+
   const previewParts = useMemo(
     () =>
       parts
-        .map((part) => ({
-          ...part,
-          displayLabel: part.label.replace(/\s+/g, " ").trim() || PART_KIND_META[part.kind].label,
-          cleanLyrics: normalizeSongLyrics(part.lyrics),
-        }))
+        .map((part) => {
+          const cleanLyrics = normalizeSongLyrics(part.lyrics);
+          return {
+            ...part,
+            displayLabel: part.label.replace(/\s+/g, " ").trim() || SONG_PART_KIND_META[part.kind].label,
+            cleanLyrics,
+            wordCount: countWords(cleanLyrics),
+          };
+        })
         .filter((part) => part.cleanLyrics.length > 0),
     [parts],
   );
 
-  const safePartIndex = previewParts.length === 0 ? 0 : Math.min(activePartIndex, previewParts.length - 1);
-  const currentPreviewPart = previewParts[safePartIndex];
+  const totalWordCount = useMemo(
+    () => previewParts.reduce((sum, part) => sum + part.wordCount, 0),
+    [previewParts],
+  );
+
+  const formattedPreviewTitle = toTitleCaseVi(title);
+  const formattedPreviewAuthor = toTitleCaseVi(author);
+  const formattedPreviewNotes = normalizeSongLyrics(notes);
+  const isReadyToSave = Boolean(formattedPreviewTitle) && previewParts.length > 0;
 
   function clearFormFields() {
     setTitle("");
@@ -178,7 +182,8 @@ export default function SongForm({
     setTopics([]);
     setParts(INITIAL_PARTS.map((part) => ({ ...part })));
     setErrors({});
-    setActivePartIndex(0);
+    setRightPanelTab("summary");
+    setIsPdfExpanded(false);
   }
 
   useEffect(() => {
@@ -260,7 +265,6 @@ export default function SongForm({
     ]);
     setErrors({});
     setFeedback(null);
-    setActivePartIndex(0);
   }
 
   function handleSave() {
@@ -274,7 +278,7 @@ export default function SongForm({
     const nonEmptyParts = parts
       .map((part) => ({
         ...part,
-        label: part.label.replace(/\s+/g, " ").trim() || PART_KIND_META[part.kind].label,
+        label: part.label.replace(/\s+/g, " ").trim() || SONG_PART_KIND_META[part.kind].label,
         lyrics: normalizeSongLyrics(part.lyrics),
       }))
       .filter((part) => part.lyrics.length > 0);
@@ -304,7 +308,7 @@ export default function SongForm({
 
       // Chỉ kiểm tra, nén và tải tệp PDF mới lên Bunny Storage khi người dùng bấm Lưu
       if (selectedPdfFile) {
-        setPdfUploadStatus("Đang kiểm tra, tối ưu và lưu PDF...");
+        setPdfUploadStatus("Đang lưu bản nhạc PDF...");
         try {
           const formData = new FormData();
           formData.append("file", selectedPdfFile);
@@ -327,7 +331,7 @@ export default function SongForm({
             | null;
 
           if (!uploadRes.ok || !uploadJson?.url || !uploadJson.objectPath) {
-            const msg = uploadJson?.error ?? "Không thể xử lý hoặc tải tệp PDF lên. Vui lòng thử lại.";
+            const msg = uploadJson?.error ?? "Không thể tải bản nhạc PDF lên. Vui lòng thử lại.";
             setPdfError(msg);
             setPdfUploadStatus(null);
             setFeedback({ status: "error", message: msg });
@@ -343,7 +347,7 @@ export default function SongForm({
             appliedPpi: uploadJson.appliedPpi ?? 300,
           };
         } catch {
-          const msg = "Lỗi kết nối khi xử lý và tải tệp PDF lên. Vui lòng thử lại.";
+          const msg = "Không thể kết nối khi tải bản nhạc PDF lên. Vui lòng thử lại.";
           setPdfError(msg);
           setPdfUploadStatus(null);
           setFeedback({ status: "error", message: msg });
@@ -406,23 +410,24 @@ export default function SongForm({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      {/* Header tiêu đề trang đồng bộ toàn chiều ngang */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0 flex-1">
           <Link
             href={isEditMode ? "/songs" : "/"}
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 transition hover:text-violet-700"
           >
             <ArrowLeft className="size-3.5" /> {isEditMode ? "Quay lại Thư viện bài hát" : "Quay lại trang chủ"}
           </Link>
-          <h1 className="mt-2 flex items-center gap-2.5 text-2xl font-bold tracking-tight text-slate-900">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
+          <h1 className="mt-2 flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-slate-900">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
               <Music2 className="size-5" />
             </span>
             {isEditMode ? "Chỉnh sửa bài hát" : "Tạo bài hát mới"}
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Lời bài hát khi lưu sẽ tự động chuẩn hóa thành 1 dòng xuyên suốt (xóa khoảng trắng đầu cuối, space dư và ngắt dòng) để căn đều slide chuẩn đẹp.
+          <p className="mt-1.5 max-w-2xl text-sm text-slate-500">
+            Bạn có thể gõ hoặc dán lời bài hát bình thường — hệ thống sẽ tự động sắp xếp gọn gàng để khi chiếu chữ căn đều và dễ đọc.
           </p>
         </div>
 
@@ -432,7 +437,7 @@ export default function SongForm({
               type="button"
               onClick={fillSampleSong}
               disabled={isPending}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-semibold text-slate-700 shadow-xs transition hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-xs transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700 disabled:opacity-60"
             >
               <Sparkles className="size-3.5 text-violet-600" /> Điền bài mẫu
             </button>
@@ -441,7 +446,7 @@ export default function SongForm({
             type="button"
             onClick={handleSave}
             disabled={isPending}
-            className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60 sm:text-sm"
           >
             {isPending ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
             {isPending ? "Đang lưu..." : isEditMode ? "Lưu thay đổi" : "Lưu bài hát"}
@@ -449,72 +454,80 @@ export default function SongForm({
         </div>
       </div>
 
-      {feedback?.status === "success" && (
-        <div role="status" className="mb-6 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
-          <div className="flex items-start gap-3">
-            <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold">
-                {isEditMode
-                  ? `Đã cập nhật bài hát "${feedback.song.title}" thành công!`
-                  : `Đã lưu bài hát "${feedback.song.title}" thành công!`}
-                {feedback.oldPdfDeleted ? " Tệp PDF cũ đã được thay thế." : ""}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-emerald-800">
-                <span>
-                  Người tạo: <strong className="font-semibold">{feedback.song.createdByName}</strong>
-                </span>
-                <span>
-                  Số lời: <strong className="font-semibold">{feedback.song.parts.length} phần</strong>
-                </span>
-                <span>
-                  Cập nhật lúc: <strong className="font-semibold">{feedback.updatedAtLabel}</strong>
-                </span>
-                {feedback.song.pdfUrl && (
-                  <span className="inline-flex items-center gap-2">
-                    {feedback.pdfSummary && (
-                      <span>
-                        PDF ({feedback.pdfSummary.pageCount} trang · {formatPdfBytes(feedback.pdfSummary.originalBytes)} →{" "}
-                        <strong>{formatPdfBytes(feedback.pdfSummary.compressedBytes)}</strong> · {feedback.pdfSummary.appliedPpi} PPI)
+      <div
+        className={cn(
+          "grid items-start gap-6",
+          hasPdf
+            ? "lg:grid-cols-[minmax(0,1fr)_440px] xl:grid-cols-[minmax(0,1fr)_490px]"
+            : "lg:grid-cols-[minmax(0,1fr)_390px] xl:grid-cols-[minmax(0,1fr)_410px]",
+        )}
+      >
+        <div className="space-y-5">
+
+          {feedback?.status === "success" && (
+            <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+              <div className="flex items-start gap-3">
+                <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-emerald-600" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold">
+                    {isEditMode
+                      ? `Đã cập nhật bài hát "${feedback.song.title}" thành công!`
+                      : `Đã lưu bài hát "${feedback.song.title}" thành công!`}
+                    {feedback.oldPdfDeleted ? " Tệp PDF cũ đã được thay thế." : ""}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-emerald-800">
+                    <span>
+                      Người tạo: <strong className="font-semibold">{feedback.song.createdByName}</strong>
+                    </span>
+                    <span>
+                      Số lời: <strong className="font-semibold">{feedback.song.parts.length} phần</strong>
+                    </span>
+                    <span>
+                      Cập nhật lúc: <strong className="font-semibold">{feedback.updatedAtLabel}</strong>
+                    </span>
+                    {feedback.song.pdfUrl && (
+                      <span className="inline-flex items-center gap-2">
+                        {feedback.pdfSummary && (
+                          <span>
+                            Bản nhạc PDF ({feedback.pdfSummary.pageCount} trang ·{" "}
+                            <strong>{formatPdfBytes(feedback.pdfSummary.compressedBytes)}</strong>)
+                          </span>
+                        )}
+                        <a
+                          href={feedback.song.pdfUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-bold text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
+                        >
+                          Mở bản nhạc PDF ↗
+                        </a>
                       </span>
                     )}
-                    <a
-                      href={feedback.song.pdfUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-bold text-emerald-700 underline underline-offset-2 hover:text-emerald-900"
-                    >
-                      Mở sheet nhạc PDF ↗
-                    </a>
-                  </span>
-                )}
+                  </div>
+                </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          )}
 
-      {feedback?.status === "table_missing" && (
-        <div role="alert" className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
-            <div className="min-w-0 flex-1 text-xs leading-5">
-              <p className="text-sm font-bold text-amber-900">Chưa có bảng `songs` trên Supabase</p>
-              <p className="mt-1 text-amber-800">{feedback.message}</p>
+          {feedback?.status === "table_missing" && (
+            <div role="alert" className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-amber-950">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
+                <div className="min-w-0 flex-1 text-xs leading-5">
+                  <p className="text-sm font-bold text-amber-900">Tính năng lưu bài hát tạm thời chưa sẵn sàng</p>
+                  <p className="mt-1 text-amber-800">{feedback.message}</p>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          )}
 
-      {feedback?.status === "error" && (
-        <div role="alert" className="mb-6 flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700">
-          <AlertCircle className="mt-0.5 size-4 shrink-0" />
-          <p>{feedback.message}</p>
-        </div>
-      )}
+          {feedback?.status === "error" && (
+            <div role="alert" className="flex items-start gap-2.5 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm font-medium text-rose-700">
+              <AlertCircle className="mt-0.5 size-4 shrink-0" />
+              <p>{feedback.message}</p>
+            </div>
+          )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_390px]">
-        <div className="space-y-6">
           {/* Khối 1: Thông tin bài hát */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
             <h2 className="text-base font-bold text-slate-900">1. Thông tin bài hát</h2>
@@ -561,7 +574,7 @@ export default function SongForm({
                     setNotes(event.target.value);
                     setFeedback(null);
                   }}
-                  placeholder="Ví dụ: Bản Ca đoàn Giới trẻ, thường hát PK 1 & 2..."
+                  placeholder="Ví dụ: Bản Ca đoàn Giới trẻ, thường hát Phiên khúc 1 và 2..."
                   className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm font-normal outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
                 />
               </label>
@@ -645,10 +658,18 @@ export default function SongForm({
                 onChange={(nextFile) => {
                   setSelectedPdfFile(nextFile);
                   setFeedback(null);
+                  if (nextFile) {
+                    setRightPanelTab("pdf");
+                  }
                 }}
                 onToggleRemoveExisting={(remove) => {
                   setRemoveExistingPdf(remove);
                   setFeedback(null);
+                  if (remove) {
+                    setIsPdfExpanded(false);
+                  } else if (existingPdfUrl) {
+                    setRightPanelTab("pdf");
+                  }
                 }}
                 onError={setPdfError}
               />
@@ -656,14 +677,14 @@ export default function SongForm({
               <ChipGroup
                 label="Phân loại"
                 hint="Chọn một hoặc nhiều phần lễ phù hợp"
-                options={CATEGORY_OPTIONS}
+                options={SONG_CATEGORIES}
                 selected={categories}
                 onToggle={(value) => toggleSelection(value, setCategories)}
               />
               <ChipGroup
                 label="Chủ đề"
                 hint="Chọn một hoặc nhiều chủ đề của bài hát"
-                options={TOPIC_OPTIONS}
+                options={SONG_TOPIC_OPTIONS}
                 selected={topics}
                 onToggle={(value) => toggleSelection(value, setTopics)}
               />
@@ -676,7 +697,7 @@ export default function SongForm({
               <div>
                 <h2 className="text-base font-bold text-slate-900">2. Nội dung lời bài hát</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Nhập riêng từng phần (Phiên khúc, Điệp khúc, Coda / Kết). Thứ tự hát và lặp Điệp khúc sẽ chọn ở Editor.
+                  Nhập riêng từng phần (Phiên khúc, Điệp khúc, Coda / Kết). Khi soạn bài trình chiếu, bạn có thể chọn thứ tự hát hoặc bật Lặp Điệp khúc.
                 </p>
               </div>
               <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">{parts.length} phần</span>
@@ -701,7 +722,7 @@ export default function SongForm({
                       aria-label="Chọn loại phần bài hát"
                       className="inline-flex flex-wrap items-center gap-1 rounded-2xl border border-slate-200/80 bg-slate-100/80 p-1 sm:rounded-full"
                     >
-                      {PART_KIND_OPTIONS.map((option) => {
+                      {SONG_PART_KIND_OPTIONS.map((option) => {
                         const active = part.kind === option.value;
                         return (
                           <button
@@ -747,7 +768,7 @@ export default function SongForm({
                       value={part.label}
                       autoComplete="off"
                       onChange={(event) => updatePart(part.id, { label: event.target.value })}
-                      placeholder={`Tên phần (VD: ${PART_KIND_META[part.kind].defaultLabel})`}
+                      placeholder={`Tên phần (VD: ${SONG_PART_KIND_META[part.kind].defaultLabel})`}
                       aria-label="Tên hiển thị của phần"
                       className="w-full rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-1.5 text-sm font-semibold text-slate-800 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100 sm:max-w-xs"
                     />
@@ -772,7 +793,7 @@ export default function SongForm({
             </div>
 
             <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {PART_KIND_OPTIONS.map((option) => (
+              {SONG_PART_KIND_OPTIONS.map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -798,97 +819,251 @@ export default function SongForm({
           </div>
         </div>
 
-        {/* Cột phải: Xem trước nội dung bài hát */}
-        <aside className="space-y-4 lg:sticky lg:top-24">
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-                <Eye className="size-4 text-violet-600" /> Xem trước nội dung
-              </h2>
-              <span className="rounded-full bg-violet-50 px-2.5 py-0.5 text-xs font-semibold text-violet-700">
-                {previewParts.length} phần có lời
-              </span>
-            </div>
-
-            <div className="overflow-hidden rounded-[18px] bg-[#263454] shadow-xl shadow-slate-300/70">
-              <div className="relative aspect-video overflow-hidden px-[10%] py-[8%] text-center text-white">
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_75%_0%,rgba(203,186,151,.45),transparent_35%),linear-gradient(125deg,#172441,#334f77_55%,#182440)]" />
-                <div className="relative flex h-full flex-col items-center justify-center">
-                  {currentPreviewPart ? (
-                    <>
-                      <p className="mb-2 text-[11px] font-bold tracking-[0.16em] text-amber-200 uppercase">
-                        {title.trim() || "TÊN BÀI HÁT"}
-                      </p>
-                      <p className="line-clamp-5 whitespace-pre-line text-sm leading-relaxed font-medium text-white sm:text-base">
-                        {currentPreviewPart.cleanLyrics}
-                      </p>
-                    </>
-                  ) : (
-                    <>
-                      <Music2 className="mb-2 size-8 text-amber-200/80" />
-                      <p className="text-sm font-semibold text-amber-100">{title.trim() || "Xem trước bài hát"}</p>
-                      <p className="mt-1 text-xs text-white/60">Nhập lời bài hát hoặc bấm &ldquo;Điền bài mẫu&rdquo; để soát lại nội dung.</p>
-                    </>
-                  )}
-                </div>
-                {currentPreviewPart && (
-                  <span className="absolute bottom-3 left-4 text-[10px] font-medium text-white/55">
-                    {currentPreviewPart.displayLabel}
-                  </span>
-                )}
-                <span className="absolute bottom-3 right-4 text-[10px] tracking-wider text-white/45">PPTMASS</span>
-              </div>
-            </div>
-
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => setActivePartIndex(Math.max(0, safePartIndex - 1))}
-                disabled={previewParts.length === 0 || safePartIndex === 0}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
-              >
-                <ChevronLeft className="size-3.5" /> Trước
-              </button>
-              <span className="text-xs font-semibold text-slate-500">
-                {previewParts.length === 0 ? "Phần 0 / 0" : `Phần ${safePartIndex + 1} / ${previewParts.length}`}
-              </span>
-              <button
-                type="button"
-                onClick={() => setActivePartIndex(Math.min(previewParts.length - 1, safePartIndex + 1))}
-                disabled={previewParts.length === 0 || safePartIndex >= previewParts.length - 1}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-40"
-              >
-                Tiếp <ChevronRight className="size-3.5" />
-              </button>
-            </div>
-
-            {previewParts.length > 0 && (
-              <div className="mt-4 max-h-64 space-y-2 overflow-y-auto border-t border-slate-100 pt-4 pr-1">
-                {previewParts.map((part, idx) => (
+        {/* Cột phải: Trình xem Sheet nhạc PDF song song (khi có PDF) hoặc Tóm tắt & Soát lời bài hát */}
+        <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+          <div
+            className={cn(
+              "flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white",
+              effectiveRightTab === "pdf" && activePdfUrl
+                ? "lg:h-[calc(100vh-100px)]"
+                : "lg:max-h-[calc(100vh-100px)]",
+            )}
+          >
+            {/* Thanh tiêu đề / Chuyển tab của cột phải */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+              {hasPdf ? (
+                <div className="inline-flex w-full rounded-xl bg-slate-100 p-1">
                   <button
-                    key={part.id}
                     type="button"
-                    onClick={() => setActivePartIndex(idx)}
+                    onClick={() => setRightPanelTab("pdf")}
                     className={cn(
-                      "w-full rounded-xl border px-3 py-2.5 text-left transition",
-                      idx === safePartIndex
-                        ? "border-violet-300 bg-violet-50/80"
-                        : "border-slate-100 bg-slate-50/70 hover:border-slate-200 hover:bg-slate-50",
+                      "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
+                      effectiveRightTab === "pdf"
+                        ? "bg-white text-violet-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900",
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span
+                    <FileText className="size-3.5" />
+                    Bản nhạc PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRightPanelTab("summary")}
+                    className={cn(
+                      "inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition",
+                      effectiveRightTab === "summary"
+                        ? "bg-white text-violet-700 shadow-xs"
+                        : "text-slate-600 hover:text-slate-900",
+                    )}
+                  >
+                    <ListChecks className="size-3.5" />
+                    Soát bài hát
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-0.2 text-[10px] font-bold",
+                        effectiveRightTab === "summary"
+                          ? "bg-violet-100 text-violet-700"
+                          : "bg-slate-200/80 text-slate-600",
+                      )}
+                    >
+                      {previewParts.length}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900">
+                    <ListChecks className="size-4 text-violet-600" /> Tóm tắt &amp; Soát lời
+                  </h2>
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                      isReadyToSave
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-slate-100 text-slate-500",
+                    )}
+                  >
+                    {isReadyToSave ? (
+                      <>
+                        <CheckCircle2 className="size-3" /> Sẵn sàng lưu
+                      </>
+                    ) : (
+                      "Đang soạn"
+                    )}
+                  </span>
+                </>
+              )}
+            </div>
+
+            {effectiveRightTab === "pdf" && activePdfUrl ? (
+              <div className="flex min-h-0 flex-1 flex-col">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/70 px-4 py-2.5">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-bold text-slate-800" title={activePdfName ?? undefined}>
+                      {activePdfName}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      {selectedPdfFile
+                        ? `Tệp mới (${formatPdfBytes(selectedPdfFile.size)}) · chưa lưu`
+                        : "Bản nhạc PDF hiện tại"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setIsPdfExpanded(true)}
+                      title="Phóng to xem bản nhạc"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:border-violet-300 hover:text-violet-700"
+                    >
+                      <Maximize2 className="size-3" /> Phóng to
+                    </button>
+                    <a
+                      href={activePdfUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Mở PDF trong tab mới"
+                      className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 transition hover:border-violet-300 hover:text-violet-700"
+                    >
+                      <ExternalLink className="size-3.5" />
+                    </a>
+                  </div>
+                </div>
+
+                <iframe
+                  key={activePdfUrl}
+                  src={`${activePdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+                  title={`Xem trước bản nhạc - ${activePdfName ?? "PDF"}`}
+                  className="min-h-[480px] w-full flex-1 bg-slate-100 lg:min-h-0"
+                />
+
+                <div className="shrink-0 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-[11px] text-slate-500">
+                  Mẹo: Bạn có thể vừa xem bản nhạc PDF tại đây vừa gõ lời bài hát song song ở cột bên cạnh.
+                </div>
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 flex-col gap-4 p-4 sm:p-5">
+                {/* 1. Thẻ tóm tắt bài hát (hiển thị tương tự trong Thư viện) */}
+                <div className="rounded-xl border border-slate-200/80 bg-slate-50/60 p-3.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p
                         className={cn(
-                          "inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold",
-                          PART_KIND_META[part.kind].badgeClass,
+                          "truncate text-sm font-bold",
+                          formattedPreviewTitle ? "text-slate-900" : "italic text-slate-400",
                         )}
                       >
-                        {part.displayLabel}
-                      </span>
+                        {formattedPreviewTitle || "Chưa đặt tên bài hát"}
+                      </p>
+                      <p className="mt-0.5 truncate text-xs text-slate-500">
+                        {formattedPreviewAuthor ? `Tác giả: ${formattedPreviewAuthor}` : "Chưa nhập tác giả"}
+                      </p>
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-xs leading-5 text-slate-600">{part.cleanLyrics}</p>
-                  </button>
-                ))}
+                    <span
+                      className={cn(
+                        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold",
+                        isPublic ? "bg-violet-100/80 text-violet-700" : "bg-slate-200/80 text-slate-700",
+                      )}
+                    >
+                      {isPublic ? <Globe className="size-3" /> : <Lock className="size-3" />}
+                      {isPublic ? "Công khai" : "Riêng tư"}
+                    </span>
+                  </div>
+
+                  {(categories.length > 0 || topics.length > 0) && (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {categories.map((cat) => (
+                        <span
+                          key={cat}
+                          className="rounded-full bg-violet-100/70 px-2 py-0.5 text-[11px] font-semibold text-violet-800"
+                        >
+                          {cat}
+                        </span>
+                      ))}
+                      {topics.map((topic) => (
+                        <span
+                          key={topic}
+                          className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200/80"
+                        >
+                          {topic}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {formattedPreviewNotes && (
+                    <p className="mt-2.5 border-t border-slate-200/70 pt-2 text-[11px] leading-4.5 text-slate-500">
+                      <strong className="font-semibold text-slate-600">Ghi chú:</strong> {formattedPreviewNotes}
+                    </p>
+                  )}
+                </div>
+
+                {/* 2. Checklist hoàn thiện nhanh */}
+                <div className="flex flex-wrap gap-1.5">
+                  <ChecklistBadge done={Boolean(formattedPreviewTitle)} label="Tên bài hát" />
+                  <ChecklistBadge
+                    done={previewParts.length > 0}
+                    label={previewParts.length > 0 ? `${previewParts.length} phần lời` : "Lời bài hát"}
+                  />
+                  <ChecklistBadge done={hasPdf} label={hasPdf ? "Có PDF" : "PDF (tùy chọn)"} optional />
+                </div>
+
+                {/* 3. Xem trước lời sẽ hiển thị */}
+                <div className="flex min-h-0 flex-1 flex-col border-t border-slate-100 pt-3.5">
+                  <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700">Xem trước lời sẽ hiển thị</span>
+                    {previewParts.length > 0 && (
+                      <span className="text-[11px] font-medium text-slate-400">
+                        {previewParts.length} phần · {totalWordCount} từ
+                      </span>
+                    )}
+                  </div>
+
+                  {previewParts.length > 0 ? (
+                    <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto pr-1">
+                      {previewParts.map((part) => (
+                        <div
+                          key={part.id}
+                          className="rounded-xl border border-slate-200/80 bg-white px-3.5 py-2.5"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={cn(
+                                "inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold",
+                                SONG_PART_KIND_META[part.kind].badgeClass,
+                              )}
+                            >
+                              {part.displayLabel}
+                            </span>
+                            <span className="text-[11px] text-slate-400">{part.wordCount} từ</span>
+                          </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-700">{part.cleanLyrics}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-6 text-center">
+                      <div className="mx-auto mb-2.5 flex size-10 items-center justify-center rounded-xl bg-violet-100/80 text-violet-600">
+                        <FileText className="size-5" />
+                      </div>
+                      <p className="text-xs font-bold text-slate-700">Chưa có nội dung để soát</p>
+                      <p className="mt-1 text-[11px] leading-4.5 text-slate-500">
+                        Gõ lời bài hát để xem trước cách hiển thị tại đây, hoặc đính kèm{" "}
+                        <strong className="font-semibold text-slate-700">Bản nhạc PDF</strong> để vừa xem bản nhạc vừa
+                        nhập lời.
+                      </p>
+                      {!isEditMode && (
+                        <button
+                          type="button"
+                          onClick={fillSampleSong}
+                          disabled={isPending}
+                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-50 disabled:opacity-50"
+                        >
+                          <Sparkles className="size-3" /> Thử điền bài mẫu
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -905,6 +1080,63 @@ export default function SongForm({
           )}
         </aside>
       </div>
+
+      {/* Modal phóng to xem Bản nhạc PDF */}
+      {isPdfExpanded && activePdfUrl && (
+        <div
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 sm:p-6"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Xem phóng to ${activePdfName ?? "bản nhạc PDF"}`}
+          onClick={() => setIsPdfExpanded(false)}
+        >
+          <div
+            className="animate-modal-panel flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+                  <FileText className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-bold text-slate-900">{activePdfName}</h2>
+                  <p className="text-[11px] text-slate-500">
+                    {selectedPdfFile
+                      ? `Tệp mới chọn (${formatPdfBytes(selectedPdfFile.size)}) · chưa lưu`
+                      : "Bản nhạc PDF hiện tại"}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <a
+                  href={activePdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-violet-300 hover:text-violet-700"
+                >
+                  <ExternalLink className="size-3.5" /> Mở tab mới
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setIsPdfExpanded(false)}
+                  aria-label="Đóng khung xem phóng to PDF"
+                  className="rounded-xl p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+            </div>
+
+            <iframe
+              key={`expanded-${activePdfUrl}`}
+              src={`${activePdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+              title={`Xem phóng to PDF - ${activePdfName ?? "Bản nhạc"}`}
+              className="w-full flex-1 bg-slate-100"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -918,7 +1150,7 @@ function ChipGroup({
 }: {
   label: string;
   hint: string;
-  options: string[];
+  options: readonly string[];
   selected: string[];
   onToggle: (value: string) => void;
 }) {
@@ -949,6 +1181,32 @@ function ChipGroup({
         })}
       </div>
     </div>
+  );
+}
+
+function ChecklistBadge({
+  done,
+  label,
+  optional = false,
+}: {
+  done: boolean;
+  label: string;
+  optional?: boolean;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold",
+        done
+          ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+          : optional
+            ? "border-slate-200/80 bg-slate-50 text-slate-400"
+            : "border-amber-200 bg-amber-50/70 text-amber-700",
+      )}
+    >
+      {done ? <Check className="size-3" /> : <Circle className="size-2.5 opacity-60" />}
+      {label}
+    </span>
   );
 }
 

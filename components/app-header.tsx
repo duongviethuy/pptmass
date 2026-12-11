@@ -1,45 +1,40 @@
 import Link from "next/link";
 import { Suspense } from "react";
-import { Church } from "lucide-react";
+import { Presentation } from "lucide-react";
 
+import { AppHeaderNav } from "@/components/app-header-nav";
 import UserMenu, { UserMenuSkeleton } from "@/components/user-menu";
 
-const navItems = [
-  { href: "/", label: "Trang chủ", ready: true },
-  { href: "/slides", label: "Slide của tôi", ready: true },
-  { href: "/songs", label: "Thư viện bài hát", ready: true },
-  { href: "/prayers", label: "Thư viện kinh", ready: true },
-  { href: "/sections", label: "Section đã lưu", ready: true },
-  { href: "/editor", label: "Soạn Thánh lễ", ready: true },
-];
-
-/** Thanh điều hướng chung cho các trang (trừ trình soạn, vốn có header riêng). */
-export default function AppHeader() {
+/** Thanh điều hướng dùng chung cho các khu vực quản lý nội dung. */
+export default function AppHeader({ wide = false }: { wide?: boolean }) {
   return (
-    <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur">
-      <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-5 lg:px-8">
-        <div className="flex items-center gap-8">
-          <Link href="/" className="flex items-center gap-2.5">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-violet-600 text-white shadow-lg shadow-violet-200"><Church className="size-5" /></span>
-            <span className="text-lg font-bold tracking-tight text-slate-900">pptmass</span>
+    <header className="sticky top-0 z-30 border-b border-[#eae5ed]/90 bg-[#fbfbf9]/95 backdrop-blur-xl">
+      <div
+        className={`mx-auto flex h-16 items-center justify-between gap-3 px-4 sm:px-6 lg:px-8 ${
+          wide ? "max-w-[1440px]" : "max-w-7xl"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-3 lg:gap-6">
+          <Link href="/" className="flex shrink-0 items-center gap-2.5">
+            <span className="grid size-9 place-items-center rounded-lg bg-violet-700 text-white shadow-md shadow-violet-200/70">
+              <Presentation className="size-[18px]" />
+            </span>
+            <span className="text-lg font-extrabold tracking-[-0.04em] text-violet-950">pptmass</span>
           </Link>
-          <nav className="hidden items-center gap-1 lg:flex">
-            {navItems.map((item) =>
-              item.ready ? (
-                <Link key={item.href} href={item.href} className="whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-600 transition hover:bg-slate-100 hover:text-slate-900">
-                  {item.label}
-                </Link>
-              ) : (
-                <span key={item.href} className="cursor-not-allowed whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold text-slate-400" title="Sắp có">
-                  {item.label}
-                </span>
-              ),
-            )}
-          </nav>
+          <AppHeaderNav />
         </div>
-        <Suspense fallback={<UserMenuSkeleton />}>
-          <UserMenu />
-        </Suspense>
+        <div className="flex shrink-0 items-center gap-2.5">
+          <Link
+            href="/editor"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-700 px-3.5 text-xs font-extrabold text-white shadow-sm shadow-violet-200/70 transition hover:bg-violet-800"
+          >
+            <Presentation className="size-3.5" />
+            <span className="hidden sm:inline">Soạn mới</span>
+          </Link>
+          <Suspense fallback={<UserMenuSkeleton variant="card" />}>
+            <UserMenu variant="card" />
+          </Suspense>
+        </div>
       </div>
     </header>
   );

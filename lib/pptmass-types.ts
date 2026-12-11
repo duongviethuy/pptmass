@@ -41,6 +41,17 @@ export type Prayer = {
 export type SlideTextAlign = "justify" | "center" | "left";
 export type SlideFontFamily = "Arial" | "Times New Roman" | "Calibri" | "Georgia" | "Tahoma" | "Verdana";
 
+/**
+ * Vùng đệm (lề an toàn) giới hạn khoảng hiển thị nội dung trên slide,
+ * tính theo pixel trên khung chuẩn 720p (1280×720 cho 16:9 hoặc 960×720 cho 4:3, 96 DPI).
+ */
+export type SlidePadding = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+};
+
 export type TextStyle = {
   fontSize: "medium" | "large" | "xlarge";
   /** Cỡ chữ tùy chỉnh theo point (pt). Khi có giá trị, ưu tiên dùng thay cho preset fontSize. */
@@ -63,6 +74,8 @@ export type TextStyle = {
   titleAlign?: SlideTextAlign;
   /** Màu chữ tiêu đề tùy chỉnh (#HEX). */
   titleColor?: string;
+  /** Vùng đệm (khoảng hiển thị) tùy chỉnh cho cụm slide. */
+  slidePadding?: SlidePadding;
   showTitleOnEverySlide: boolean;
   /** Mặc định true cho bài hát: hiện số câu/ký hiệu ở trước câu hát (ĐK:, 1., 2., ...). */
   showPartPrefix?: boolean;
@@ -197,6 +210,8 @@ export type CustomSlideTheme = {
   colorTo: string;
   angle: number;
   textColor: "light" | "dark";
+  /** Lưu kèm vùng đệm trong JSONB custom_theme để tương thích ngay cả khi DB chưa thêm cột slide_padding riêng. */
+  slidePadding?: SlidePadding;
 };
 
 export type Mass = {
@@ -206,6 +221,8 @@ export type Mass = {
   liturgicalSeason?: string;
   parishName?: string;
   aspectRatio: SlideAspectRatio;
+  /** Vùng đệm (khoảng hiển thị nội dung) áp dụng cho toàn bộ bài trình chiếu. */
+  slidePadding?: SlidePadding;
   themeId: MassThemeId;
   customTheme?: CustomSlideTheme;
   isPublic: boolean;
@@ -226,6 +243,7 @@ export type SavedSlideSummary = {
   title: string;
   celebrationDate: string;
   aspectRatio: SlideAspectRatio;
+  slidePadding?: SlidePadding;
   themeId: MassThemeId;
   sectionCount: number;
   slideCount: number;

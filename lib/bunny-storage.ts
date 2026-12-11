@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
 
+import { slugifyVi } from "@/lib/format";
+
 const REGION_HOSTS: Record<string, string> = {
   "": "storage.bunnycdn.com",
   de: "storage.bunnycdn.com",
@@ -295,17 +297,7 @@ export function extractBunnyObjectPathFromUrl(publicUrl: string): string | null 
 
 /** Chuyển tên bài hát / tên tệp tiếng Việt sang slug ASCII an toàn cho URL trên Bunny CDN. */
 export function buildSafeStorageSlug(raw: string, fallback = "file"): string {
-  const slug = raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "d")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
-
-  return slug || fallback;
+  return slugifyVi(raw, fallback, 64);
 }
 
 /**

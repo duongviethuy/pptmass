@@ -2,16 +2,17 @@
 
 import type { AuthError } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
-import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
+import { getRequestOrigin } from "@/lib/server-actions";
+import { extractZodFieldErrors } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export type AuthFormState = {
   status: "idle" | "error" | "success";
   message?: string;
-  fieldErrors?: Partial<Record<"name" | "email" | "password", string>>;
+  fieldErrors?: Partial<Record<"name" | "email" | "password" | "confirmPassword", string>>;
   values?: { name?: string; email?: string };
 };
 
@@ -26,6 +27,10 @@ const signUpSchema = z.object({
   name: z.string().trim().min(2, { error: "Tên hiển thị cần ít nhất 2 ký tự." }).max(80, { error: "Tên hiển thị tối đa 80 ký tự." }),
   email: emailSchema,
   password: z.string().min(8, { error: "Mật khẩu cần ít nhất 8 ký tự." }).max(72, { error: "Mật khẩu tối đa 72 ký tự." }),
+  confirmPassword: z.string().min(1, { error: "Vui lòng nhập lại mật khẩu." }),
+}).refine((data) => data.password === data.confirmPassword, {
+  message: "Mật khẩu nhập lại không khớp.",
+  path: ["confirmPassword"],
 });
 
 function readForm(formData: FormData) {
@@ -33,16 +38,8 @@ function readForm(formData: FormData) {
     name: String(formData.get("name") ?? ""),
     email: String(formData.get("email") ?? "").trim().toLowerCase(),
     password: String(formData.get("password") ?? ""),
+    confirmPassword: String(formData.get("confirmPassword") ?? ""),
   };
-}
-
-function toFieldErrors(error: z.ZodError): AuthFormState["fieldErrors"] {
-  const fieldErrors: AuthFormState["fieldErrors"] = {};
-  for (const issue of error.issues) {
-    const key = issue.path[0] as keyof NonNullable<AuthFormState["fieldErrors"]>;
-    fieldErrors[key] ??= issue.message;
-  }
-  return fieldErrors;
 }
 
 function translateAuthError(error: AuthError): string {
@@ -70,20 +67,11 @@ function translateAuthError(error: AuthError): string {
   }
 }
 
-async function getOrigin() {
-  const headerList = await headers();
-  const origin = headerList.get("origin");
-  if (origin) return origin;
-  const host = headerList.get("x-forwarded-host") ?? headerList.get("host");
-  const protocol = headerList.get("x-forwarded-proto") ?? "http";
-  return `${protocol}://${host}`;
-}
-
 export async function login(_prev: AuthFormState, formData: FormData): Promise<AuthFormState> {
   const raw = readForm(formData);
   const values = { email: raw.email };
   const parsed = loginSchema.safeParse(raw);
-  if (!parsed.success) return { status: "error", fieldErrors: toFieldErrors(parsed.error), values };
+  if (!parsed.success) return { status: "error", fieldErrors: extractZodFieldErrors(parsed.error), values };
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signInWithPassword(parsed.data);
@@ -115,7 +103,7 @@ export async function signUp(_prev: AuthFormState, formData: FormData): Promise<
   const raw = readForm(formData);
   const values = { name: raw.name, email: raw.email };
   const parsed = signUpSchema.safeParse(raw);
-  if (!parsed.success) return { status: "error", fieldErrors: toFieldErrors(parsed.error), values };
+  if (!parsed.success) return { status: "error", fieldErrors: extractZodFieldErrors(parsed.error), values };
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
@@ -123,7 +111,7 @@ export async function signUp(_prev: AuthFormState, formData: FormData): Promise<
     password: parsed.data.password,
     options: {
       data: { display_name: parsed.data.name },
-      emailRedirectTo: `${await getOrigin()}/auth/callback`,
+      emailRedirectTo: `${await getRequestOrigin()}/auth/callback`,
     },
   });
   if (error) return { status: "error", message: translateAuthError(error), values };
@@ -144,16 +132,6 @@ export async function signUp(_prev: AuthFormState, formData: FormData): Promise<
     message: `Đã gửi email xác nhận tới ${parsed.data.email}. Hãy mở email và bấm vào liên kết để kích hoạt tài khoản.`,
     values,
   };
-}
-
-export async function signInWithGoogle() {
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signInWithOAuth({
-    provider: "google",
-    options: { redirectTo: `${await getOrigin()}/auth/callback` },
-  });
-  if (error || !data.url) redirect("/login?error=google");
-  redirect(data.url);
 }
 
 export async function signOut() {

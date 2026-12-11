@@ -3,14 +3,16 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser, isModeratorOrAdmin, resolveProfileDisplayNames } from "@/lib/auth";
+import { resolveProfileDisplayNames } from "@/lib/auth";
+import { formatDateTimeVi } from "@/lib/format";
 import { normalizePrayerPayload } from "@/lib/payload-normalizer";
 import type { Prayer } from "@/lib/pptmass-types";
 import { mapPrayerRow, type PrayerRow } from "@/lib/prayers";
-import { formatDateTimeVi } from "@/lib/songs";
+import { requireAuthorizedUser } from "@/lib/server-actions";
+import { extractZodFieldErrors, isForbiddenRlsError, isSchemaMismatchError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
-export type PrayerActionResult =
+type PrayerActionResult =
   | { status: "success"; prayer: Prayer; updatedAtLabel: string }
   | { status: "deleted"; id: string }
   | { status: "table_missing"; message: string }
@@ -30,31 +32,18 @@ const prayerSchema = z.object({
     .max(10000, { error: "Nội dung kinh tối đa 10.000 ký tự." }),
 });
 
-function parseFieldErrors(error: z.ZodError): { title?: string; content?: string } {
-  const fieldErrors: { title?: string; content?: string } = {};
-  for (const issue of error.issues) {
-    const key = issue.path[0];
-    if (key === "title") fieldErrors.title ??= issue.message;
-    if (key === "content") fieldErrors.content ??= issue.message;
-  }
-  return fieldErrors;
-}
-
 export async function createPrayer(input: { title: string; content: string }): Promise<PrayerActionResult> {
   const parsed = prayerSchema.safeParse(normalizePrayerPayload(input));
   if (!parsed.success) {
     return {
       status: "error",
       message: parsed.error.issues[0]?.message ?? "Dữ liệu kinh chưa hợp lệ.",
-      fieldErrors: parseFieldErrors(parsed.error),
+      fieldErrors: extractZodFieldErrors<"title" | "content">(parsed.error),
     };
   }
 
-  const user = await getCurrentUser();
-  if (!user) return { status: "error", message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
-
-  const canManage = await isModeratorOrAdmin(user.id);
-  if (!canManage) {
+  const user = await requireAuthorizedUser(["admin", "moderator"]);
+  if (!user) {
     return {
       status: "forbidden",
       message: "Chỉ Admin hoặc Quản trị viên mới có quyền thêm kinh mới.",
@@ -73,14 +62,14 @@ export async function createPrayer(input: { title: string; content: string }): P
     .single();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01" || error.code === "23502" || error.code === "PGRST204") {
+    if (isSchemaMismatchError(error)) {
       return {
         status: "table_missing",
         message: "Bảng prayers chưa được tạo hoặc chưa đồng bộ cấu trúc mới. Hãy chạy lại file supabase/schema.sql trong SQL Editor.",
       };
     }
-    if (error.code === "42501") {
-      return { status: "forbidden", message: "Tài khoản của bạn chưa được cấp quyền Admin trong bảng profiles." };
+    if (isForbiddenRlsError(error)) {
+      return { status: "forbidden", message: "Tài khoản của bạn chưa được cấp quyền quản lý kinh." };
     }
     console.error("[prayers] Failed to create prayer:", error.code, error.message);
     return { status: "error", message: "Không thể lưu kinh mới. Vui lòng thử lại." };
@@ -88,8 +77,7 @@ export async function createPrayer(input: { title: string; content: string }): P
 
   revalidatePath("/", "layout");
   const prayerRow = data as PrayerRow;
-  const displayNames = await resolveProfileDisplayNames([prayerRow.created_by], [user]);
-  const prayer = mapPrayerRow(prayerRow, displayNames);
+  const prayer = mapPrayerRow(prayerRow, new Map([[user.id, user.name]]));
   return { status: "success", prayer, updatedAtLabel: formatDateTimeVi(prayer.updatedAt) };
 }
 
@@ -99,15 +87,12 @@ export async function updatePrayer(input: { id: string; title: string; content: 
     return {
       status: "error",
       message: parsed.error.issues[0]?.message ?? "Dữ liệu kinh chưa hợp lệ.",
-      fieldErrors: parseFieldErrors(parsed.error),
+      fieldErrors: extractZodFieldErrors<"title" | "content">(parsed.error),
     };
   }
 
-  const user = await getCurrentUser();
-  if (!user) return { status: "error", message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
-
-  const canManage = await isModeratorOrAdmin(user.id);
-  if (!canManage) {
+  const user = await requireAuthorizedUser(["admin", "moderator"]);
+  if (!user) {
     return { status: "forbidden", message: "Chỉ Admin hoặc Quản trị viên mới có quyền chỉnh sửa kinh." };
   }
 
@@ -120,8 +105,8 @@ export async function updatePrayer(input: { id: string; title: string; content: 
     .single();
 
   if (error) {
-    if (error.code === "42501") {
-      return { status: "forbidden", message: "Tài khoản của bạn chưa có quyền Admin." };
+    if (isForbiddenRlsError(error)) {
+      return { status: "forbidden", message: "Tài khoản của bạn chưa có quyền quản lý kinh." };
     }
     console.error("[prayers] Failed to update prayer:", error.code, error.message);
     return { status: "error", message: "Không thể cập nhật kinh. Vui lòng thử lại." };
@@ -129,17 +114,17 @@ export async function updatePrayer(input: { id: string; title: string; content: 
 
   revalidatePath("/", "layout");
   const prayerRow = data as PrayerRow;
-  const displayNames = await resolveProfileDisplayNames([prayerRow.created_by], [user]);
+  const displayNames =
+    prayerRow.created_by === user.id
+      ? new Map([[user.id, user.name]])
+      : await resolveProfileDisplayNames([prayerRow.created_by], [user]);
   const prayer = mapPrayerRow(prayerRow, displayNames);
   return { status: "success", prayer, updatedAtLabel: formatDateTimeVi(prayer.updatedAt) };
 }
 
 export async function deletePrayer(id: string): Promise<PrayerActionResult> {
-  const user = await getCurrentUser();
-  if (!user) return { status: "error", message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại." };
-
-  const canManage = await isModeratorOrAdmin(user.id);
-  if (!canManage) {
+  const user = await requireAuthorizedUser(["admin", "moderator"]);
+  if (!user) {
     return { status: "forbidden", message: "Chỉ Admin hoặc Quản trị viên mới có quyền xóa kinh." };
   }
 

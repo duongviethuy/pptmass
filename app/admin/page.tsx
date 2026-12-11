@@ -13,22 +13,30 @@ export const metadata: Metadata = {
   title: "Trung tâm Quản trị (Admin) | Pptmass",
 };
 
-export default function AdminPage() {
+export default function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   return (
-    <div className="min-h-screen bg-[#f4f5f8] text-slate-900">
+    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
       <AppHeader />
       <main>
         <Suspense fallback={<AdminSkeleton />}>
-          <AdminLoader />
+          <AdminLoader searchParams={searchParams} />
         </Suspense>
       </main>
     </div>
   );
 }
 
-async function AdminLoader() {
+async function AdminLoader({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>;
+}) {
   await connection();
-  const overview = await getAdminOverview();
+  const [params, overview] = await Promise.all([searchParams, getAdminOverview()]);
 
   if (overview.status === "unauthenticated") {
     redirect("/login");
@@ -59,12 +67,20 @@ async function AdminLoader() {
     );
   }
 
+  const rawTab = typeof params.tab === "string" ? params.tab.trim() : "";
+  const initialTab =
+    rawTab === "prayers" || rawTab === "moderation" || (overview.viewerRole === "admin" && (rawTab === "users" || rawTab === "audit"))
+      ? rawTab
+      : undefined;
+
   return (
     <AdminDashboard
       viewerRole={overview.viewerRole}
+      initialTab={initialTab}
       currentAdminId={overview.currentAdminId}
       currentAdminName={overview.currentAdminName}
       initialUsers={overview.users}
+      initialPrayers={overview.prayers}
       initialPublicSongs={overview.publicSongs}
       initialAuditLogs={overview.auditLogs}
       initialStats={overview.stats}
@@ -77,7 +93,7 @@ async function AdminLoader() {
 
 function AdminSkeleton() {
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="mb-6 h-14 w-64 animate-pulse rounded-xl bg-white" />
       <div className="mb-5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
         {[0, 1, 2, 3].map((i) => (

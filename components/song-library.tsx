@@ -26,7 +26,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { adminModerateSong } from "@/app/admin/actions";
 import { deleteSong } from "@/app/songs/actions";
-import type { Song, SongPartKind } from "@/lib/pptmass-types";
+import { extractFilenameFromDisposition, triggerBlobDownload } from "@/lib/format";
+import type { Song } from "@/lib/pptmass-types";
+import { SONG_CATEGORY_FILTERS, SONG_PART_KIND_META } from "@/lib/song-constants";
 import { cn } from "@/lib/utils";
 
 export type SongWithLabels = Song & {
@@ -35,14 +37,6 @@ export type SongWithLabels = Song & {
 };
 
 type ScopeFilter = "all" | "mine" | "public" | "private";
-
-const CATEGORY_FILTERS = ["Tất cả", "Nhập lễ", "Đáp ca", "Alleluia", "Dâng lễ", "Hiệp lễ", "Kết lễ", "Chầu Thánh Thể"];
-
-const PART_BADGE_CLASS: Record<SongPartKind, string> = {
-  verse: "bg-sky-100 text-sky-700",
-  chorus: "bg-rose-100 text-rose-700",
-  bridge: "bg-amber-100 text-amber-700",
-};
 
 export default function SongLibrary({
   songs,
@@ -162,26 +156,17 @@ export default function SongLibrary({
         const response = await fetch(`/api/download-song-pdf?id=${encodeURIComponent(song.id)}`);
         if (!response.ok) {
           const errJson = (await response.json().catch(() => null)) as { error?: string } | null;
-          setDeleteError(errJson?.error ?? "Không thể tải tệp PDF về máy. Bài hát chưa bị xóa.");
+          setDeleteError(errJson?.error ?? "Không thể tải bản nhạc PDF về máy. Bài hát chưa bị xóa.");
           setDeleteAction("idle");
           return;
         }
 
         const disposition = response.headers.get("Content-Disposition") ?? "";
-        const fileNameMatch = /filename="([^"]+)"/.exec(disposition);
-        const fileName = fileNameMatch?.[1] ?? `${song.title}.pdf`;
-
+        const fileName = extractFilenameFromDisposition(disposition, `${song.title}.pdf`);
         const blob = await response.blob();
-        const objectUrl = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = objectUrl;
-        anchor.download = fileName;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+        triggerBlobDownload(blob, fileName);
       } catch {
-        setDeleteError("Lỗi kết nối khi tải tệp PDF về máy. Bài hát chưa bị xóa.");
+        setDeleteError("Lỗi kết nối khi tải bản nhạc PDF về máy. Bài hát chưa bị xóa.");
         setDeleteAction("idle");
         return;
       }
@@ -200,9 +185,9 @@ export default function SongLibrary({
           setDeleteTarget(null);
           setNotice(
             downloadFirst && song.pdfUrl
-              ? `Đã tải tệp PDF về máy và xóa bài hát "${song.title}" cùng tệp đính kèm.`
+              ? `Đã tải bản nhạc PDF về máy và xóa bài hát "${song.title}".`
               : result.pdfDeleted
-                ? `Đã xóa bài hát "${song.title}" và tệp PDF đính kèm.`
+                ? `Đã xóa bài hát "${song.title}" cùng bản nhạc PDF đính kèm.`
                 : `Đã xóa bài hát "${song.title}".`,
           );
         } else {
@@ -231,26 +216,26 @@ export default function SongLibrary({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <Link href="/" className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 transition hover:text-violet-700">
             <ArrowLeft className="size-3.5" /> Quay lại trang chủ
           </Link>
-          <h1 className="mt-2 flex items-center gap-2.5 text-2xl font-bold tracking-tight text-slate-900">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
+          <h1 className="mt-2 flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-slate-900">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-amber-100 text-amber-700">
               <Library className="size-5" />
             </span>
             Thư viện bài hát
           </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Hiển thị các bài hát do bạn đã thêm và các bài hát có trạng thái công khai.
+          <p className="mt-1.5 text-sm text-slate-500">
+            Nơi lưu các bài hát bạn đã tạo và các bài hát công khai dùng chung.
           </p>
         </div>
 
         <Link
           href="/songs/new"
-          className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-violet-700"
+          className="inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 sm:text-sm"
         >
           <Plus className="size-4" /> Tạo bài hát mới
         </Link>
@@ -273,9 +258,9 @@ export default function SongLibrary({
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
             <div className="text-xs leading-5">
-              <p className="text-sm font-bold text-amber-900">Bảng `songs` trên Supabase chưa được tạo hoặc chưa cập nhật</p>
+              <p className="text-sm font-bold text-amber-900">Thư viện bài hát tạm thời chưa sẵn sàng</p>
               <p className="mt-1 text-amber-800">
-                Hãy mở Supabase Dashboard → SQL Editor và chạy nội dung file `supabase/schema.sql` để tạo bảng và cột `is_public`.
+                Hệ thống lưu trữ đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên để được hỗ trợ.
               </p>
             </div>
           </div>
@@ -329,7 +314,7 @@ export default function SongLibrary({
         </div>
 
         <div className="flex flex-wrap gap-1.5 border-t border-slate-100 pt-3">
-          {CATEGORY_FILTERS.map((category) => {
+          {SONG_CATEGORY_FILTERS.map((category) => {
             const active = categoryFilter === category;
             return (
               <button
@@ -358,7 +343,7 @@ export default function SongLibrary({
           <p className="mt-4 text-base font-bold text-slate-800">Không tìm thấy bài hát nào</p>
           <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
             {accessibleSongs.length === 0
-              ? "Thư viện hiện chưa có bài hát nào. Hãy bấm \"Tạo bài hát mới\" để thêm bài hát đầu tiên lên Supabase."
+              ? "Thư viện hiện chưa có bài hát nào. Hãy bấm \"Tạo bài hát mới\" để thêm bài hát đầu tiên."
               : "Không có bài hát nào khớp với bộ lọc hiện tại. Hãy thử đổi từ khóa hoặc chọn lại bộ lọc."}
           </p>
           <Link
@@ -444,7 +429,7 @@ export default function SongLibrary({
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-[11px] text-slate-400">
                     <span>Thêm bởi: <strong className="font-semibold text-slate-600">{song.createdByName || "Không rõ"}</strong></span>
-                    <span>Tạo: {song.createdAtLabel} · Sửa cuối: {song.updatedAtLabel}</span>
+                    <span>Tạo: {song.createdAtLabel} · Cập nhật: {song.updatedAtLabel}</span>
                   </div>
                 </button>
               );
@@ -502,7 +487,7 @@ export default function SongLibrary({
                         title="Xóa bài hát công khai (quyền Quản trị viên / Admin)"
                         className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50/70 px-2.5 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100"
                       >
-                        <Trash2 className="size-3.5" /> Xóa (QTV)
+                        <Trash2 className="size-3.5" /> Xóa (Quản trị)
                       </button>
                     ) : null}
                   </div>
@@ -519,7 +504,7 @@ export default function SongLibrary({
                   <div className="mb-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2">
                       <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-700">
-                        <FileText className="size-3.5 shrink-0" /> Sheet nhạc PDF
+                        <FileText className="size-3.5 shrink-0" /> Bản nhạc PDF
                       </span>
                       <div className="flex items-center gap-1.5">
                         <a
@@ -541,7 +526,7 @@ export default function SongLibrary({
                     <iframe
                       key={selectedSong.pdfUrl}
                       src={`${selectedSong.pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
-                      title={`Sheet nhạc PDF - ${selectedSong.title}`}
+                      title={`Bản nhạc PDF - ${selectedSong.title}`}
                       className="h-[460px] w-full bg-slate-100"
                     />
                   </div>
@@ -566,7 +551,7 @@ export default function SongLibrary({
                         <span
                           className={cn(
                             "inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold",
-                            PART_BADGE_CLASS[part.kind] ?? "bg-slate-100 text-slate-700",
+                            SONG_PART_KIND_META[part.kind].badgeClass ?? "bg-slate-100 text-slate-700",
                           )}
                         >
                           {part.label}
@@ -584,7 +569,7 @@ export default function SongLibrary({
       {/* Modal xác nhận xóa bài hát (khi có PDF: cho chọn Tải PDF về rồi xóa HOẶC Xóa luôn PDF) */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Xác nhận xóa bài hát"
@@ -595,7 +580,7 @@ export default function SongLibrary({
             }
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
@@ -624,7 +609,7 @@ export default function SongLibrary({
               {deleteTarget.pdfUrl ? (
                 <>
                   <p className="text-xs leading-5 text-slate-600">
-                    Bài hát này đang đính kèm một <strong>tệp sheet nhạc PDF</strong>. Bạn muốn xử lý tệp PDF như thế nào trước khi xóa?
+                    Bài hát này có đính kèm một <strong>bản nhạc PDF</strong>. Bạn muốn xử lý bản nhạc này thế nào trước khi xóa?
                   </p>
 
                   <div className="space-y-2">
@@ -643,10 +628,10 @@ export default function SongLibrary({
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-bold text-slate-900">
-                          {deleteAction === "downloading" ? "Đang tải PDF về máy..." : "Tải PDF về máy rồi mới xóa"}
+                          {deleteAction === "downloading" ? "Đang tải bản nhạc về máy..." : "Tải bản nhạc về máy rồi mới xóa"}
                         </p>
                         <p className="mt-0.5 text-[11px] text-slate-500">
-                          Lưu bản sao sheet nhạc PDF về máy trước, sau đó xóa bài hát và tệp trên server.
+                          Lưu bản sao PDF về máy tính trước, sau đó xóa bài hát này khỏi thư viện.
                         </p>
                       </div>
                     </button>
@@ -666,10 +651,10 @@ export default function SongLibrary({
                       </span>
                       <div className="min-w-0 flex-1">
                         <p className="text-xs font-bold text-rose-900">
-                          {deleteAction === "deleting" ? "Đang xóa bài hát & PDF..." : "Xóa luôn bài hát và tệp PDF"}
+                          {deleteAction === "deleting" ? "Đang xóa bài hát..." : "Xóa luôn bài hát và bản nhạc PDF"}
                         </p>
                         <p className="mt-0.5 text-[11px] text-rose-700/80">
-                          Xóa vĩnh viễn bài hát khỏi thư viện và tệp PDF đính kèm.
+                          Xóa vĩnh viễn bài hát cùng bản nhạc PDF đính kèm khỏi thư viện.
                         </p>
                       </div>
                     </button>
@@ -677,7 +662,7 @@ export default function SongLibrary({
                 </>
               ) : (
                 <p className="text-xs leading-5 text-slate-600">
-                  Bạn có chắc chắn muốn xóa vĩnh viễn bài hát <strong>{deleteTarget.title}</strong> khỏi thư viện không? Hành động này không thể hoàn tác.
+                  Bạn có chắc muốn xóa vĩnh viễn bài hát <strong>{deleteTarget.title}</strong> khỏi thư viện không? Hành động này không thể khôi phục.
                 </p>
               )}
 

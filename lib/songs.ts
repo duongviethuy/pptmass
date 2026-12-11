@@ -1,5 +1,6 @@
 import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import type { Song, SongPart } from "@/lib/pptmass-types";
+import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export type SongRow = {
@@ -23,26 +24,6 @@ export type ListSongsResult = {
   tableMissing: boolean;
   error?: string;
 };
-
-/** Định dạng ISO timestamp sang dạng dễ đọc theo giờ Việt Nam: HH:mm · dd/MM/yyyy. */
-export function formatDateTimeVi(iso?: string): string {
-  if (!iso) return "Vừa xong";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-
-  const parts = new Intl.DateTimeFormat("vi-VN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    timeZone: "Asia/Ho_Chi_Minh",
-    hour12: false,
-  }).formatToParts(date);
-
-  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
-  return `${pick("hour")}:${pick("minute")} · ${pick("day")}/${pick("month")}/${pick("year")}`;
-}
 
 export function mapSongRow(row: SongRow, displayNames?: ReadonlyMap<string, string>): Song {
   const categories = row.categories ?? [];
@@ -90,7 +71,7 @@ export async function listSongs(limit = 100): Promise<ListSongsResult> {
   const { data, error } = await query;
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01" || error.code === "42703" || error.code === "PGRST204") {
+    if (isMissingTableError(error) || isMissingColumnError(error)) {
       return { songs: [], tableMissing: true };
     }
     console.error("[songs] Failed to list songs:", error.code, error.message);

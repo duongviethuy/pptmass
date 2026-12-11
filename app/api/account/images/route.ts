@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { isBunnyStorageConfigured, listBunnyFilesRecursive } from "@/lib/bunny-storage";
-import { formatDateTimeVi } from "@/lib/songs";
+import { formatDateTimeVi } from "@/lib/format";
 import { createClient } from "@/lib/supabase/server";
 
 export type UserLibraryImageItem = {
@@ -30,8 +30,9 @@ export async function GET() {
     }
 
     const rawFiles = await listBunnyFilesRecursive(`mass-images/${user.id}`);
+    const avatarPrefix = `mass-images/${user.id}/avatar/`;
     const images: UserLibraryImageItem[] = rawFiles
-      .filter((item) => !item.fileName.toLowerCase().endsWith(".pdf"))
+      .filter((item) => !item.fileName.toLowerCase().endsWith(".pdf") && !item.objectPath.startsWith(avatarPrefix))
       .sort((a, b) => b.lastChanged.localeCompare(a.lastChanged))
       .map((item) => ({
         objectPath: item.objectPath,

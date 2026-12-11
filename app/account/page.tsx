@@ -17,7 +17,7 @@ export default function AccountPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   return (
-    <div className="min-h-screen bg-[#f4f5f8] text-slate-900">
+    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
       <AppHeader />
       <main>
         <Suspense fallback={<AccountSkeleton />}>
@@ -41,7 +41,8 @@ async function AccountLoader({
   }
 
   const rawTab = typeof params.tab === "string" ? params.tab.trim() : "";
-  const initialTab = rawTab === "security" || rawTab === "files" ? rawTab : "profile";
+  const initialTab =
+    rawTab === "presentation" || rawTab === "security" || rawTab === "files" ? rawTab : "profile";
 
   return (
     <AccountDashboard
@@ -57,11 +58,11 @@ async function AccountLoader({
 
 function AccountSkeleton() {
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
-      <div className="mb-6 h-16 w-72 animate-pulse rounded-xl bg-white" />
-      <div className="grid gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <div className="h-64 animate-pulse rounded-xl bg-white" />
-        <div className="h-96 animate-pulse rounded-xl bg-white" />
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="mb-6 h-16 w-72 animate-pulse rounded-2xl bg-white" />
+      <div className="grid gap-6 lg:grid-cols-[265px_minmax(0,1fr)]">
+        <div className="h-64 animate-pulse rounded-2xl bg-white" />
+        <div className="h-96 animate-pulse rounded-2xl bg-white" />
       </div>
     </div>
   );

@@ -4,9 +4,15 @@ import type {
   MassThemeId,
   SectionKind,
   SlideAspectRatio,
+  SlidePadding,
   Song,
 } from "@/lib/pptmass-types";
-import { DEFAULT_CUSTOM_THEME, buildSectionSlides, type SlidePreviewItem } from "@/lib/slide-utils";
+import {
+  buildSectionSlides,
+  normalizeSlidePadding,
+  resolveEffectiveSectionTheme,
+  type SlidePreviewItem,
+} from "@/lib/slide-utils";
 
 export type PresentationStartFrom = "current" | "beginning";
 export type PresentationDisplayMode = "fullscreen" | "presenter";
@@ -36,6 +42,7 @@ export type PresentationDeck = {
   title: string;
   celebrationDate: string;
   aspectRatio: SlideAspectRatio;
+  slidePadding?: SlidePadding;
   slides: PresentationSlide[];
   sections: PresentationSectionSummary[];
 };
@@ -54,7 +61,6 @@ export type PresentationMessage =
       currentIndex: number;
     }
   | { type: "REQUEST_NAV"; sessionId: string; delta: number }
-  | { type: "REQUEST_GOTO"; sessionId: string; index: number }
   | { type: "AUDIENCE_CLOSED"; sessionId: string }
   | { type: "END_SESSION"; sessionId: string };
 
@@ -70,20 +76,19 @@ export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>)
   const slides: PresentationSlide[] = [];
   const sections: PresentationSectionSummary[] = [];
 
+  const slidePadding = normalizeSlidePadding(mass.slidePadding);
+
   for (const section of mass.sections) {
     const linkedSong = section.kind === "song" ? songLookup.get(section.songId) : undefined;
-    const previews = buildSectionSlides(section, linkedSong, mass.aspectRatio);
+    const previews = buildSectionSlides(section, linkedSong, mass.aspectRatio, slidePadding);
     const startIndex = slides.length;
 
     // Section Hình ảnh luôn độc lập trên nền trắng trung tính (không bị ảnh hưởng bởi theme chữ)
-    const effectiveThemeId: MassThemeId =
-      section.kind === "image" ? "pure-white" : (section.themeId ?? mass.themeId);
-    const effectiveCustomTheme: CustomSlideTheme | undefined =
-      effectiveThemeId === "custom"
-        ? section.kind === "image"
-          ? DEFAULT_CUSTOM_THEME
-          : { ...(section.customTheme ?? mass.customTheme ?? DEFAULT_CUSTOM_THEME) }
-        : undefined;
+    const { themeId: effectiveThemeId, customTheme: effectiveCustomTheme } = resolveEffectiveSectionTheme(
+      section,
+      mass.themeId,
+      mass.customTheme,
+    );
 
     previews.forEach((preview, slideIndexInSection) => {
       slides.push({
@@ -115,6 +120,7 @@ export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>)
     title: mass.title.trim() || "Trình chiếu Thánh lễ",
     celebrationDate: mass.celebrationDate ?? "",
     aspectRatio: mass.aspectRatio,
+    slidePadding,
     slides,
     sections,
   };

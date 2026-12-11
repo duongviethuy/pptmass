@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { createClient } from "@/lib/supabase/server";
 
-/** Nhận mã xác thực (đăng nhập Google, xác nhận email) từ Supabase và đổi thành session. */
+/** Nhận mã xác nhận email từ Supabase và đổi thành session. */
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const code = searchParams.get("code");

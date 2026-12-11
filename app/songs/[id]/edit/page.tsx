@@ -10,12 +10,12 @@ import { getSongByIdForEdit } from "@/lib/songs";
 
 export const metadata: Metadata = {
   title: "Chỉnh sửa bài hát | Pptmass",
-  description: "Chỉnh sửa thông tin, lời bài hát và sheet nhạc PDF trên Pptmass.",
+  description: "Chỉnh sửa thông tin, lời bài hát và bản nhạc PDF trên Pptmass.",
 };
 
 export default function EditSongPage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <div className="min-h-screen bg-[#f7f8fc] text-slate-900">
+    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
       <AppHeader />
       <main>
         <Suspense fallback={<EditSongSkeleton />}>
@@ -43,7 +43,7 @@ async function EditSongLoader({ params }: { params: Promise<{ id: string }> }) {
               : "Không tìm thấy bài hát hoặc bạn không có quyền sửa"}
           </h1>
           <p className="mt-1.5 text-xs leading-5 text-slate-500">
-            Chỉ người tạo bài hát mới có quyền chỉnh sửa nội dung và sheet nhạc PDF của bài hát đó.
+            Chỉ người tạo bài hát mới có quyền chỉnh sửa nội dung và bản nhạc PDF của bài hát đó.
           </p>
           <div className="mt-6 flex justify-center gap-2.5">
             <Link
@@ -63,8 +63,8 @@ async function EditSongLoader({ params }: { params: Promise<{ id: string }> }) {
 
 function EditSongSkeleton() {
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
-      <div className="h-7 w-52 animate-pulse rounded-lg bg-slate-200" />
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="h-16 w-64 animate-pulse rounded-2xl bg-white" />
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_390px]">
         <div className="h-96 animate-pulse rounded-2xl border border-slate-200 bg-white" />
         <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />

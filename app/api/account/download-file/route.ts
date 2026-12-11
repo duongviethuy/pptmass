@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
 import { downloadFromBunnyStorage } from "@/lib/bunny-storage";
+import { buildAttachmentHeaders } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 /** Tải về máy một tệp thuộc sở hữu của chính người dùng đang đăng nhập với `Content-Disposition: attachment`. */
@@ -26,16 +27,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Không tìm thấy tệp trên hệ thống lưu trữ." }, { status: 404 });
     }
 
-    const rawName = (objectPath.split("/").pop() || "file").replace(/[\r\n"]/g, "");
-    const safeFileName = rawName.replace(/[^a-zA-Z0-9._-]/g, "_") || "file";
+    const rawName = objectPath.split("/").pop() || "file";
 
     return new NextResponse(new Uint8Array(downloaded.buffer), {
       status: 200,
-      headers: {
-        "Content-Type": downloaded.contentType,
-        "Content-Disposition": `attachment; filename="${safeFileName}"; filename*=UTF-8''${encodeURIComponent(rawName)}`,
-        "Cache-Control": "no-store",
-      },
+      headers: buildAttachmentHeaders({
+        contentType: downloaded.contentType,
+        fileName: rawName,
+      }),
     });
   } catch (error) {
     console.error("[api/account/download-file] Failed to download user file:", error);

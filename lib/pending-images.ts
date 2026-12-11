@@ -1,4 +1,5 @@
 import type { Mass, MassSection } from "@/lib/pptmass-types";
+import { collectImageUrlsFromSections as collectRawImageUrls, replaceImageUrlsInSections } from "@/lib/section-media";
 
 const ALLOWED_IMAGE_MIMES = new Set(["image/jpeg", "image/jpg", "image/png", "image/webp", "image/gif", "image/avif"]);
 const MAX_IMAGE_SIZE_BYTES = 15 * 1024 * 1024; // 15MB (nén tự động về Full HD < 1MB khi lưu)
@@ -12,7 +13,7 @@ const pendingImageRegistry = new Map<string, File>();
 
 export function validateLocalImageFile(file: File): string | null {
   if (!ALLOWED_IMAGE_MIMES.has(file.type.toLowerCase())) {
-    return "Vui lòng chọn đúng tệp ảnh (JPG, PNG, WebP, AVIF hoặc GIF).";
+    return "Vui lòng chọn tệp hình ảnh hợp lệ (JPG, PNG...).";
   }
   if (file.size > MAX_IMAGE_SIZE_BYTES) {
     return "Ảnh vượt quá dung lượng tối đa 15MB. Vui lòng chọn ảnh nhẹ hơn.";
@@ -42,18 +43,11 @@ export function revokePendingImageUrl(blobUrl: string): void {
 }
 
 /** Gom tất cả URL ảnh (ảnh bìa + ảnh nền slide) hiện đang dùng trong danh sách section. */
-export function collectImageUrlsFromSections(sections: MassSection[]): Set<string> {
+function collectImageUrlsFromSections(sections: MassSection[]): Set<string> {
   const urls = new Set<string>();
-  for (const section of sections) {
-    if (section.kind === "image") {
-      if (section.imageUrl?.trim()) urls.add(section.imageUrl.trim());
-      continue;
-    }
-    for (const slide of section.slides ?? []) {
-      if (slide.backgroundImage?.url?.trim()) {
-        urls.add(slide.backgroundImage.url.trim());
-      }
-    }
+  for (const raw of collectRawImageUrls(sections)) {
+    const trimmed = raw.trim();
+    if (trimmed) urls.add(trimmed);
   }
   return urls;
 }
@@ -64,37 +58,6 @@ export function countPendingImagesInSections(sections: MassSection[]): number {
     if (isPendingImageUrl(url)) count += 1;
   }
   return count;
-}
-
-/** Thay thế đồng loạt các URL ảnh (từ `blob:` sang URL CDN Bunny hoặc Data URL) trong danh sách section. */
-export function replaceImageUrlsInSections(sections: MassSection[], replacements: Map<string, string>): MassSection[] {
-  if (replacements.size === 0) return sections;
-
-  return sections.map((section) => {
-    if (section.kind === "image") {
-      const nextUrl = section.imageUrl ? replacements.get(section.imageUrl) : undefined;
-      return nextUrl ? { ...section, imageUrl: nextUrl } : section;
-    }
-
-    if (!section.slides || section.slides.length === 0) return section;
-
-    let changed = false;
-    const nextSlides = section.slides.map((slide) => {
-      const currentUrl = slide.backgroundImage?.url;
-      const nextUrl = currentUrl ? replacements.get(currentUrl) : undefined;
-      if (!nextUrl || !slide.backgroundImage) return slide;
-      changed = true;
-      return {
-        ...slide,
-        backgroundImage: {
-          ...slide.backgroundImage,
-          url: nextUrl,
-        },
-      };
-    });
-
-    return changed ? { ...section, slides: nextSlides } : section;
-  });
 }
 
 /** Gọi API xóa các tệp vừa tải lên Bunny để rollback sạch sẽ nếu bước lưu DB bị lỗi. */
@@ -139,7 +102,7 @@ export async function uploadPendingImagesForSections(
     for (const blobUrl of pendingUrls) {
       const file = pendingImageRegistry.get(blobUrl);
       if (!file) {
-        throw new Error("Một tệp ảnh tạm đã hết hạn trong bộ nhớ trình duyệt. Vui lòng chọn lại ảnh đó.");
+        throw new Error("Một hình ảnh vừa chọn cần được tải lại. Vui lòng chọn lại ảnh đó rồi lưu.");
       }
 
       const formData = new FormData();
@@ -188,9 +151,9 @@ function readFileAsDataUrl(file: File): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === "string") resolve(reader.result);
-      else reject(new Error("Không thể đọc dữ liệu ảnh cục bộ."));
+      else reject(new Error("Không thể đọc tệp ảnh này. Vui lòng thử chọn ảnh khác."));
     };
-    reader.onerror = () => reject(new Error("Không thể đọc dữ liệu ảnh cục bộ."));
+    reader.onerror = () => reject(new Error("Không thể đọc tệp ảnh này. Vui lòng thử chọn ảnh khác."));
     reader.readAsDataURL(file);
   });
 }
@@ -199,7 +162,7 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Không thể giải mã hình ảnh."));
+    img.onerror = () => reject(new Error("Không thể đọc hình ảnh này. Vui lòng thử ảnh khác."));
     img.src = src;
   });
 }

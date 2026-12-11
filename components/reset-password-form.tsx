@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, CheckCircle2, Church, Eye, EyeOff, KeyRound, Loader2 } from "lucide-react";
+import { AlertCircle, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Presentation } from "lucide-react";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
@@ -31,11 +31,13 @@ export default function ResetPasswordForm() {
   }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-[#f4f5f8] p-5">
-      <section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-200/60 sm:p-8">
-        <Link href="/" className="mb-6 inline-flex items-center gap-2 text-lg font-bold tracking-tight text-slate-900">
-          <span className="flex size-9 items-center justify-center rounded-xl bg-violet-600 text-white">
-            <Church className="size-5" />
+    <main className="relative grid min-h-[100dvh] place-items-center overflow-hidden bg-[#f8f7ff] p-5">
+      <div aria-hidden className="absolute -left-32 top-[-10rem] size-[30rem] rounded-full bg-violet-200/45 blur-3xl" />
+      <div aria-hidden className="absolute -bottom-48 right-[-8rem] size-[32rem] rounded-full bg-violet-200/40 blur-3xl" />
+      <section className="relative w-full max-w-md rounded-3xl border border-white bg-white/90 p-7 shadow-[0_28px_70px_-40px_rgba(64,30,121,0.45)] backdrop-blur sm:p-9">
+        <Link href="/" className="mb-8 inline-flex items-center gap-2.5 text-lg font-extrabold tracking-[-0.04em] text-violet-950">
+          <span className="grid size-10 place-items-center rounded-xl bg-violet-700 text-white shadow-lg shadow-violet-200">
+            <Presentation className="size-5" />
           </span>
           pptmass
         </Link>
@@ -44,7 +46,7 @@ export default function ResetPasswordForm() {
           <KeyRound className="size-4" />
           <p className="text-xs font-bold tracking-wide uppercase">Khôi phục tài khoản</p>
         </div>
-        <h1 className="mt-1.5 text-2xl font-extrabold tracking-tight text-slate-950">Đặt lại mật khẩu mới</h1>
+        <h1 className="mt-1.5 text-3xl font-extrabold tracking-[-0.04em] text-violet-950">Đặt lại mật khẩu mới</h1>
         <p className="mt-1.5 text-sm leading-6 text-slate-500">
           Nhập mật khẩu mới cho tài khoản của bạn (tối thiểu 8 ký tự).
         </p>
@@ -100,7 +102,7 @@ export default function ResetPasswordForm() {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 placeholder="Ít nhất 8 ký tự"
-                className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
+                className="mt-1.5 h-11 w-full rounded-xl border border-violet-100 bg-white px-3.5 text-sm outline-none transition focus:border-violet-500 focus:ring-4 focus:ring-violet-100"
               />
             </label>
 
@@ -115,14 +117,14 @@ export default function ResetPasswordForm() {
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
                 placeholder="Nhập lại mật khẩu mới"
-                className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm outline-none transition focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
+                className="mt-1.5 h-11 w-full rounded-xl border border-violet-100 bg-white px-3.5 text-sm outline-none transition focus:border-violet-500 focus:ring-4 focus:ring-violet-100"
               />
             </label>
 
             <button
               type="submit"
               disabled={isSubmitting}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-violet-700 disabled:opacity-60"
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-700 to-purple-600 text-sm font-extrabold text-white shadow-lg shadow-violet-200 transition hover:from-violet-800 hover:to-purple-700 disabled:opacity-60"
             >
               {isSubmitting && <Loader2 className="size-4 animate-spin" />}
               {isSubmitting ? "Đang cập nhật..." : "Lưu mật khẩu mới"}

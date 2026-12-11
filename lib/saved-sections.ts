@@ -1,5 +1,6 @@
 import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import type { MassSection, SavedSection, SectionKind } from "@/lib/pptmass-types";
+import { isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export type SavedSectionRow = {
@@ -52,7 +53,7 @@ export async function listSavedSections(limit = 200): Promise<ListSavedSectionsR
     .limit(limit);
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (isMissingTableError(error)) {
       return { sections: [], tableMissing: true };
     }
     console.error("[saved-sections] Failed to list saved sections:", error.code, error.message);

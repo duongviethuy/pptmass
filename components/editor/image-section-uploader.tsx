@@ -16,6 +16,8 @@ export function ImageSectionUploader({
   coverSectionCount,
   existingCoverImage,
   readOnly,
+  hideApplyToAllCovers = false,
+  saveActionHint = "lưu bài trình chiếu",
   onChangeCategory,
   onChangeImage,
   onChangeFit,
@@ -27,6 +29,8 @@ export function ImageSectionUploader({
   coverSectionCount: number;
   existingCoverImage?: { imageUrl: string; imageFit: ImageFitMode };
   readOnly: boolean;
+  hideApplyToAllCovers?: boolean;
+  saveActionHint?: string;
   onChangeCategory: (category: ImageCategory) => void;
   onChangeImage: (url: string | undefined) => void;
   onChangeFit: (fit: ImageFitMode) => void;
@@ -123,10 +127,12 @@ export function ImageSectionUploader({
             <Upload className="size-5" />
           </div>
           <p className="text-sm font-bold text-slate-800">
-            Chọn {IMAGE_CATEGORY_LABELS[imageCategory].toLowerCase()}
+            Thêm {IMAGE_CATEGORY_LABELS[imageCategory].toLowerCase()}
           </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Kéo thả ảnh hoặc chọn từ máy (JPG, PNG, WebP, AVIF · ≤ 15MB, tự nén Full HD &lt; 1MB). Ảnh sẽ được lưu khi bạn bấm Lưu slide.
+          <p className="mt-1.5 text-xs leading-5 text-slate-500">
+            Kéo thả ảnh vào đây, chọn từ máy tính hoặc lấy lại từ thư viện ảnh đã tải lên.
+            <br />
+            Hỗ trợ ảnh phổ biến (JPG, PNG...), tối đa 15MB. Ảnh chỉ được lưu khi bạn {saveActionHint}.
           </p>
 
           {!readOnly && (
@@ -178,8 +184,8 @@ export function ImageSectionUploader({
               <p className="text-xs font-bold text-slate-800">{IMAGE_CATEGORY_LABELS[imageCategory]} đã chọn</p>
               <p className={cn("mt-0.5 text-[11px]", isLocalPending ? "font-medium text-amber-700" : "text-emerald-700")}>
                 {isLocalPending
-                  ? "Ảnh tạm trên máy · sẽ được lưu khi bấm Lưu slide"
-                  : "Đã lưu · sẵn sàng trình chiếu & xuất PPTX"}
+                  ? `Đang xem trước · sẽ được lưu khi bạn ${saveActionHint}`
+                  : "Đã lưu · sẵn sàng trình chiếu & xuất PowerPoint"}
               </p>
 
               {!readOnly && (
@@ -215,11 +221,11 @@ export function ImageSectionUploader({
           </div>
 
           <div className="border-t border-slate-200/70 pt-3">
-            <span className="block text-xs font-semibold text-slate-600">Chế độ hiển thị trên slide</span>
+            <span className="block text-xs font-semibold text-slate-600">Cách hiển thị ảnh</span>
             <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-xl bg-slate-200/70 p-1">
               {(
                 [
-                  { value: "cover", label: "Phủ kín slide" },
+                  { value: "cover", label: "Phủ kín khung" },
                   { value: "contain", label: "Vừa khung (không cắt)" },
                 ] as const
               ).map((opt) => (
@@ -242,7 +248,7 @@ export function ImageSectionUploader({
             </div>
           </div>
 
-          {imageCategory === "cover" && !readOnly && (
+          {!hideApplyToAllCovers && imageCategory === "cover" && !readOnly && (
             <div className="border-t border-slate-200/70 pt-3">
               <button
                 type="button"
@@ -254,15 +260,15 @@ export function ImageSectionUploader({
                 className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
               >
                 <Sparkles className="size-3.5" />
-                Áp dụng cho tất cả section Ảnh bìa lễ ({coverSectionCount})
+                Dùng cho tất cả mục Ảnh bìa lễ ({coverSectionCount})
               </button>
               {coverSectionCount <= 1 ? (
                 <p className="mt-1.5 text-center text-[11px] text-slate-400">
-                  Khi có từ 2 section Ảnh bìa lễ trở lên, bấm nút này để đồng bộ ảnh cho tất cả cùng lúc.
+                  Khi bài có từ 2 mục Ảnh bìa lễ trở lên, bấm nút này để áp dụng ảnh này cho tất cả cùng lúc.
                 </p>
               ) : appliedAllFeedback ? (
                 <p className="mt-1.5 flex items-center justify-center gap-1 text-[11px] font-semibold text-emerald-700">
-                  <CheckCircle2 className="size-3.5" /> Đã đồng bộ ảnh bìa cho cả {coverSectionCount} section Ảnh bìa lễ.
+                  <CheckCircle2 className="size-3.5" /> Đã áp dụng ảnh bìa cho cả {coverSectionCount} mục Ảnh bìa lễ.
                 </p>
               ) : null}
             </div>

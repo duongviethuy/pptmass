@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
+import { getCurrentUser } from "@/lib/auth";
 import {
   buildDatedImageFileName,
   deleteDirectoryFromBunnyStorage,
@@ -13,20 +13,31 @@ import {
   isBunnyStorageConfigured,
   uploadToBunnyStorage,
 } from "@/lib/bunny-storage";
+import { DATE_ISO_RE, formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio } from "@/lib/pptmass-types";
+import { collectImageUrlsFromSections, findCoverImageUrl, replaceImageUrlsInSections } from "@/lib/section-media";
+import {
+  DEFAULT_CUSTOM_THEME,
+  isDefaultSlidePadding,
+  normalizeSlidePadding,
+} from "@/lib/slide-utils";
 import {
   extractOwnedBunnyPathsFromSections,
-  isValidUuid,
   mapSlideRowToMass,
   mapSlideRowToSummary,
   type SlideFullRow,
   type SlideSummaryRow,
 } from "@/lib/slides";
-import { formatDateTimeVi } from "@/lib/songs";
+import {
+  isForbiddenRlsError,
+  isMissingColumnError,
+  isMissingTableError,
+  isSchemaMismatchError,
+} from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
-export type SlideActionResult =
+type SlideActionResult =
   | {
       status: "success";
       slide: Mass;
@@ -49,20 +60,11 @@ const titleSchema = z
   .min(1, { error: "Vui lòng nhập tên bài trình chiếu trước khi lưu." })
   .max(180, { error: "Tên bài trình chiếu tối đa 180 ký tự." });
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_RATIOS = new Set<SlideAspectRatio>(["16:9", "4:3"]);
 const VALID_THEMES = new Set<MassThemeId>(["pure-white", "warm-light", "lenten-violet", "feast-red", "custom"]);
 
 function hasUnresolvedBlobUrl(sections: MassSection[]): boolean {
-  for (const section of sections) {
-    if (section.kind === "image" && section.imageUrl?.startsWith("blob:")) return true;
-    if (section.kind !== "image") {
-      for (const slide of section.slides ?? []) {
-        if (slide.backgroundImage?.url?.startsWith("blob:")) return true;
-      }
-    }
-  }
-  return false;
+  return collectImageUrlsFromSections(sections).some((url) => url.startsWith("blob:"));
 }
 
 function computeSlideCount(sections: MassSection[]): number {
@@ -83,20 +85,6 @@ function computeSlideCount(sections: MassSection[]): number {
   return count;
 }
 
-function findCoverImageUrl(sections: MassSection[]): string | null {
-  for (const section of sections) {
-    if (section.kind === "image" && section.imageCategory === "cover" && section.imageUrl?.trim()) {
-      return section.imageUrl.trim();
-    }
-  }
-  for (const section of sections) {
-    if (section.kind === "image" && section.imageUrl?.trim()) {
-      return section.imageUrl.trim();
-    }
-  }
-  return null;
-}
-
 /** Thu thập tất cả objectPath đang được tham chiếu ở các slide khác (`id !== excludeSlideId`) và các section cá nhân của user. */
 async function collectPathsReferencedElsewhere(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -104,17 +92,10 @@ async function collectPathsReferencedElsewhere(
   excludeSlideId: string,
 ): Promise<Set<string>> {
   const referenced = new Set<string>();
-  const addUrl = (url?: string) => {
-    if (!url) return;
-    const path = extractBunnyObjectPathFromUrl(url);
-    if (path) referenced.add(path);
-  };
-  const walk = (sections: MassSection[]) => {
-    for (const sec of sections) {
-      if (sec.kind === "image") addUrl(sec.imageUrl);
-      else {
-        for (const s of sec.slides ?? []) addUrl(s.backgroundImage?.url);
-      }
+  const addSections = (sections: MassSection[]) => {
+    for (const url of collectImageUrlsFromSections(sections)) {
+      const path = extractBunnyObjectPathFromUrl(url);
+      if (path) referenced.add(path);
     }
   };
 
@@ -124,10 +105,10 @@ async function collectPathsReferencedElsewhere(
   ]);
 
   for (const row of (otherSlidesRes.data ?? []) as Array<{ sections: MassSection[] | null }>) {
-    if (Array.isArray(row.sections)) walk(row.sections);
+    if (Array.isArray(row.sections)) addSections(row.sections);
   }
   for (const row of (savedSectionsRes.data ?? []) as Array<{ section_data: MassSection | null }>) {
-    if (row.section_data) walk([row.section_data]);
+    if (row.section_data) addSections([row.section_data]);
   }
   return referenced;
 }
@@ -143,7 +124,7 @@ export async function saveMassSlide(input: {
   mass: Mass;
 }): Promise<SlideActionResult> {
   if (!isValidUuid(input.id)) {
-    return { status: "error", message: "Mã định danh slide (UUID) không hợp lệ." };
+    return { status: "error", message: "Mã bài trình chiếu không hợp lệ." };
   }
 
   const parsedTitle = titleSchema.safeParse(input.mass?.title ?? "");
@@ -152,7 +133,7 @@ export async function saveMassSlide(input: {
   }
 
   if (!Array.isArray(input.mass?.sections) || input.mass.sections.length === 0) {
-    return { status: "error", message: "Bài trình chiếu phải có ít nhất 1 section." };
+    return { status: "error", message: "Bài trình chiếu cần có ít nhất 1 mục." };
   }
 
   if (hasUnresolvedBlobUrl(input.mass.sections)) {
@@ -170,9 +151,24 @@ export async function saveMassSlide(input: {
   const normalizedSections = input.mass.sections.map((section) => normalizeSectionForStorage(section));
   const aspectRatio: SlideAspectRatio = VALID_RATIOS.has(input.mass.aspectRatio) ? input.mass.aspectRatio : "16:9";
   const themeId: MassThemeId = VALID_THEMES.has(input.mass.themeId) ? input.mass.themeId : "pure-white";
-  const customTheme = themeId === "custom" ? normalizeCustomTheme(input.mass.customTheme) : null;
+  const customPadding =
+    input.mass.slidePadding && !isDefaultSlidePadding(input.mass.slidePadding)
+      ? normalizeSlidePadding(input.mass.slidePadding)
+      : undefined;
+  const baseCustomTheme =
+    themeId === "custom"
+      ? normalizeCustomTheme(input.mass.customTheme)
+      : customPadding
+        ? normalizeCustomTheme(input.mass.customTheme ?? DEFAULT_CUSTOM_THEME)
+        : null;
+  const customTheme = baseCustomTheme
+    ? {
+        ...baseCustomTheme,
+        ...(customPadding ? { slidePadding: customPadding } : {}),
+      }
+    : null;
   const rawDate = (input.mass.celebrationDate ?? "").trim();
-  const celebrationDate = DATE_RE.test(rawDate) ? rawDate : null;
+  const celebrationDate = DATE_ISO_RE.test(rawDate) ? rawDate : null;
 
   const sectionCount = normalizedSections.length;
   const slideCount = computeSlideCount(normalizedSections);
@@ -194,10 +190,10 @@ export async function saveMassSlide(input: {
       .maybeSingle();
 
     if (fetchError) {
-      if (fetchError.code === "PGRST205" || fetchError.code === "42P01") {
+      if (isMissingTableError(fetchError)) {
         return {
           status: "table_missing",
-          message: "Bảng slides chưa được tạo trên Supabase. Hãy chạy mục 6 trong file supabase/schema.sql.",
+          message: "Hệ thống lưu trữ bài trình chiếu đang tạm gián đoạn. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
         };
       }
       console.error("[slides] Failed to load existing slide before update:", fetchError.code, fetchError.message);
@@ -212,10 +208,12 @@ export async function saveMassSlide(input: {
     }
   }
 
+  const slidePadding = normalizeSlidePadding(input.mass.slidePadding);
   const dbPayload = {
     title: parsedTitle.data,
     celebration_date: celebrationDate,
     aspect_ratio: aspectRatio,
+    slide_padding: slidePadding,
     theme_id: themeId,
     custom_theme: customTheme,
     sections: normalizedSections,
@@ -224,42 +222,51 @@ export async function saveMassSlide(input: {
     cover_image_url: coverImageUrl,
   };
 
-  const query = actuallyExists
-    ? supabase
-        .from("slides")
-        .update(dbPayload)
-        .eq("id", input.id)
-        .eq("created_by", user.id)
-        .select("*")
-        .single()
-    : supabase
-        .from("slides")
-        .insert({
-          id: input.id,
-          ...dbPayload,
-          created_by: user.id,
-        })
-        .select("*")
-        .single();
+  const runSaveQuery = (payload: Record<string, unknown>) =>
+    actuallyExists
+      ? supabase
+          .from("slides")
+          .update(payload)
+          .eq("id", input.id)
+          .eq("created_by", user.id)
+          .select("*")
+          .single()
+      : supabase
+          .from("slides")
+          .insert({
+            id: input.id,
+            ...payload,
+            created_by: user.id,
+          })
+          .select("*")
+          .single();
 
-  const { data, error } = await query;
+  let { data, error } = await runSaveQuery(dbPayload);
+
+  // Dự phòng an toàn nếu cột `slide_padding` chưa được thêm trên Supabase (dữ liệu vùng đệm vẫn được giữ trong `custom_theme`)
+  if (error && isMissingColumnError(error)) {
+    const { slide_padding: _omitPadding, ...legacyPayload } = dbPayload;
+    void _omitPadding;
+    const retry = await runSaveQuery(legacyPayload);
+    data = retry.data;
+    error = retry.error;
+  }
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (isMissingTableError(error)) {
       return {
         status: "table_missing",
-        message: "Bảng slides chưa được tạo trên Supabase. Hãy chạy file supabase/schema.sql trong SQL Editor.",
+        message: "Hệ thống lưu trữ bài trình chiếu đang tạm gián đoạn. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
       };
     }
-    if (error.code === "23502" || error.code === "PGRST204" || error.code === "42703") {
+    if (isSchemaMismatchError(error)) {
       console.error("[slides] Schema mismatch when saving slide:", error.code, error.message);
       return {
         status: "error",
-        message:
-          "Cấu trúc bảng slides trên cơ sở dữ liệu chưa đồng bộ (có thể vẫn còn cột cũ như created_by_name). Hãy chạy lại file supabase/schema.sql trong Supabase SQL Editor.",
+        message: "Hệ thống lưu trữ bài trình chiếu đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
       };
     }
-    if (error.code === "42501") {
+    if (isForbiddenRlsError(error)) {
       return { status: "error", message: "Bạn không có quyền lưu bài trình chiếu này." };
     }
     console.error("[slides] Failed to save slide:", error.code, error.message);
@@ -284,7 +291,7 @@ export async function saveMassSlide(input: {
 
   revalidatePath("/", "layout");
   const savedRow = data as SlideFullRow;
-  const displayNames = await resolveProfileDisplayNames([savedRow.created_by], [user]);
+  const displayNames = new Map([[user.id, user.name]]);
   const slide = mapSlideRowToMass(savedRow, displayNames);
   const summary = mapSlideRowToSummary(savedRow, displayNames);
 
@@ -317,10 +324,10 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
     .maybeSingle();
 
   if (fetchError) {
-    if (fetchError.code === "PGRST205" || fetchError.code === "42P01") {
+    if (isMissingTableError(fetchError)) {
       return {
         status: "table_missing",
-        message: "Bảng slides chưa được tạo trên Supabase.",
+        message: "Hệ thống lưu trữ bài trình chiếu đang tạm gián đoạn. Vui lòng thử lại sau.",
       };
     }
     console.error("[slides] Failed to inspect slide before delete:", fetchError.code, fetchError.message);
@@ -408,13 +415,13 @@ export async function renameMassSlide(input: { id: string; title: string }): Pro
     .eq("id", input.id)
     .eq("created_by", user.id)
     .select(
-      "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_at, updated_at",
+      "id, title, celebration_date, aspect_ratio, slide_padding, theme_id, section_count, slide_count, cover_image_url, created_by, created_at, updated_at",
     )
     .single();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
-      return { status: "table_missing", message: "Bảng slides chưa được tạo trên hệ thống." };
+    if (isMissingTableError(error)) {
+      return { status: "table_missing", message: "Hệ thống lưu trữ bài trình chiếu đang tạm gián đoạn. Vui lòng thử lại sau." };
     }
     console.error("[slides] Failed to rename slide:", error.code, error.message);
     return { status: "error", message: "Không thể đổi tên bài trình chiếu. Vui lòng thử lại." };
@@ -422,39 +429,12 @@ export async function renameMassSlide(input: { id: string; title: string }): Pro
 
   revalidatePath("/", "layout");
   const summaryRow = data as SlideSummaryRow;
-  const displayNames = await resolveProfileDisplayNames([summaryRow.created_by], [user]);
-  const summary = mapSlideRowToSummary(summaryRow, displayNames);
+  const summary = mapSlideRowToSummary(summaryRow, new Map([[user.id, user.name]]));
   return {
     status: "renamed",
     summary,
     updatedAtLabel: formatDateTimeVi(summary.updatedAt),
   };
-}
-
-function replaceUrlsInSectionsServer(sections: MassSection[], replacements: Map<string, string>): MassSection[] {
-  if (replacements.size === 0) return sections;
-  return sections.map((section) => {
-    if (section.kind === "image") {
-      const nextUrl = section.imageUrl ? replacements.get(section.imageUrl.trim()) : undefined;
-      return nextUrl ? { ...section, imageUrl: nextUrl } : section;
-    }
-    if (!Array.isArray(section.slides) || section.slides.length === 0) return section;
-    let changed = false;
-    const nextSlides = section.slides.map((slide) => {
-      const curUrl = slide.backgroundImage?.url?.trim();
-      const nextUrl = curUrl ? replacements.get(curUrl) : undefined;
-      if (!nextUrl || !slide.backgroundImage) return slide;
-      changed = true;
-      return {
-        ...slide,
-        backgroundImage: {
-          ...slide.backgroundImage,
-          url: nextUrl,
-        },
-      };
-    });
-    return changed ? { ...section, slides: nextSlides } : section;
-  });
 }
 
 function buildDuplicateSlideTitle(originalTitle: string): string {
@@ -488,8 +468,8 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
     .maybeSingle();
 
   if (fetchError) {
-    if (fetchError.code === "PGRST205" || fetchError.code === "42P01") {
-      return { status: "table_missing", message: "Bảng slides chưa được tạo trên hệ thống." };
+    if (isMissingTableError(fetchError)) {
+      return { status: "table_missing", message: "Hệ thống lưu trữ bài trình chiếu đang tạm gián đoạn. Vui lòng thử lại sau." };
     }
     console.error("[slides] Failed to load source slide for duplicate:", fetchError.code, fetchError.message);
     return { status: "error", message: "Không thể tải dữ liệu bài trình chiếu gốc." };
@@ -506,28 +486,26 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
   // Gom các URL ảnh thuộc sở hữu của slide gốc để nhân bản sang thư mục riêng của slide mới
   const sourcePrefixes = [`mass-images/${user.id}/${sourceSlideId}/`, `${user.id}/${sourceSlideId}/`];
   const urlToSourcePath = new Map<string, string>();
-  const registerUrl = (rawUrl?: string) => {
-    const trimmed = rawUrl?.trim();
-    if (!trimmed || urlToSourcePath.has(trimmed)) return;
+  for (const rawUrl of collectImageUrlsFromSections(sourceSections)) {
+    const trimmed = rawUrl.trim();
+    if (!trimmed || urlToSourcePath.has(trimmed)) continue;
     const objectPath = extractBunnyObjectPathFromUrl(trimmed);
     if (objectPath && sourcePrefixes.some((prefix) => objectPath.startsWith(prefix))) {
       urlToSourcePath.set(trimmed, objectPath);
-    }
-  };
-
-  for (const section of sourceSections) {
-    if (section.kind === "image") {
-      registerUrl(section.imageUrl);
-    } else {
-      for (const slide of section.slides ?? []) {
-        registerUrl(slide.backgroundImage?.url);
-      }
     }
   }
 
   const urlReplacements = new Map<string, string>();
   const createdObjectPaths: string[] = [];
   const newSlideDir = `mass-images/${user.id}/${newSlideId}`;
+  const cleanupClonedImages = async () => {
+    for (const path of createdObjectPaths) {
+      await deleteFromBunnyStorage(path).catch(() => false);
+    }
+    if (createdObjectPaths.length > 0) {
+      await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
+    }
+  };
 
   if (isBunnyStorageConfigured() && urlToSourcePath.size > 0) {
     try {
@@ -551,53 +529,53 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
         createdObjectPaths.push(uploaded.objectPath);
       }
     } catch (error) {
-      for (const path of createdObjectPaths) {
-        await deleteFromBunnyStorage(path).catch(() => false);
-      }
-      if (createdObjectPaths.length > 0) {
-        await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
-      }
+      await cleanupClonedImages();
       console.error("[slides] Failed to clone Bunny images during slide duplication:", error);
       return { status: "error", message: "Không thể sao chép hình ảnh cho bản sao. Vui lòng thử lại." };
     }
   }
 
-  const clonedSections = replaceUrlsInSectionsServer(sourceSections, urlReplacements).map((section) =>
+  const clonedSections = replaceImageUrlsInSections(sourceSections, urlReplacements, { trim: true }).map((section) =>
     normalizeSectionForStorage(section),
   );
   const newTitle = buildDuplicateSlideTitle(sourceRow.title);
   const newCoverUrl = findCoverImageUrl(clonedSections);
 
-  const { data: insertedData, error: insertError } = await supabase
+  const duplicatePayload = {
+    id: newSlideId,
+    title: newTitle,
+    celebration_date: sourceRow.celebration_date,
+    aspect_ratio: sourceRow.aspect_ratio,
+    slide_padding: normalizeSlidePadding(sourceRow.slide_padding ?? sourceRow.custom_theme?.slidePadding),
+    theme_id: sourceRow.theme_id,
+    custom_theme: sourceRow.custom_theme,
+    sections: clonedSections,
+    section_count: clonedSections.length,
+    slide_count: computeSlideCount(clonedSections),
+    cover_image_url: newCoverUrl,
+    created_by: user.id,
+  };
+
+  let { data: insertedData, error: insertError } = await supabase
     .from("slides")
-    .insert({
-      id: newSlideId,
-      title: newTitle,
-      celebration_date: sourceRow.celebration_date,
-      aspect_ratio: sourceRow.aspect_ratio,
-      theme_id: sourceRow.theme_id,
-      custom_theme: sourceRow.custom_theme,
-      sections: clonedSections,
-      section_count: clonedSections.length,
-      slide_count: computeSlideCount(clonedSections),
-      cover_image_url: newCoverUrl,
-      created_by: user.id,
-    })
+    .insert(duplicatePayload)
     .select("*")
     .single();
 
+  if (insertError && isMissingColumnError(insertError)) {
+    const { slide_padding: _omitPadding, ...legacyDuplicatePayload } = duplicatePayload;
+    void _omitPadding;
+    const retry = await supabase.from("slides").insert(legacyDuplicatePayload).select("*").single();
+    insertedData = retry.data;
+    insertError = retry.error;
+  }
+
   if (insertError) {
-    for (const path of createdObjectPaths) {
-      await deleteFromBunnyStorage(path).catch(() => false);
-    }
-    if (createdObjectPaths.length > 0) {
-      await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
-    }
-    if (insertError.code === "23502" || insertError.code === "PGRST204" || insertError.code === "42703") {
+    await cleanupClonedImages();
+    if (isSchemaMismatchError(insertError)) {
       return {
         status: "error",
-        message:
-          "Cấu trúc bảng slides chưa đồng bộ (còn cột cũ như created_by_name). Hãy chạy lại file supabase/schema.sql trong Supabase SQL Editor.",
+        message: "Hệ thống lưu trữ bài trình chiếu đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
       };
     }
     console.error("[slides] Failed to insert duplicated slide:", insertError.code, insertError.message);
@@ -606,7 +584,7 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
 
   revalidatePath("/", "layout");
   const savedRow = insertedData as SlideFullRow;
-  const displayNames = await resolveProfileDisplayNames([savedRow.created_by], [user]);
+  const displayNames = new Map([[user.id, user.name]]);
   const slide = mapSlideRowToMass(savedRow, displayNames);
   const summary = mapSlideRowToSummary(savedRow, displayNames);
 

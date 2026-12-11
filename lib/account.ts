@@ -1,17 +1,27 @@
+import { cookies } from "next/headers";
+
 import type { UserRole } from "@/lib/auth";
 import {
   extractBunnyObjectPathFromUrl,
   isBunnyStorageConfigured,
   listBunnyFilesRecursive,
 } from "@/lib/bunny-storage";
-import type { MassSection, SlideAspectRatio } from "@/lib/pptmass-types";
-import { formatDateTimeVi } from "@/lib/songs";
+import { formatDateTimeVi } from "@/lib/format";
+import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
+import { collectImageUrlsFromSections } from "@/lib/section-media";
+import { DEFAULT_SLIDE_PADDING, normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
+import { isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
+import {
+  FAVORITE_COLOR_COOKIE_NAME,
+  normalizeFavoriteColor,
+  parseFavoriteColorCookie,
+} from "@/lib/theme-colors";
 
-export type UploadedFileCategory = "slide-image" | "section-image" | "song-pdf";
+export type UploadedFileCategory = "slide-image" | "section-image" | "song-pdf" | "avatar-image";
 
 export type UploadedFileLink = {
-  kind: "slide" | "section" | "song";
+  kind: "slide" | "section" | "song" | "avatar";
   id: string;
   title: string;
   href: string;
@@ -41,8 +51,11 @@ export type AccountProfileData = {
   parishName: string;
   dioceseName: string;
   ministryRole: string;
+  avatarUrl: string;
   bio: string;
+  favoriteColor: string;
   defaultAspectRatio: SlideAspectRatio;
+  defaultSlidePadding: SlidePadding;
   role: UserRole;
   isAdmin: boolean;
   emailConfirmed: boolean;
@@ -61,9 +74,12 @@ type ProfileRow = {
   parish_name: string | null;
   diocese_name: string | null;
   ministry_role: string | null;
+  avatar_url: string | null;
   bio: string | null;
   role: UserRole;
-  default_aspect_ratio: SlideAspectRatio;
+  favorite_color?: string | null;
+  default_aspect_ratio?: string | null;
+  default_slide_padding?: Partial<SlidePadding> | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -115,6 +131,13 @@ function detectFileKind(fileName: string, contentType: string, objectPath: strin
 
 function detectFileCategory(objectPath: string, userId: string): UploadedFileCategory {
   if (objectPath.startsWith(`songs/pdfs/${userId}/`)) return "song-pdf";
+  if (
+    objectPath === `avatar/${userId}.jpg` ||
+    objectPath.startsWith(`avatar/${userId}.`) ||
+    objectPath.startsWith(`mass-images/${userId}/avatar/`)
+  ) {
+    return "avatar-image";
+  }
   if (objectPath.startsWith(`mass-images/${userId}/sections/`)) return "section-image";
   return "slide-image";
 }
@@ -124,6 +147,8 @@ export function isObjectPathOwnedByUser(objectPath: string, userId: string): boo
   const trimmed = objectPath.trim();
   if (!trimmed || trimmed.includes("..") || trimmed.startsWith("/")) return false;
   return (
+    trimmed === `avatar/${userId}.jpg` ||
+    trimmed.startsWith(`avatar/${userId}.`) ||
     trimmed.startsWith(`mass-images/${userId}/`) ||
     trimmed.startsWith(`songs/pdfs/${userId}/`) ||
     trimmed.startsWith(`${userId}/`)
@@ -132,20 +157,9 @@ export function isObjectPathOwnedByUser(objectPath: string, userId: string): boo
 
 function collectSectionBunnyPaths(sections: MassSection[]): Set<string> {
   const paths = new Set<string>();
-  const addUrl = (url?: string) => {
-    if (!url) return;
+  for (const url of collectImageUrlsFromSections(sections)) {
     const objectPath = extractBunnyObjectPathFromUrl(url);
     if (objectPath) paths.add(objectPath);
-  };
-
-  for (const section of sections) {
-    if (section.kind === "image") {
-      addUrl(section.imageUrl);
-      continue;
-    }
-    for (const slide of section.slides ?? []) {
-      addUrl(slide.backgroundImage?.url);
-    }
   }
   return paths;
 }
@@ -195,18 +209,27 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
   const storageConfigured = isBunnyStorageConfigured();
 
   // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát của user, và tệp trên kho lưu trữ
-  const [profileRes, slidesRes, sectionsRes, songsRes, massImages, songPdfs] = await Promise.all([
-    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-    supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
-    supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
-    supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
-    storageConfigured ? listBunnyFilesRecursive(`mass-images/${user.id}`) : Promise.resolve([]),
-    storageConfigured ? listBunnyFilesRecursive(`songs/pdfs/${user.id}`) : Promise.resolve([]),
-  ]);
+  const [profileRes, slidesRes, sectionsRes, songsRes, massImages, songPdfs, avatarDirFiles, cookieStore] =
+    await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
+      supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
+      supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
+      storageConfigured ? listBunnyFilesRecursive(`mass-images/${user.id}`) : Promise.resolve([]),
+      storageConfigured ? listBunnyFilesRecursive(`songs/pdfs/${user.id}`) : Promise.resolve([]),
+      storageConfigured ? listBunnyFilesRecursive("avatar", 1) : Promise.resolve([]),
+      cookies(),
+    ]);
 
-  const profileTableMissing = Boolean(
-    profileRes.error && (profileRes.error.code === "PGRST205" || profileRes.error.code === "42P01"),
+  const userAvatarFiles = avatarDirFiles.filter(
+    (item) => item.objectPath === `avatar/${user.id}.jpg` || item.objectPath.startsWith(`avatar/${user.id}.`),
   );
+  const cookieColor = parseFavoriteColorCookie(
+    cookieStore.get(FAVORITE_COLOR_COOKIE_NAME)?.value,
+    user.id,
+  );
+
+  const profileTableMissing = isMissingTableError(profileRes.error);
   const profileRow = (!profileRes.error && profileRes.data ? (profileRes.data as ProfileRow) : null);
   const role: UserRole =
     profileRow?.is_active === false
@@ -249,7 +272,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       registerUsage(objectPath, {
         kind: "section",
         id: row.id,
-        title: row.title || "Section cá nhân",
+        title: row.title || "Mẫu đã lưu",
         href: "/sections",
       });
     }
@@ -268,7 +291,23 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     }
   }
 
-  const allRawFiles = [...massImages, ...songPdfs];
+  const resolvedAvatarUrl =
+    profileRow && "avatar_url" in profileRow
+      ? (profileRow.avatar_url ?? "")
+      : readStringMeta(meta, ["avatar_url"]);
+  if (resolvedAvatarUrl) {
+    const avatarObjectPath = extractBunnyObjectPathFromUrl(resolvedAvatarUrl);
+    if (avatarObjectPath) {
+      registerUsage(avatarObjectPath, {
+        kind: "avatar",
+        id: user.id,
+        title: "Ảnh đại diện tài khoản",
+        href: "/account",
+      });
+    }
+  }
+
+  const allRawFiles = [...userAvatarFiles, ...massImages, ...songPdfs];
   const seenPaths = new Set<string>();
   const files: ManagedUploadedFile[] = [];
 
@@ -338,8 +377,20 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       parishName: profileRow?.parish_name ?? readStringMeta(meta, ["parish_name"]),
       dioceseName: profileRow?.diocese_name ?? "",
       ministryRole: profileRow?.ministry_role ?? readStringMeta(meta, ["role_title"]),
+      avatarUrl: resolvedAvatarUrl,
       bio: profileRow?.bio ?? "",
-      defaultAspectRatio: profileRow?.default_aspect_ratio === "4:3" ? "4:3" : "16:9",
+      favoriteColor: normalizeFavoriteColor(
+        cookieColor ?? profileRow?.favorite_color ?? readStringMeta(meta, ["favorite_color"]),
+      ),
+      defaultAspectRatio: normalizeAspectRatio(
+        profileRow?.default_aspect_ratio ?? readStringMeta(meta, ["default_aspect_ratio"]),
+      ),
+      defaultSlidePadding: normalizeSlidePadding(
+        profileRow?.default_slide_padding ??
+          (meta.default_slide_padding && typeof meta.default_slide_padding === "object"
+            ? (meta.default_slide_padding as Partial<SlidePadding>)
+            : DEFAULT_SLIDE_PADDING),
+      ),
       role,
       isAdmin: role === "admin",
       emailConfirmed: Boolean(user.email_confirmed_at),

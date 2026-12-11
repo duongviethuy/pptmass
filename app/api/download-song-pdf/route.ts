@@ -3,6 +3,8 @@ import { unstable_rethrow } from "next/navigation";
 
 import { getCurrentUser } from "@/lib/auth";
 import { buildSafeStorageSlug } from "@/lib/bunny-storage";
+import { getFileNameFromUrl } from "@/lib/format";
+import { buildAttachmentHeaders } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 /**
@@ -39,47 +41,38 @@ export async function GET(request: NextRequest) {
     const isOwner = Boolean(user && row.created_by === user.id);
     const isPublic = row.is_public !== false;
     if (!isOwner && !isPublic) {
-      return NextResponse.json({ error: "Bạn không có quyền tải tệp PDF này." }, { status: 403 });
+      return NextResponse.json({ error: "Bạn không có quyền tải bản nhạc PDF này." }, { status: 403 });
     }
 
     const pdfUrl = row.pdf_url?.trim();
     if (!pdfUrl || !/^https?:\/\//i.test(pdfUrl)) {
-      return NextResponse.json({ error: "Bài hát này chưa có tệp PDF đính kèm." }, { status: 404 });
+      return NextResponse.json({ error: "Bài hát này chưa có bản nhạc PDF đính kèm." }, { status: 404 });
     }
 
     const upstream = await fetch(pdfUrl, { cache: "no-store" });
     if (!upstream.ok) {
       return NextResponse.json(
-        { error: `Không thể tải tệp PDF từ máy chủ lưu trữ (HTTP ${upstream.status}).` },
+        { error: "Không thể tải bản nhạc PDF lúc này. Vui lòng thử lại sau." },
         { status: 502 },
       );
     }
 
     const pdfBytes = await upstream.arrayBuffer();
-    let originalName = "";
-    try {
-      const urlPath = new URL(pdfUrl).pathname;
-      const lastSeg = urlPath.split("/").pop() ?? "";
-      originalName = decodeURIComponent(lastSeg).trim();
-    } catch {
-      originalName = "";
-    }
-    const displayName = originalName.toLowerCase().endsWith(".pdf")
-      ? originalName.replace(/[\r\n"]/g, "")
-      : `${buildSafeStorageSlug(row.title, "sheet-nhac")}.pdf`;
+    const originalName = getFileNameFromUrl(pdfUrl, "");
     const asciiFallback = `${buildSafeStorageSlug(row.title, "sheet-nhac")}.pdf`;
+    const displayName = originalName.toLowerCase().endsWith(".pdf") ? originalName : asciiFallback;
 
     return new NextResponse(pdfBytes, {
       status: 200,
-      headers: {
-        "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encodeURIComponent(displayName)}`,
-        "Cache-Control": "no-store",
-      },
+      headers: buildAttachmentHeaders({
+        contentType: "application/pdf",
+        fileName: displayName,
+        asciiFallback,
+      }),
     });
   } catch (error) {
     unstable_rethrow(error);
     console.error("[api/download-song-pdf] Failed to download song PDF:", error);
-    return NextResponse.json({ error: "Không thể tải tệp PDF về máy." }, { status: 500 });
+    return NextResponse.json({ error: "Không thể tải bản nhạc PDF về máy." }, { status: 500 });
   }
 }

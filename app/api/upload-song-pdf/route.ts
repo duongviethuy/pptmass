@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isObjectPathOwnedByUser } from "@/lib/account";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildSafeStorageSlug,
@@ -16,7 +17,7 @@ export async function POST(request: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json(
-        { error: "Vui lòng đăng nhập trước khi tải tệp sheet nhạc PDF lên." },
+        { error: "Vui lòng đăng nhập trước khi tải bản nhạc PDF lên." },
         { status: 401 },
       );
     }
@@ -58,7 +59,7 @@ export async function POST(request: NextRequest) {
     try {
       compressed = await compressPdfForStorage(rawBuffer);
     } catch (err) {
-      const message = err instanceof Error ? err.message : "Tệp PDF không hợp lệ hoặc không thể nén.";
+      const message = err instanceof Error ? err.message : "Tệp PDF không hợp lệ hoặc không thể xử lý.";
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
@@ -115,9 +116,8 @@ export async function DELETE(request: NextRequest) {
 
     const body = (await request.json().catch(() => null)) as { objectPath?: string } | null;
     const objectPath = typeof body?.objectPath === "string" ? body.objectPath.trim() : "";
-    const expectedPrefix = `songs/pdfs/${user.id}/`;
 
-    if (!objectPath || !objectPath.startsWith(expectedPrefix)) {
+    if (!objectPath.startsWith(`songs/pdfs/${user.id}/`) || !isObjectPathOwnedByUser(objectPath, user.id)) {
       return NextResponse.json({ error: "Đường dẫn tệp không hợp lệ." }, { status: 400 });
     }
 

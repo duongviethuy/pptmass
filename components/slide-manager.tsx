@@ -25,6 +25,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { deleteMassSlide, duplicateMassSlide, renameMassSlide } from "@/app/editor/actions";
+import { formatIsoDateVi } from "@/lib/format";
 import type { SavedSlideSummary, SlideAspectRatio } from "@/lib/pptmass-types";
 import { cn } from "@/lib/utils";
 
@@ -35,13 +36,6 @@ export type SavedSlideWithLabels = SavedSlideSummary & {
 
 type SortMode = "updated" | "title" | "date";
 type RatioFilter = "all" | SlideAspectRatio;
-
-function formatShortDateVi(isoDate: string): string {
-  if (!isoDate) return "";
-  const [y, m, d] = isoDate.split("-");
-  if (!y || !m || !d) return isoDate;
-  return `${d}/${m}/${y}`;
-}
 
 export default function SlideManager({
   initialSlides,
@@ -74,7 +68,7 @@ export default function SlideManager({
     const matched = slides.filter((slide) => {
       if (ratioFilter !== "all" && slide.aspectRatio !== ratioFilter) return false;
       if (!keyword) return true;
-      const haystack = [slide.title, slide.celebrationDate, formatShortDateVi(slide.celebrationDate)]
+      const haystack = [slide.title, slide.celebrationDate, formatIsoDateVi(slide.celebrationDate)]
         .join(" ")
         .toLocaleLowerCase("vi-VN");
       return haystack.includes(keyword);
@@ -179,7 +173,7 @@ export default function SlideManager({
       if (result.status === "deleted") {
         setSlides((prev) => prev.filter((item) => item.id !== slide.id));
         setDeleteTarget(null);
-        setNotice({ type: "success", message: `Đã xóa bài trình chiếu "${slide.title}" và toàn bộ ảnh đính kèm.` });
+        setNotice({ type: "success", message: `Đã xóa bài trình chiếu "${slide.title}" cùng toàn bộ hình ảnh đính kèm.` });
       } else if (result.status === "error" || result.status === "table_missing") {
         setDeleteError(result.message);
       }
@@ -189,7 +183,7 @@ export default function SlideManager({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <Link
@@ -199,24 +193,24 @@ export default function SlideManager({
             <ArrowLeft className="size-3.5" /> Quay lại trang chủ
           </Link>
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
-            <span className="flex size-9 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-violet-100 text-violet-700">
               <FolderOpen className="size-5" />
             </span>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">Quản lý Slide Thánh lễ</h1>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Bài trình chiếu</h1>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
-              <Lock className="size-3" /> Riêng tư cá nhân
+              <Lock className="size-3" /> Riêng tư
             </span>
           </div>
-          <p className="mt-1 text-sm text-slate-500">
-            Lưu trữ và quản lý các bài trình chiếu theo tên Thánh lễ. Khi xóa, toàn bộ hình ảnh đính kèm cũng được xóa.
+          <p className="mt-1.5 text-sm text-slate-500">
+            Nơi lưu trữ các bài trình chiếu Thánh lễ của bạn. Khi xóa bài trình chiếu, toàn bộ hình ảnh đính kèm cũng được xóa theo.
           </p>
         </div>
 
         <Link
           href="/editor"
-          className="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700"
+          className="inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 sm:text-sm"
         >
-          <Plus className="size-4" /> Soạn Thánh lễ mới
+          <Plus className="size-4" /> Soạn bài trình chiếu mới
         </Link>
       </div>
 
@@ -253,9 +247,9 @@ export default function SlideManager({
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
             <div className="text-xs leading-5">
-              <p className="text-sm font-bold text-amber-900">Bảng `public.slides` chưa được tạo trên Supabase</p>
+              <p className="text-sm font-bold text-amber-900">Danh sách bài trình chiếu tạm thời chưa sẵn sàng</p>
               <p className="mt-1 text-amber-800">
-                Hãy mở Supabase Dashboard → SQL Editor và chạy mục 6 trong file `supabase/schema.sql` để kích hoạt quản lý slide.
+                Hệ thống lưu trữ đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên để được hỗ trợ.
               </p>
             </div>
           </div>
@@ -267,9 +261,9 @@ export default function SlideManager({
           <span className="flex size-12 items-center justify-center rounded-full bg-violet-50 text-violet-600">
             <Lock className="size-6" />
           </span>
-          <p className="mt-4 text-base font-bold text-slate-800">Vui lòng đăng nhập để xem các slide của bạn</p>
+          <p className="mt-4 text-base font-bold text-slate-800">Vui lòng đăng nhập để xem bài trình chiếu của bạn</p>
           <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
-            Mỗi bài trình chiếu được lưu riêng tư theo tài khoản của bạn.
+            Bài trình chiếu được lưu riêng tư theo tài khoản để bạn mở lại và chỉnh sửa bất cứ lúc nào.
           </p>
           <Link
             href="/login"
@@ -295,7 +289,7 @@ export default function SlideManager({
             <div className="flex flex-wrap items-center gap-2">
               <div
                 role="tablist"
-                aria-label="Sắp xếp danh sách slide"
+                aria-label="Sắp xếp danh sách bài trình chiếu"
                 className="inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-200/80 bg-slate-100/80 p-1"
               >
                 {(
@@ -348,18 +342,18 @@ export default function SlideManager({
                 <Presentation className="size-6" />
               </span>
               <p className="mt-4 text-base font-bold text-slate-800">
-                {slides.length === 0 ? "Chưa có slide Thánh lễ nào được lưu" : "Không tìm thấy bài trình chiếu phù hợp"}
+                {slides.length === 0 ? "Chưa có bài trình chiếu nào được lưu" : "Không tìm thấy bài trình chiếu phù hợp"}
               </p>
               <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
                 {slides.length === 0
-                  ? "Hãy bấm \"Soạn Thánh lễ mới\", thiết kế slide rồi nhấn \"Lưu slide\" để quản lý tại đây."
-                  : "Hãy thử đổi từ khóa tên Thánh lễ hoặc bỏ bộ lọc tỉ lệ màn hình."}
+                  ? "Bấm \"Soạn bài trình chiếu mới\", thêm các mục cần dùng rồi bấm \"Lưu bài\" để lưu lại tại đây."
+                  : "Hãy thử tìm bằng từ khóa khác hoặc bỏ bộ lọc tỉ lệ màn hình."}
               </p>
               <Link
                 href="/editor"
                 className="mt-5 inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700"
               >
-                <Plus className="size-4" /> Soạn Thánh lễ mới
+                <Plus className="size-4" /> Soạn bài trình chiếu mới
               </Link>
             </div>
           ) : (
@@ -477,17 +471,17 @@ export default function SlideManager({
                         {slide.celebrationDate && (
                           <span className="inline-flex items-center gap-1 font-medium text-slate-600">
                             <CalendarDays className="size-3.5 text-violet-500" />
-                            {formatShortDateVi(slide.celebrationDate)}
+                            {formatIsoDateVi(slide.celebrationDate)}
                           </span>
                         )}
                         <span className="inline-flex items-center gap-1">
                           <Layers className="size-3.5 text-slate-400" />
-                          {slide.sectionCount} phần
+                          {slide.sectionCount} mục
                         </span>
                       </div>
 
                       <p className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-400">
-                        <Clock className="size-3" /> Sửa cuối: {slide.updatedAtLabel}
+                        <Clock className="size-3" /> Cập nhật: {slide.updatedAtLabel}
                       </p>
 
                       <div className="mt-auto flex items-center gap-1.5 border-t border-slate-100 pt-3">
@@ -495,13 +489,13 @@ export default function SlideManager({
                           href={`/editor?id=${encodeURIComponent(slide.id)}`}
                           className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-violet-50 px-3 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-600 hover:text-white"
                         >
-                          <Pencil className="size-3.5" /> Mở chỉnh sửa
+                          <Pencil className="size-3.5" /> Chỉnh sửa
                         </Link>
                         <button
                           type="button"
                           disabled={Boolean(duplicatingId)}
                           onClick={() => void handleDuplicate(slide)}
-                          title="Nhân đôi thành một bài trình chiếu mới độc lập"
+                          title="Tạo một bản sao mới từ bài trình chiếu này"
                           className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-bold text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
                         >
                           {isDuplicatingThis ? (
@@ -534,13 +528,13 @@ export default function SlideManager({
         </>
       )}
 
-      {/* Modal xác nhận xóa slide + bắt buộc xóa sạch hình ảnh trên Bunny Storage */}
+      {/* Modal xác nhận xóa bài trình chiếu */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Xác nhận xóa slide Thánh lễ"
+          aria-label="Xác nhận xóa bài trình chiếu"
           onClick={(event) => {
             if (event.target === event.currentTarget && !isDeleting) {
               setDeleteTarget(null);
@@ -548,14 +542,14 @@ export default function SlideManager({
             }
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-rose-100 text-rose-600">
                   <Trash2 className="size-5" />
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Xóa slide Thánh lễ</h2>
+                  <h2 className="text-sm font-bold text-slate-900">Xóa bài trình chiếu</h2>
                   <p className="mt-0.5 text-xs text-slate-500">&ldquo;{deleteTarget.title}&rdquo;</p>
                 </div>
               </div>
@@ -575,8 +569,7 @@ export default function SlideManager({
 
             <div className="space-y-4 p-5">
               <p className="text-xs leading-5 text-slate-600">
-                Thao tác này sẽ xóa vĩnh viễn bài trình chiếu <strong>{deleteTarget.title}</strong> và toàn bộ hình ảnh đính kèm.
-                Không thể hoàn tác.
+                Bài trình chiếu <strong>{deleteTarget.title}</strong> cùng toàn bộ hình ảnh đính kèm sẽ bị xóa vĩnh viễn và không thể khôi phục.
               </p>
 
               {deleteError && (
@@ -605,7 +598,7 @@ export default function SlideManager({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-60"
                 >
                   {isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-                  {isDeleting ? "Đang xóa slide..." : "Xóa vĩnh viễn"}
+                  {isDeleting ? "Đang xóa..." : "Xóa vĩnh viễn"}
                 </button>
               </div>
             </div>

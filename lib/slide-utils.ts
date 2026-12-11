@@ -9,6 +9,7 @@ import type {
   SlideAspectRatio,
   SlideBackgroundImage,
   SlideFontFamily,
+  SlidePadding,
   SlideTextAlign,
   Song,
   SongPart,
@@ -18,6 +19,122 @@ import type {
 export const PPTX_FONT_FACE = "Arial";
 export const SLIDE_FONT_FAMILY = "Arial, Helvetica, sans-serif";
 export const SLIDE_DPI = 96;
+
+export const MIN_SLIDE_PADDING_PX = 0;
+export const MAX_SLIDE_PADDING_X_PX = 240;
+export const MAX_SLIDE_PADDING_Y_PX = 180;
+
+/** Vùng đệm mặc định (24px ngang = 0.25", 20px dọc ≈ 0.2"). */
+export const DEFAULT_SLIDE_PADDING: SlidePadding = {
+  top: 20,
+  bottom: 20,
+  left: 24,
+  right: 24,
+};
+
+export const SLIDE_PADDING_PRESETS: Array<{
+  id: string;
+  label: string;
+  description: string;
+  padding: SlidePadding;
+}> = [
+  {
+    id: "compact",
+    label: "Sát viền",
+    description: "Tối đa diện tích chữ",
+    padding: { top: 8, bottom: 8, left: 12, right: 12 },
+  },
+  {
+    id: "default",
+    label: "Mặc định",
+    description: "Cân đối chuẩn máy chiếu",
+    padding: { top: 20, bottom: 20, left: 24, right: 24 },
+  },
+  {
+    id: "comfortable",
+    label: "Thoáng",
+    description: "Lề rộng dễ nhìn từ xa",
+    padding: { top: 44, bottom: 44, left: 56, right: 56 },
+  },
+  {
+    id: "spacious",
+    label: "Rộng rãi",
+    description: "Tránh lẹm viền màn chiếu",
+    padding: { top: 72, bottom: 72, left: 96, right: 96 },
+  },
+];
+
+export function normalizeSlidePadding(padding?: Partial<SlidePadding> | null): SlidePadding {
+  if (!padding || typeof padding !== "object") {
+    return { ...DEFAULT_SLIDE_PADDING };
+  }
+  const clamp = (val: unknown, fallback: number, max: number) => {
+    if (typeof val !== "number" || !Number.isFinite(val)) return fallback;
+    return Math.min(max, Math.max(MIN_SLIDE_PADDING_PX, Math.round(val)));
+  };
+  return {
+    top: clamp(padding.top, DEFAULT_SLIDE_PADDING.top, MAX_SLIDE_PADDING_Y_PX),
+    bottom: clamp(padding.bottom, DEFAULT_SLIDE_PADDING.bottom, MAX_SLIDE_PADDING_Y_PX),
+    left: clamp(padding.left, DEFAULT_SLIDE_PADDING.left, MAX_SLIDE_PADDING_X_PX),
+    right: clamp(padding.right, DEFAULT_SLIDE_PADDING.right, MAX_SLIDE_PADDING_X_PX),
+  };
+}
+
+export function isDefaultSlidePadding(padding?: Partial<SlidePadding> | null): boolean {
+  if (!padding) return true;
+  const norm = normalizeSlidePadding(padding);
+  return (
+    norm.top === DEFAULT_SLIDE_PADDING.top &&
+    norm.bottom === DEFAULT_SLIDE_PADDING.bottom &&
+    norm.left === DEFAULT_SLIDE_PADDING.left &&
+    norm.right === DEFAULT_SLIDE_PADDING.right
+  );
+}
+
+export function normalizeAspectRatio(value?: unknown): SlideAspectRatio {
+  return value === "4:3" ? "4:3" : "16:9";
+}
+
+export function findSlidePaddingPreset(padding?: Partial<SlidePadding> | null) {
+  const norm = normalizeSlidePadding(padding);
+  return SLIDE_PADDING_PRESETS.find(
+    (preset) =>
+      norm.top === preset.padding.top &&
+      norm.bottom === preset.padding.bottom &&
+      norm.left === preset.padding.left &&
+      norm.right === preset.padding.right,
+  );
+}
+
+/** Xác định giao diện hiệu lực cho một section (section Hình ảnh luôn tách biệt trên nền trắng `pure-white`). */
+export function resolveEffectiveSectionTheme(
+  section: MassSection,
+  fallbackThemeId: MassThemeId,
+  fallbackCustomTheme?: CustomSlideTheme,
+): { themeId: MassThemeId; customTheme?: CustomSlideTheme } {
+  if (section.kind === "image") {
+    return { themeId: "pure-white", customTheme: undefined };
+  }
+  const themeId: MassThemeId = section.themeId ?? fallbackThemeId;
+  const customTheme: CustomSlideTheme | undefined =
+    themeId === "custom"
+      ? { ...(section.customTheme ?? fallbackCustomTheme ?? DEFAULT_CUSTOM_THEME) }
+      : section.themeId
+        ? (section.customTheme ?? fallbackCustomTheme)
+        : fallbackCustomTheme;
+  return { themeId, customTheme };
+}
+
+export function resolveSectionSlidePadding(
+  section?: MassSection | null,
+  massPadding?: Partial<SlidePadding> | null,
+): SlidePadding {
+  if (massPadding) return normalizeSlidePadding(massPadding);
+  if (section && section.kind !== "image" && section.style?.slidePadding) {
+    return normalizeSlidePadding(section.style.slidePadding);
+  }
+  return { ...DEFAULT_SLIDE_PADDING };
+}
 
 export type SlideBoxIn = {
   x: number;
@@ -39,30 +156,43 @@ export function getSlideLayoutBoxes(
   aspectRatio: SlideAspectRatio,
   hasHeading: boolean,
   hasBody: boolean,
-): { headingBox?: SlideBoxIn; bodyBox?: SlideBoxIn } {
+  padding?: Partial<SlidePadding> | null,
+): { headingBox?: SlideBoxIn; bodyBox?: SlideBoxIn; safeAreaBox: SlideBoxIn } {
   const { widthIn, heightIn } = getSlideDimensions(aspectRatio);
-  const marginX = 0.25;
-  const marginY = 0.2;
-  const contentW = Number((widthIn - marginX * 2).toFixed(3));
+  const normPad = normalizeSlidePadding(padding);
+  const isDefaultPad = isDefaultSlidePadding(normPad);
+
+  const leftIn = isDefaultPad ? 0.25 : Number((normPad.left / SLIDE_DPI).toFixed(3));
+  const rightIn = isDefaultPad ? 0.25 : Number((normPad.right / SLIDE_DPI).toFixed(3));
+  const topIn = isDefaultPad ? 0.2 : Number((normPad.top / SLIDE_DPI).toFixed(3));
+  const bottomIn = isDefaultPad ? 0.2 : Number((normPad.bottom / SLIDE_DPI).toFixed(3));
+
+  const contentW = Number(Math.max(2, widthIn - leftIn - rightIn).toFixed(3));
+  const availH = Number(Math.max(1.5, heightIn - topIn - bottomIn).toFixed(3));
+  const safeAreaBox: SlideBoxIn = { x: leftIn, y: topIn, w: contentW, h: availH };
 
   if (hasHeading && hasBody) {
-    const headingH = 1.05;
+    const headingH = Number(Math.min(1.05, Math.max(0.65, availH * 0.22)).toFixed(3));
     const gap = 0.12;
-    const bodyY = marginY + headingH + gap;
+    const bodyY = Number((topIn + headingH + gap).toFixed(3));
+    const bodyH = Number(Math.max(0.8, heightIn - bodyY - bottomIn).toFixed(3));
     return {
-      headingBox: { x: marginX, y: marginY, w: contentW, h: headingH },
-      bodyBox: { x: marginX, y: bodyY, w: contentW, h: Number((heightIn - bodyY - marginY).toFixed(3)) },
+      headingBox: { x: leftIn, y: topIn, w: contentW, h: headingH },
+      bodyBox: { x: leftIn, y: bodyY, w: contentW, h: bodyH },
+      safeAreaBox,
     };
   }
 
   if (hasHeading) {
     return {
-      headingBox: { x: marginX, y: marginY, w: contentW, h: Number((heightIn - marginY * 2).toFixed(3)) },
+      headingBox: { x: leftIn, y: topIn, w: contentW, h: availH },
+      safeAreaBox,
     };
   }
 
   return {
-    bodyBox: { x: marginX, y: marginY, w: contentW, h: Number((heightIn - marginY * 2).toFixed(3)) },
+    bodyBox: { x: leftIn, y: topIn, w: contentW, h: availH },
+    safeAreaBox,
   };
 }
 
@@ -368,8 +498,12 @@ export function cloneSectionWithNewId(
 }
 
 /** Bề rộng khả dụng thực tế (tính bằng pt) của khung nội dung, dùng thống nhất 1 nguồn giữa chia slide ban đầu và reflow 2 chiều. */
-function getUsableBodyWidthPt(aspectRatio: SlideAspectRatio, fontFamily?: SlideFontFamily): number {
-  const { bodyBox } = getSlideLayoutBoxes(aspectRatio, false, true);
+function getUsableBodyWidthPt(
+  aspectRatio: SlideAspectRatio,
+  fontFamily?: SlideFontFamily,
+  padding?: Partial<SlidePadding> | null,
+): number {
+  const { bodyBox } = getSlideLayoutBoxes(aspectRatio, false, true, padding);
   const fontScale = getSlideFontOption(fontFamily).widthScale;
   // Chừa 2% dự phòng subpixel/kerning giữa trình duyệt (Windows/macOS) và PowerPoint để không bao giờ bị cắt dòng
   return ((bodyBox?.w ?? 12.833) * 72 * 0.98) / fontScale;
@@ -382,9 +516,10 @@ function getNaturalSlideLineCapacity(
   hasHeading: boolean,
   customFontSizePt?: number,
   customLineSpacingPt?: number,
+  padding?: Partial<SlidePadding> | null,
 ): number {
   const { lineSpacingPt } = getSlideTypography(fontSize, customFontSizePt, customLineSpacingPt);
-  const { bodyBox } = getSlideLayoutBoxes(aspectRatio, hasHeading, true);
+  const { bodyBox } = getSlideLayoutBoxes(aspectRatio, hasHeading, true, padding);
   // Dung sai +0.005 dòng chỉ để chống sai số dấu phẩy động, tuyệt đối không nhận dư dòng gây cắt khung dọc
   const usableHeightPt = (bodyBox?.h ?? 5.7) * 72;
   return Math.max(1, Math.floor((usableHeightPt + lineSpacingPt * 0.005) / lineSpacingPt));
@@ -522,6 +657,7 @@ export function splitTextIntoSlideChunks(
     preserveLineBreaks?: boolean;
     fontFamily?: SlideFontFamily;
     customLineSpacingPt?: number;
+    slidePadding?: Partial<SlidePadding> | null;
   },
 ): string[] {
   const leadingPrefix = options?.leadingPrefix?.trim() || undefined;
@@ -552,6 +688,7 @@ export function splitTextIntoSlideChunks(
       firstSlideHasHeading: isFirstBlock ? firstSlideHasHeading : effectiveNextHeading,
       nextSlidesHaveHeading: effectiveNextHeading,
       leadingPrefix: isFirstBlock ? leadingPrefix : undefined,
+      slidePadding: options?.slidePadding,
     });
     for (const chunk of chunks) {
       const cleaned = chunk.body.trim();
@@ -674,6 +811,7 @@ export function createEditableSlidesFromSongPart(
       leadingPrefix: partPrefix,
       fontFamily: style.fontFamily,
       customLineSpacingPt: style.lineSpacingPt,
+      slidePadding: style.slidePadding,
     },
   );
 
@@ -745,7 +883,15 @@ export function createEditableSlidesFromPrayer(
     .filter(Boolean);
 
   if (rawBlocks.length === 0) {
-    return [{ id: `${idPrefix}-0`, showHeading: hasTitleText, body: "", showBody: true }];
+    return [
+      {
+        id: `${idPrefix}-0`,
+        ...(hasTitleText ? { heading: title.trim() } : {}),
+        showHeading: hasTitleText,
+        body: "",
+        showBody: true,
+      },
+    ];
   }
 
   const result: EditableSlideItem[] = [];
@@ -758,12 +904,17 @@ export function createEditableSlidesFromPrayer(
       hasTitleText && (isFirstOverall || style.showTitleOnEverySlide),
       hasTitleText && style.showTitleOnEverySlide,
       style.fontSizePt,
-      { fontFamily: style.fontFamily, customLineSpacingPt: style.lineSpacingPt },
+      {
+        fontFamily: style.fontFamily,
+        customLineSpacingPt: style.lineSpacingPt,
+        slidePadding: style.slidePadding,
+      },
     );
     chunks.forEach((body, chunkIdx) => {
       const slideIndex = result.length;
       result.push({
         id: `${idPrefix}-${blockIdx}-${chunkIdx}`,
+        ...(hasTitleText ? { heading: title.trim() } : {}),
         showHeading: hasTitleText && (slideIndex === 0 || style.showTitleOnEverySlide),
         body,
         showBody: true,
@@ -786,12 +937,8 @@ export function getEffectiveEditableSlides(
   song?: Song,
   aspectRatio: SlideAspectRatio = "16:9",
 ): EditableSlideItem[] {
-  // Section bài hát cho phép chủ động rỗng (`slides: []`) cho tới khi người dùng chèn lời
-  if (section.kind === "song" && Array.isArray(section.slides)) {
-    return section.slides;
-  }
-
-  if (section.slides && section.slides.length > 0) {
+  // Cho phép mọi section chữ/kinh/bài hát chủ động ở trạng thái rỗng (`slides: []`) khi người dùng xóa hết slide
+  if (Array.isArray(section.slides)) {
     return section.slides;
   }
 
@@ -898,6 +1045,7 @@ function getCodePointBoundaries(text: string, start: number, end: number): numbe
     leadingPrefix?: string;
     /** Nếu con trỏ đang đứng ngay sau khoảng trắng ở điểm ngắt slide, giữ lại khoảng trắng đó trên slide trước. */
     preserveTrailingSpaceAtCursor?: number;
+    slidePadding?: Partial<SlidePadding> | null;
   },
 ): ReflowedChunk[] {
   const fullText = rawFullText.replace(/\r\n/g, "\n");
@@ -912,6 +1060,7 @@ function getCodePointBoundaries(text: string, start: number, end: number): numbe
     options.firstSlideHasHeading,
     options.customFontSizePt,
     options.customLineSpacingPt,
+    options.slidePadding,
   );
   const nextMaxLines = getNaturalSlideLineCapacity(
     options.fontSize,
@@ -919,8 +1068,9 @@ function getCodePointBoundaries(text: string, start: number, end: number): numbe
     options.nextSlidesHaveHeading,
     options.customFontSizePt,
     options.customLineSpacingPt,
+    options.slidePadding,
   );
-  const usableWidthPt = getUsableBodyWidthPt(options.aspectRatio, options.fontFamily);
+  const usableWidthPt = getUsableBodyWidthPt(options.aspectRatio, options.fontFamily, options.slidePadding);
   const leadingPrefix = options.leadingPrefix?.trim() || undefined;
   const preserveSpaceCursor = options.preserveTrailingSpaceAtCursor;
 
@@ -1090,6 +1240,8 @@ export type ReflowSlidesResult = {
 function isSlideFlowingFromPrev(slide: EditableSlideItem, prevSlide: EditableSlideItem | undefined): boolean {
   if (!prevSlide) return false;
   if (prevSlide.showBody === false || slide.showBody === false) return false;
+  if (slide.showHeading === true && !prevSlide.showHeading) return false;
+  if (slide.showHeading === true && (slide.heading ?? "") !== (prevSlide.heading ?? "")) return false;
   if (slide.flowWithPrev === true) return true;
   if (slide.flowWithPrev === false) return false;
   return /-p\d+$/.test(slide.id) && !slide.bodyPrefix && slide.partLabel === prevSlide.partLabel;
@@ -1108,6 +1260,7 @@ export function reflowEditableSlides(
   editOp?: SlideEditOperation,
   activeSlideIndex?: number,
   preserveTrailingSpaceSlideIndex?: number,
+  slidePadding?: Partial<SlidePadding> | null,
 ): ReflowSlidesResult {
   if (inputSlides.length === 0) {
     return { slides: [], targetSlideIndex: 0, targetCursorOffset: 0, didSplit: false, didMerge: false };
@@ -1359,6 +1512,8 @@ export function reflowEditableSlides(
     const headingTitleText = (headSlide.heading ?? section.title).trim();
     const leadingPrefix = showPartPrefix ? headSlide.bodyPrefix : undefined;
 
+    const effectivePadding = resolveSectionSlidePadding(section, slidePadding);
+
     const reflowedChunks = reflowTextToChunks(nextFullText, {
       fontSize: section.style.fontSize,
       customFontSizePt: section.style.fontSizePt,
@@ -1369,6 +1524,7 @@ export function reflowEditableSlides(
       nextSlidesHaveHeading: nextSlidesHaveHeading && Boolean(headingTitleText),
       leadingPrefix,
       preserveTrailingSpaceAtCursor,
+      slidePadding: effectivePadding,
     });
 
     if (reflowedChunks.length > group.slides.length) didSplit = true;
@@ -1390,7 +1546,11 @@ export function reflowEditableSlides(
           id: existing?.id ?? nextUniqueSlideId(headSlide.id, chunkIdx + 1),
           partLabel: existing?.partLabel ?? headSlide.partLabel,
           heading: existing?.heading ?? headSlide.heading,
-          showHeading: nextSlidesHaveHeading,
+          showHeading: nextSlidesHaveHeading
+            ? true
+            : headSlide.showHeading !== undefined
+              ? false
+              : nextSlidesHaveHeading,
           body: chunk.body,
           showBody: true,
           backgroundImage: existing?.backgroundImage
@@ -1423,12 +1583,29 @@ export function reflowEditableSlides(
   };
 }
 
-/**
- * Sắp xếp lại thứ tự các slide khi người dùng kéo thả trong viewport ngang.
- * Tự động ngắt cờ `flowWithPrev` tại những vị trí có slide đứng trước thay đổi
- * để giữ nguyên đúng thứ tự người dùng đã kéo thả mà không bị reflow gom ngược về thứ tự cũ.
- */
-export function reorderEditableSlides(
+/** Ngắt cờ `flowWithPrev` tại các vị trí có slide đứng trước thay đổi sau khi sắp xếp lại thứ tự. */
+function resetFlowBoundariesAfterReorder(
+  original: EditableSlideItem[],
+  moved: EditableSlideItem[],
+): EditableSlideItem[] {
+  const prevIdBefore = new Map<string, string | null>();
+  original.forEach((item, idx) => {
+    prevIdBefore.set(item.id, idx > 0 ? original[idx - 1].id : null);
+  });
+
+  return moved.map((slide, idx) => {
+    if (idx === 0) {
+      return { ...slide, flowWithPrev: false, joinSeparator: undefined };
+    }
+    const prevIdNow = moved[idx - 1].id;
+    if (prevIdNow !== prevIdBefore.get(slide.id)) {
+      return { ...slide, flowWithPrev: false, joinSeparator: undefined };
+    }
+    return slide;
+  });
+}
+
+function reorderEditableSlides(
   slides: EditableSlideItem[],
   fromIndex: number,
   toIndex: number,
@@ -1443,25 +1620,11 @@ export function reorderEditableSlides(
     return slides;
   }
 
-  const prevIdBefore = new Map<string, string | null>();
-  slides.forEach((item, idx) => {
-    prevIdBefore.set(item.id, idx > 0 ? slides[idx - 1].id : null);
-  });
-
   const moved = [...slides];
   const [picked] = moved.splice(fromIndex, 1);
   moved.splice(toIndex, 0, picked);
 
-  return moved.map((slide, idx) => {
-    if (idx === 0) {
-      return { ...slide, flowWithPrev: false, joinSeparator: undefined };
-    }
-    const prevIdNow = moved[idx - 1].id;
-    if (prevIdNow !== prevIdBefore.get(slide.id)) {
-      return { ...slide, flowWithPrev: false, joinSeparator: undefined };
-    }
-    return slide;
-  });
+  return resetFlowBoundariesAfterReorder(slides, moved);
 }
 
 /**
@@ -1491,11 +1654,6 @@ export function reorderEditableSlideCluster(
     return slides;
   }
 
-  const prevIdBefore = new Map<string, string | null>();
-  slides.forEach((item, idx) => {
-    prevIdBefore.set(item.id, idx > 0 ? slides[idx - 1].id : null);
-  });
-
   const cluster: EditableSlideItem[] = [];
   const remaining: EditableSlideItem[] = [];
   for (const slide of slides) {
@@ -1513,16 +1671,7 @@ export function reorderEditableSlideCluster(
   const insertIndex = activeIndex < overIndex ? overRemainingIndex + 1 : overRemainingIndex;
   const moved = [...remaining.slice(0, insertIndex), ...cluster, ...remaining.slice(insertIndex)];
 
-  return moved.map((slide, idx) => {
-    if (idx === 0) {
-      return { ...slide, flowWithPrev: false, joinSeparator: undefined };
-    }
-    const prevIdNow = moved[idx - 1].id;
-    if (prevIdNow !== prevIdBefore.get(slide.id)) {
-      return { ...slide, flowWithPrev: false, joinSeparator: undefined };
-    }
-    return slide;
-  });
+  return resetFlowBoundariesAfterReorder(slides, moved);
 }
 
 /** Chuyển một section thành danh sách các slide xem trước & xuất PowerPoint (luôn bảo đảm không tràn viewport). */
@@ -1530,6 +1679,7 @@ export function buildSectionSlides(
   section: MassSection,
   song?: Song,
   aspectRatio: SlideAspectRatio = "16:9",
+  slidePadding?: Partial<SlidePadding> | null,
 ): SlidePreviewItem[] {
   if (section.kind === "image") {
     return [
@@ -1544,8 +1694,17 @@ export function buildSectionSlides(
     ];
   }
 
+  const effectivePadding = resolveSectionSlidePadding(section, slidePadding);
   const rawEditableSlides = getEffectiveEditableSlides(section, song, aspectRatio);
-  const { slides: editableSlides } = reflowEditableSlides(rawEditableSlides, section, aspectRatio);
+  const { slides: editableSlides } = reflowEditableSlides(
+    rawEditableSlides,
+    section,
+    aspectRatio,
+    undefined,
+    undefined,
+    undefined,
+    effectivePadding,
+  );
   const titleFont =
     section.kind === "text"
       ? (section.titleFontFamily ?? section.style.titleFontFamily ?? "Arial")

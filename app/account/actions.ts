@@ -1,27 +1,36 @@
 "use server";
 
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
 import { deleteFromBunnyStorage, extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
-import type { MassSection } from "@/lib/pptmass-types";
+import { DATE_ISO_RE } from "@/lib/format";
+import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
+import { collectImageUrlsFromSections, findCoverImageUrl } from "@/lib/section-media";
+import { normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
+import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
+import {
+  DEFAULT_FAVORITE_COLOR,
+  FAVORITE_COLOR_COOKIE_NAME,
+  isValidFavoriteColor,
+  normalizeFavoriteColor,
+} from "@/lib/theme-colors";
 
-export type AccountActionResult =
+type AccountActionResult =
   | { status: "success"; message: string }
   | { status: "error"; message: string };
 
-export type DeleteFileActionResult =
+type DeleteFileActionResult =
   | { status: "deleted"; objectPath: string; unlinkedCount: number }
   | { status: "error"; message: string };
 
-export type BulkCleanupActionResult =
+type BulkCleanupActionResult =
   | { status: "cleaned"; deletedPaths: string[]; skippedCount: number }
   | { status: "error"; message: string };
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 const profileSchema = z.object({
   displayName: z
@@ -33,7 +42,7 @@ const profileSchema = z.object({
   dateOfBirth: z
     .string()
     .trim()
-    .refine((val) => val === "" || DATE_RE.test(val), { error: "Ngày sinh không đúng định dạng YYYY-MM-DD." })
+    .refine((val) => val === "" || DATE_ISO_RE.test(val), { error: "Ngày sinh không hợp lệ." })
     .optional(),
   phone: z
     .string()
@@ -44,7 +53,21 @@ const profileSchema = z.object({
   parishName: z.string().trim().max(120, { error: "Tên giáo xứ / cộng đoàn tối đa 120 ký tự." }).optional(),
   dioceseName: z.string().trim().max(120, { error: "Tên giáo phận tối đa 120 ký tự." }).optional(),
   ministryRole: z.string().trim().max(80, { error: "Ban ngành / vai trò tối đa 80 ký tự." }).optional(),
-  defaultAspectRatio: z.enum(["16:9", "4:3"]).optional(),
+  avatarUrl: z
+    .string()
+    .trim()
+    .max(1000, { error: "Đường dẫn ảnh đại diện quá dài." })
+    .refine((val) => val === "" || /^https?:\/\/\S+$/i.test(val), {
+      error: "Đường dẫn ảnh đại diện không hợp lệ.",
+    })
+    .optional(),
+  favoriteColor: z
+    .string()
+    .trim()
+    .refine((val) => val === "" || isValidFavoriteColor(val), {
+      error: "Màu yêu thích không hợp lệ.",
+    })
+    .optional(),
   bio: z.string().trim().max(400, { error: "Giới thiệu ngắn tối đa 400 ký tự." }).optional(),
 });
 
@@ -68,7 +91,7 @@ const passwordSchema = z
     path: ["newPassword"],
   });
 
-/** Cập nhật toàn bộ hồ sơ cá nhân vào bảng `public.profiles` và đồng bộ `display_name` với Auth. */
+/** Cập nhật toàn bộ hồ sơ cá nhân (bao gồm ảnh đại diện & màu yêu thích) vào bảng `public.profiles` và đồng bộ với Auth. */
 export async function updateAccountProfile(input: {
   displayName: string;
   saintName?: string;
@@ -77,7 +100,8 @@ export async function updateAccountProfile(input: {
   parishName?: string;
   dioceseName?: string;
   ministryRole?: string;
-  defaultAspectRatio?: "16:9" | "4:3";
+  avatarUrl?: string;
+  favoriteColor?: string;
   bio?: string;
 }): Promise<AccountActionResult> {
   const parsed = profileSchema.safeParse(input);
@@ -93,6 +117,9 @@ export async function updateAccountProfile(input: {
     return { status: "error", message: "Vui lòng đăng nhập để cập nhật hồ sơ." };
   }
 
+  const nextAvatarUrl = parsed.data.avatarUrl || null;
+  const nextFavoriteColor = normalizeFavoriteColor(parsed.data.favoriteColor || DEFAULT_FAVORITE_COLOR);
+
   const profilePayload = {
     display_name: parsed.data.displayName,
     saint_name: parsed.data.saintName || null,
@@ -101,29 +128,34 @@ export async function updateAccountProfile(input: {
     parish_name: parsed.data.parishName || null,
     diocese_name: parsed.data.dioceseName || null,
     ministry_role: parsed.data.ministryRole || null,
-    default_aspect_ratio: parsed.data.defaultAspectRatio ?? "16:9",
+    avatar_url: nextAvatarUrl,
+    favorite_color: nextFavoriteColor,
     bio: parsed.data.bio || null,
   };
 
   // Kiểm tra hồ sơ đã tồn tại trong `public.profiles` chưa (không bao giờ truyền `role`/`is_active` từ client)
   const { data: existing, error: checkError } = await supabase
     .from("profiles")
-    .select("id")
+    .select("*")
     .eq("id", user.id)
     .maybeSingle();
 
   if (checkError) {
-    if (checkError.code === "PGRST205" || checkError.code === "42P01") {
+    if (isMissingTableError(checkError)) {
       return {
         status: "error",
-        message: "Bảng profiles chưa được tạo trên Supabase. Hãy chạy mục 2 trong file supabase/schema.sql.",
+        message: "Hệ thống lưu trữ hồ sơ đang tạm gián đoạn. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
       };
     }
     console.error("[account] Failed to check profile row:", checkError.code, checkError.message);
     return { status: "error", message: "Không thể cập nhật hồ sơ. Vui lòng thử lại." };
   }
 
-  const { error: saveError } = existing
+  const previousAvatarUrl =
+    (existing as { avatar_url?: string | null } | null)?.avatar_url ??
+    (typeof user.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null);
+
+  let { error: saveError } = existing
     ? await supabase.from("profiles").update(profilePayload).eq("id", user.id)
     : await supabase.from("profiles").insert({
         id: user.id,
@@ -131,21 +163,110 @@ export async function updateAccountProfile(input: {
         ...profilePayload,
       });
 
+  // Dự phòng an toàn nếu cột `favorite_color` chưa kịp tạo trên DB (vẫn lưu các trường còn lại và lưu màu vào Auth metadata)
+  if (saveError && isMissingColumnError(saveError)) {
+    const { favorite_color: _omitColor, ...legacyPayload } = profilePayload;
+    void _omitColor;
+    const retry = existing
+      ? await supabase.from("profiles").update(legacyPayload).eq("id", user.id)
+      : await supabase.from("profiles").insert({
+          id: user.id,
+          email: user.email ?? "",
+          ...legacyPayload,
+        });
+    saveError = retry.error;
+  }
+
   if (saveError) {
     console.error("[account] Failed to save profile row:", saveError.code, saveError.message);
     return { status: "error", message: "Không thể lưu hồ sơ cá nhân. Vui lòng thử lại." };
   }
 
-  // Đồng bộ tên hiển thị lên Auth metadata để thanh tiêu đề & JWT luôn khớp ngay lập tức
+  // Nếu người dùng gỡ ảnh đại diện hoặc chuyển từ đường dẫn cũ sang `avatar/{userId}.jpg`,
+  // xóa tệp cũ trên Bunny Storage (không xóa nếu cùng một objectPath `avatar/{userId}.jpg` vì PUT đã ghi đè trực tiếp).
+  if (previousAvatarUrl && previousAvatarUrl !== nextAvatarUrl) {
+    const oldObjectPath = extractBunnyObjectPathFromUrl(previousAvatarUrl);
+    const newObjectPath = nextAvatarUrl ? extractBunnyObjectPathFromUrl(nextAvatarUrl) : null;
+    if (
+      oldObjectPath &&
+      oldObjectPath !== newObjectPath &&
+      isObjectPathOwnedByUser(oldObjectPath, user.id)
+    ) {
+      await deleteFromBunnyStorage(oldObjectPath).catch(() => false);
+    }
+  }
+
+  // Đồng bộ tên hiển thị, ảnh đại diện và màu yêu thích lên Auth metadata để thanh tiêu đề & JWT luôn khớp ngay lập tức
   await supabase.auth.updateUser({
     data: {
       display_name: parsed.data.displayName,
       full_name: parsed.data.displayName,
+      avatar_url: nextAvatarUrl,
+      favorite_color: nextFavoriteColor,
     },
   });
 
+  // Lưu cookie màu yêu thích theo userId để SSR & trình duyệt nhận màu mới ngay lập tức không bị trễ cache
+  const cookieStore = await cookies();
+  cookieStore.set(FAVORITE_COLOR_COOKIE_NAME, `${user.id}:${nextFavoriteColor}`, {
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
+    sameSite: "lax",
+  });
+
+  updateTag("current-user");
   revalidatePath("/", "layout");
   return { status: "success", message: "Đã lưu thông tin hồ sơ cá nhân." };
+}
+
+/** Cập nhật cài đặt trình chiếu đồng bộ cho tài khoản (tỉ lệ màn hình & vùng đệm khung chiếu). */
+export async function updateAccountPresentationSettings(input: {
+  aspectRatio: SlideAspectRatio;
+  slidePadding: SlidePadding;
+}): Promise<AccountActionResult> {
+  const aspectRatio: SlideAspectRatio = normalizeAspectRatio(input.aspectRatio);
+  const slidePadding = normalizeSlidePadding(input.slidePadding);
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) {
+    return { status: "error", message: "Vui lòng đăng nhập để lưu cài đặt trình chiếu." };
+  }
+
+  const { data: existing } = await supabase
+    .from("profiles")
+    .select("id")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  const payload = {
+    default_aspect_ratio: aspectRatio,
+    default_slide_padding: slidePadding,
+  };
+
+  if (existing) {
+    const { error } = await supabase.from("profiles").update(payload).eq("id", user.id);
+    if (error && !isMissingColumnError(error)) {
+      console.error("[account] Failed to save presentation settings:", error.code, error.message);
+      return { status: "error", message: "Không thể lưu cài đặt trình chiếu. Vui lòng thử lại." };
+    }
+  }
+
+  await supabase.auth.updateUser({
+    data: {
+      default_aspect_ratio: aspectRatio,
+      default_slide_padding: slidePadding,
+    },
+  });
+
+  updateTag("current-user");
+  revalidatePath("/", "layout");
+  return {
+    status: "success",
+    message: `Đã lưu cài đặt trình chiếu (${aspectRatio}). Mọi bài trình chiếu và mẫu đã lưu sẽ tự động áp dụng theo cài đặt mới.`,
+  };
 }
 
 /** Cập nhật địa chỉ email tài khoản (Supabase sẽ gửi thư xác nhận nếu bật xác thực đổi email). */
@@ -291,20 +412,6 @@ function stripObjectPathFromSections(
   return { sections: nextSections, changed };
 }
 
-function findCoverImageUrl(sections: MassSection[]): string | null {
-  for (const section of sections) {
-    if (section.kind === "image" && section.imageCategory === "cover" && section.imageUrl?.trim()) {
-      return section.imageUrl.trim();
-    }
-  }
-  for (const section of sections) {
-    if (section.kind === "image" && section.imageUrl?.trim()) {
-      return section.imageUrl.trim();
-    }
-  }
-  return null;
-}
-
 /**
  * Xóa một tệp tin thuộc sở hữu của người dùng trên kho lưu trữ,
  * đồng thời tự động gỡ liên kết (nếu tệp đang gắn vào Slide / Section / Bài hát) để không sinh đường dẫn hỏng.
@@ -349,10 +456,21 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
       }
     }
   } else {
-    const [slidesRes, sectionsRes] = await Promise.all([
+    const [slidesRes, sectionsRes, profileRes] = await Promise.all([
       supabase.from("slides").select("id, sections").eq("created_by", user.id),
       supabase.from("saved_sections").select("id, section_data").eq("created_by", user.id),
+      supabase.from("profiles").select("avatar_url").eq("id", user.id).maybeSingle(),
     ]);
+
+    const currentAvatarUrl = (profileRes.data as { avatar_url?: string | null } | null)?.avatar_url ?? null;
+    if (
+      trimmedPath === `avatar/${user.id}.jpg` ||
+      (currentAvatarUrl && extractBunnyObjectPathFromUrl(currentAvatarUrl) === trimmedPath)
+    ) {
+      const { error } = await supabase.from("profiles").update({ avatar_url: null }).eq("id", user.id);
+      await supabase.auth.updateUser({ data: { avatar_url: null } });
+      if (!error) unlinkedCount += 1;
+    }
 
     for (const row of (slidesRes.data ?? []) as Array<{ id: string; sections: MassSection[] | null }>) {
       const sections = Array.isArray(row.sections) ? row.sections : [];
@@ -384,6 +502,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     }
   }
 
+  updateTag("current-user");
   revalidatePath("/", "layout");
   return { status: "deleted", objectPath: trimmedPath, unlinkedCount };
 }
@@ -406,10 +525,11 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
   }
 
   // Kiểm chứng server-side: gom toàn bộ objectPath đang thực sự được sử dụng
-  const [slidesRes, sectionsRes, songsRes] = await Promise.all([
+  const [slidesRes, sectionsRes, songsRes, profileRes] = await Promise.all([
     supabase.from("slides").select("sections").eq("created_by", user.id),
     supabase.from("saved_sections").select("section_data").eq("created_by", user.id),
     supabase.from("songs").select("pdf_url").eq("created_by", user.id).not("pdf_url", "is", null),
+    supabase.from("profiles").select("avatar_url").eq("id", user.id).maybeSingle(),
   ]);
 
   const activePaths = new Set<string>();
@@ -418,20 +538,17 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
     const p = extractBunnyObjectPathFromUrl(url);
     if (p) activePaths.add(p);
   };
-  const walkSections = (sections: MassSection[]) => {
-    for (const sec of sections) {
-      if (sec.kind === "image") registerUrl(sec.imageUrl);
-      else {
-        for (const s of sec.slides ?? []) registerUrl(s.backgroundImage?.url);
-      }
-    }
+  registerUrl((profileRes.data as { avatar_url?: string | null } | null)?.avatar_url);
+  registerUrl(typeof user.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null);
+  const registerSections = (sections: MassSection[]) => {
+    for (const url of collectImageUrlsFromSections(sections)) registerUrl(url);
   };
 
   for (const row of (slidesRes.data ?? []) as Array<{ sections: MassSection[] | null }>) {
-    if (Array.isArray(row.sections)) walkSections(row.sections);
+    if (Array.isArray(row.sections)) registerSections(row.sections);
   }
   for (const row of (sectionsRes.data ?? []) as Array<{ section_data: MassSection | null }>) {
-    if (row.section_data) walkSections([row.section_data]);
+    if (row.section_data) registerSections([row.section_data]);
   }
   for (const row of (songsRes.data ?? []) as Array<{ pdf_url: string | null }>) {
     registerUrl(row.pdf_url);

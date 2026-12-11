@@ -14,6 +14,7 @@ import {
 import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import {
   AlertTriangle,
+  BookHeart,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -27,30 +28,37 @@ import {
   X,
 } from "lucide-react";
 import {
+  memo,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
 import { readEditableBodyState, setEditableCaret, syncEditableBodyDom } from "@/components/editor/editable-dom";
+import { PrayerLibraryModal } from "@/components/editor/prayer-library-modal";
+import { SECTION_META } from "@/components/editor/section-meta";
 import { SlideScaledFrame, SortableSlideThumbnail } from "@/components/editor/slide-canvas";
 import { SlideInspectorPanel } from "@/components/editor/slide-inspector-panel";
+import { SongLibraryModal } from "@/components/editor/song-library-modal";
+import { demoPrayers, songLibrary as demoSongs } from "@/lib/demo-data";
 import { registerPendingImageFile, validateLocalImageFile } from "@/lib/pending-images";
 import type {
   CustomSlideTheme,
   EditableSlideItem,
   MassSection,
   MassThemeId,
+  Prayer,
   SlideAspectRatio,
   SlideBackgroundImage,
   SlideFontFamily,
+  SlidePadding,
   SlideTextAlign,
   Song,
 } from "@/lib/pptmass-types";
@@ -62,12 +70,13 @@ import {
   MIN_TITLE_FONT_PT,
   SLIDE_DPI,
   buildRepeatChorusOrder,
-  buildSectionSlides,
   clampLineSpacingPt,
   clampSlideFontPt,
   clampTitleFontPt,
+  createEditableSlidesFromPrayer,
   createEditableSlidesFromSongOrder,
   createEditableSlidesFromSongPart,
+  formatSongPartPrefix,
   getEffectiveEditableSlides,
   getSlideDimensions,
   getSlideFontOption,
@@ -77,20 +86,48 @@ import {
   normalizeHexColor,
   reflowEditableSlides,
   reorderEditableSlideCluster,
+  resolveEffectiveSectionTheme,
+  resolveSectionSlidePadding,
   resolveSlideTheme,
   resolveSlideVisibility,
+  splitTextIntoSlideChunks,
   type SlideEditOperation,
 } from "@/lib/slide-utils";
 import { cn, generateUuid } from "@/lib/utils";
 
-export type SectionStudioEditorProps = {
+function isUntouchedDefaultBody(body: string): boolean {
+  const trimmed = body.trim();
+  return (
+    !trimmed ||
+    trimmed === "Nhập nội dung hiển thị trên slide." ||
+    trimmed === "Bấm vào đây để nhập nội dung slide..."
+  );
+}
+
+function isDefaultTextSectionTitle(title: string): boolean {
+  const trimmed = title.trim();
+  return (
+    !trimmed ||
+    trimmed === "TIÊU ĐỀ MỤC" ||
+    trimmed === "NỘI DUNG MỚI" ||
+    trimmed === "Mục văn bản mới"
+  );
+}
+
+type SectionStudioEditorProps = {
   section: MassSection;
+  /** Tên lưu trữ riêng của Cụm slide đã lưu (khác hoàn toàn với tiêu đề cụm slide). */
+  savedSectionTitle?: string;
+  onSavedSectionTitleChange?: (nextTitle: string) => void;
   aspectRatio: SlideAspectRatio;
+  slidePadding?: Partial<SlidePadding> | null;
   themeId: MassThemeId;
   customTheme?: CustomSlideTheme;
   songs?: Song[];
+  prayers?: Prayer[];
+  usingDemoSongs?: boolean;
+  currentUserId?: string;
   onChange: (nextSection: MassSection) => void;
-  onAspectRatioChange?: (ratio: SlideAspectRatio) => void;
   onThemeIdChange?: (themeId: MassThemeId) => void;
   /** Áp dụng giao diện slide (themeId + customTheme + ảnh nền nếu có) cho toàn bộ bài trình chiếu (trừ các section Hình ảnh). */
   onApplyThemeToAllSections?: (
@@ -120,14 +157,19 @@ export type SectionStudioEditorProps = {
  * - Cột phải (Inspector): giao cho `SlideInspectorPanel` (giao diện & ảnh nền, định dạng chữ hợp nhất, đồng bộ).
  * - Chảy chữ 2 chiều (bidirectional reflow) + giữ nguyên căn đều justify & tiền tố câu hát bất biến.
  */
-export default function SectionStudioEditor({
+function SectionStudioEditorInner({
   section,
+  savedSectionTitle,
+  onSavedSectionTitleChange,
   aspectRatio,
+  slidePadding,
   themeId,
   customTheme,
   songs = [],
+  prayers,
+  usingDemoSongs,
+  currentUserId,
   onChange,
-  onAspectRatioChange,
   onThemeIdChange,
   onApplyThemeToAllSections,
   onApplyStyleToAllSlides,
@@ -147,6 +189,10 @@ export default function SectionStudioEditor({
   const bgFileInputRef = useRef<HTMLInputElement>(null);
   const pendingCursorRef = useRef<{ slideIdx: number; offset: number } | null>(null);
   const isComposingRef = useRef(false);
+
+  const availableSongsForInsert = useMemo(() => (songs.length > 0 ? songs : demoSongs), [songs]);
+  const availablePrayers = useMemo(() => (prayers && prayers.length > 0 ? prayers : demoPrayers), [prayers]);
+  const effectiveUsingDemoSongs = usingDemoSongs ?? songs.length === 0;
 
   const dims = getSlideDimensions(aspectRatio);
   const [draggingSlideId, setDraggingSlideId] = useState<string | null>(null);
@@ -169,8 +215,14 @@ export default function SectionStudioEditor({
   const [canScrollThumbLeft, setCanScrollThumbLeft] = useState(false);
   const [canScrollThumbRight, setCanScrollThumbRight] = useState(false);
 
-  const [isDraggingImage, setIsDraggingImage] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [showClearAllSlidesConfirm, setShowClearAllSlidesConfirm] = useState(false);
+  const [showInsertPrayerModal, setShowInsertPrayerModal] = useState(false);
+  const [showInsertSongModal, setShowInsertSongModal] = useState(false);
+  const [marqueeBox, setMarqueeBox] = useState<{ left: number; top: number; width: number; height: number } | null>(
+    null,
+  );
+  const didMarqueeDragRef = useRef(false);
 
   const thumbSensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -178,13 +230,18 @@ export default function SectionStudioEditor({
   );
 
   // Section Hình ảnh hoàn toàn độc lập, luôn dùng nền trắng trung tính và không bị ảnh hưởng bởi Giao diện slide
-  const effectiveThemeId: MassThemeId = section.kind === "image" ? "pure-white" : (section.themeId ?? themeId);
-  const effectiveCustomTheme: CustomSlideTheme =
-    section.kind === "image" ? DEFAULT_CUSTOM_THEME : (section.customTheme ?? customTheme ?? DEFAULT_CUSTOM_THEME);
+  const resolvedSectionTheme = resolveEffectiveSectionTheme(section, themeId, customTheme);
+  const effectiveThemeId: MassThemeId = resolvedSectionTheme.themeId;
+  const effectiveCustomTheme: CustomSlideTheme = resolvedSectionTheme.customTheme ?? DEFAULT_CUSTOM_THEME;
   const resolvedTheme = resolveSlideTheme(effectiveThemeId, effectiveCustomTheme);
   const linkedSong = useMemo(
     () => (section.kind === "song" ? songs.find((item) => item.id === section.songId) : undefined),
     [section, songs],
+  );
+
+  const effectiveSlidePadding = useMemo(
+    () => resolveSectionSlidePadding(section, slidePadding),
+    [section, slidePadding],
   );
 
   // Danh sách slide đã luôn được reflow 2 chiều để không tràn viewport
@@ -198,18 +255,13 @@ export default function SectionStudioEditor({
       undefined,
       activeSlideIdx,
       isEditingBody ? activeSlideIdx : undefined,
+      effectiveSlidePadding,
     ).slides;
-  }, [section, linkedSong, aspectRatio, activeSlideIdx, isEditingBody]);
-
-  const previewSlides = useMemo(
-    () => buildSectionSlides(section, linkedSong, aspectRatio),
-    [section, linkedSong, aspectRatio],
-  );
+  }, [section, linkedSong, aspectRatio, activeSlideIdx, isEditingBody, effectiveSlidePadding]);
 
   const safeSlideIdx =
     section.kind === "image" ? 0 : Math.min(activeSlideIdx, Math.max(0, editableSlides.length - 1));
   const activeEditableSlide: EditableSlideItem | undefined = editableSlides[safeSlideIdx];
-  const currentPreviewSlide = previewSlides[safeSlideIdx];
 
   const selectedOrderedIds = useMemo(() => {
     if (section.kind === "image" || editableSlides.length === 0) return [];
@@ -315,6 +367,7 @@ export default function SectionStudioEditor({
     aspectRatio,
     section.kind === "image" ? true : showHeadingOnActiveSlide,
     section.kind === "image" ? false : showBodyOnActiveSlide,
+    effectiveSlidePadding,
   );
   const bodyBoxHeightPx = (boxes.bodyBox?.h ?? 5.4) * SLIDE_DPI;
 
@@ -488,6 +541,10 @@ export default function SectionStudioEditor({
   }
 
   function handleThumbnailClick(idx: number, event: MouseEvent<HTMLDivElement>) {
+    if (didMarqueeDragRef.current) {
+      didMarqueeDragRef.current = false;
+      return;
+    }
     const clicked = editableSlides[idx];
     if (!clicked) return;
 
@@ -534,6 +591,129 @@ export default function SectionStudioEditor({
     setSlideSelection({ sectionId: section.id, ids: activeId ? [activeId] : [], anchorId: activeId });
   }
 
+  /** Kéo chuột tạo khung chọn nhanh nhiều slide trên dải hình thu nhỏ (tự động cuộn ngang khi kéo sát 2 mép). */
+  function handleThumbTrackPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (readOnly || event.button !== 0 || editableSlides.length === 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('[data-thumb-drag-handle="true"], [data-thumb-action="true"], button')) {
+      return;
+    }
+
+    const track = thumbTrackRef.current;
+    if (!track) return;
+
+    const initialRect = track.getBoundingClientRect();
+    const startClientX = event.clientX;
+    const startClientY = event.clientY;
+    const startContentX = startClientX - initialRect.left + track.scrollLeft;
+    const startContentY = startClientY - initialRect.top + track.scrollTop;
+
+    let latestClientX = startClientX;
+    let latestClientY = startClientY;
+    let isSelecting = false;
+    let rafId: number | null = null;
+
+    const updateSelectionFromPointer = () => {
+      const rect = track.getBoundingClientRect();
+      const curContentX = latestClientX - rect.left + track.scrollLeft;
+      const curContentY = latestClientY - rect.top + track.scrollTop;
+
+      const selMinX = Math.min(startContentX, curContentX);
+      const selMaxX = Math.max(startContentX, curContentX);
+      const selMinY = Math.min(startContentY, curContentY);
+      const selMaxY = Math.max(startContentY, curContentY);
+
+      const visStartX = startContentX - track.scrollLeft;
+      const visCurX = curContentX - track.scrollLeft;
+      const boxLeft = Math.max(0, Math.min(visStartX, visCurX));
+      const boxRight = Math.min(rect.width, Math.max(visStartX, visCurX));
+      const boxTop = Math.max(0, Math.min(startContentY, curContentY));
+      const boxBottom = Math.min(rect.height, Math.max(startContentY, curContentY));
+
+      setMarqueeBox({
+        left: boxLeft,
+        top: boxTop,
+        width: Math.max(0, boxRight - boxLeft),
+        height: Math.max(0, boxBottom - boxTop),
+      });
+
+      const hitIds: string[] = [];
+      for (const slide of editableSlides) {
+        const cardEl = thumbCardRefs.current.get(slide.id);
+        if (!cardEl) continue;
+        const cardLeft = cardEl.offsetLeft;
+        const cardRight = cardLeft + cardEl.offsetWidth;
+        const cardTop = cardEl.offsetTop;
+        const cardBottom = cardTop + cardEl.offsetHeight;
+        if (cardRight >= selMinX && cardLeft <= selMaxX && cardBottom >= selMinY && cardTop <= selMaxY) {
+          hitIds.push(slide.id);
+        }
+      }
+
+      if (hitIds.length > 0) {
+        setSlideSelection({ sectionId: section.id, ids: hitIds, anchorId: hitIds[0] });
+        const firstIdx = editableSlides.findIndex((s) => s.id === hitIds[0]);
+        if (firstIdx >= 0) setActiveSlideIdx(firstIdx);
+        setIsEditingBody(false);
+      }
+    };
+
+    const tickAutoScroll = () => {
+      if (!isSelecting) return;
+      const rect = track.getBoundingClientRect();
+      const edgeZone = 36;
+      let delta = 0;
+      if (latestClientX > rect.right - edgeZone) {
+        delta = Math.min(18, Math.ceil((latestClientX - (rect.right - edgeZone)) * 0.45));
+      } else if (latestClientX < rect.left + edgeZone) {
+        delta = -Math.min(18, Math.ceil((rect.left + edgeZone - latestClientX) * 0.45));
+      }
+      if (delta !== 0) {
+        const prevScroll = track.scrollLeft;
+        track.scrollLeft += delta;
+        if (track.scrollLeft !== prevScroll) {
+          updateSelectionFromPointer();
+        }
+      }
+      rafId = window.requestAnimationFrame(tickAutoScroll);
+    };
+
+    const handlePointerMove = (moveEvent: globalThis.PointerEvent) => {
+      latestClientX = moveEvent.clientX;
+      latestClientY = moveEvent.clientY;
+      if (!isSelecting) {
+        const dx = Math.abs(latestClientX - startClientX);
+        const dy = Math.abs(latestClientY - startClientY);
+        if (dx < 6 && dy < 6) return;
+        isSelecting = true;
+        didMarqueeDragRef.current = true;
+        rafId = window.requestAnimationFrame(tickAutoScroll);
+      }
+      moveEvent.preventDefault();
+      updateSelectionFromPointer();
+    };
+
+    const handlePointerUp = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      setMarqueeBox(null);
+      window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("pointerup", handlePointerUp);
+      window.removeEventListener("pointercancel", handlePointerUp);
+      if (isSelecting) {
+        window.setTimeout(() => {
+          didMarqueeDragRef.current = false;
+        }, 0);
+      }
+    };
+
+    window.addEventListener("pointermove", handlePointerMove, { passive: false });
+    window.addEventListener("pointerup", handlePointerUp);
+    window.addEventListener("pointercancel", handlePointerUp);
+  }
+
   function commitSlides(nextSlides: EditableSlideItem[], extraPatch?: Partial<MassSection>) {
     if (readOnly || section.kind === "image") return;
     const candidateSection =
@@ -562,6 +742,8 @@ export default function SectionStudioEditor({
       aspectRatio,
       undefined,
       safeSlideIdx,
+      undefined,
+      effectiveSlidePadding,
     );
     if (didMerge) {
       setActiveSlideIdx(targetSlideIndex);
@@ -582,7 +764,15 @@ export default function SectionStudioEditor({
 
   function runBodyEditOp(op: SlideEditOperation) {
     if (readOnly || section.kind === "image" || editableSlides.length === 0) return;
-    const result = reflowEditableSlides(editableSlides, section, aspectRatio, op);
+    const result = reflowEditableSlides(
+      editableSlides,
+      section,
+      aspectRatio,
+      op,
+      undefined,
+      undefined,
+      effectiveSlidePadding,
+    );
 
     if (section.kind === "text") {
       onChange({ ...section, slides: result.slides, content: result.slides[0]?.body ?? section.content });
@@ -711,6 +901,8 @@ export default function SectionStudioEditor({
       aspectRatio,
       undefined,
       safeSlideIdx,
+      undefined,
+      effectiveSlidePadding,
     );
     setActiveSlideIdx(targetSlideIndex);
 
@@ -823,14 +1015,23 @@ export default function SectionStudioEditor({
     });
     setThemeFeedback(
       targetBg
-        ? `Đã áp dụng giao diện & ảnh nền (${targetBg.opacity}%) cho cả ${syncedSlides.length} slide trong section này.`
-        : `Đã áp dụng giao diện cho cả ${syncedSlides.length} slide trong section này.`,
+        ? `Đã áp dụng giao diện và ảnh nền (độ rõ ${targetBg.opacity}%) cho cả ${syncedSlides.length} slide trong mục này.`
+        : `Đã áp dụng giao diện cho cả ${syncedSlides.length} slide trong mục này.`,
     );
   }
 
   function handleApplyThemeToAll() {
     if (readOnly || section.kind === "image") return;
     const targetBg = activeBgImage ? { ...activeBgImage } : undefined;
+    if (onApplyThemeToAllSections) {
+      onApplyThemeToAllSections(
+        effectiveThemeId,
+        effectiveThemeId === "custom" ? { ...effectiveCustomTheme } : undefined,
+        targetBg,
+      );
+      setThemeFeedback("Đã áp dụng giao diện và ảnh nền cho toàn bộ bài trình chiếu.");
+      return;
+    }
     const syncedSlides = editableSlides.map((s) => ({
       ...s,
       backgroundImage: targetBg ? { ...targetBg } : undefined,
@@ -841,14 +1042,6 @@ export default function SectionStudioEditor({
       customTheme: effectiveThemeId === "custom" ? { ...effectiveCustomTheme } : undefined,
       slides: syncedSlides,
     });
-    if (onApplyThemeToAllSections) {
-      onApplyThemeToAllSections(
-        effectiveThemeId,
-        effectiveThemeId === "custom" ? { ...effectiveCustomTheme } : undefined,
-        targetBg,
-      );
-      setThemeFeedback("Đã áp dụng giao diện & ảnh nền cho toàn bộ bài trình chiếu.");
-    }
   }
 
   function handleApplyAllSettingsToAllSlides() {
@@ -864,12 +1057,12 @@ export default function SectionStudioEditor({
       customTheme: effectiveThemeId === "custom" ? { ...effectiveCustomTheme } : undefined,
       slides: syncedSlides,
     };
-    onChange(updatedSection);
     if (onApplyStyleToAllSlides) {
       onApplyStyleToAllSlides(updatedSection, targetBg);
-      setAllSettingsFeedback("Đã áp dụng toàn bộ cài đặt định dạng cho tất cả slide trong bài trình chiếu!");
+      setAllSettingsFeedback("Đã áp dụng định dạng này cho toàn bộ bài trình chiếu.");
     } else {
-      setAllSettingsFeedback(`Đã đồng bộ cài đặt cho tất cả ${syncedSlides.length} slide trong section!`);
+      onChange(updatedSection);
+      setAllSettingsFeedback(`Đã áp dụng định dạng này cho cả ${syncedSlides.length} slide trong mục này.`);
     }
   }
 
@@ -912,76 +1105,108 @@ export default function SectionStudioEditor({
       : { showHeading: false, showBody: false };
   const hasDedicatedTitleSlide = firstSlideVis.showHeading && !firstSlideVis.showBody;
   const hasFirstSlideInlineTitle = firstSlideVis.showHeading && firstSlideVis.showBody;
+  const hasActiveSlideHeading = Boolean(activeEditableSlide && showHeadingOnActiveSlide && showBodyOnActiveSlide);
 
-  function toggleDedicatedTitleSlide() {
+  /** Thêm 1 Slide tiêu đề riêng và tự động sinh kèm 1 Slide nội dung tiếp nối ở cuối mục. */
+  function appendDedicatedTitleAndContinuationSlide() {
     if (readOnly || section.kind === "image") return;
 
-    if (hasDedicatedTitleSlide) {
-      const remaining =
-        editableSlides.length > 1
-          ? editableSlides.slice(1).map((s) => ({ ...s, showHeading: false, showBody: true }))
-          : [{ ...editableSlides[0], showHeading: false, showBody: true }];
-      commitSlides(remaining, {
-        ...(section.kind === "text" ? { showTitle: false } : {}),
-        style: { ...section.style, showTitleOnEverySlide: false },
-      } as Partial<MassSection>);
-      setActiveSlideIdx(0);
-      setActiveTarget("body");
-      return;
-    }
+    const isSingleUntouched =
+      editableSlides.length === 1 &&
+      editableSlides[0].showBody !== false &&
+      isUntouchedDefaultBody(editableSlides[0].body);
+
+    const inheritedHeading =
+      editableSlides.length === 0 || isSingleUntouched
+        ? (activeEditableSlide?.heading ?? section.title).trim() || "TIÊU ĐỀ MỤC"
+        : "TIÊU ĐỀ MỚI";
+
+    const sharedBg = activeBgImage
+      ? { ...activeBgImage }
+      : editableSlides[0]?.backgroundImage
+        ? { ...editableSlides[0].backgroundImage }
+        : undefined;
 
     const titleSlide: EditableSlideItem = {
-      id: `title-${generateUuid().slice(0, 8)}`,
-      heading: section.title,
+      id: `${section.id}-title-${generateUuid().slice(0, 8)}`,
+      heading: inheritedHeading,
       showHeading: true,
+      subheading: "Nhập tiêu đề phụ...",
+      showSubheading: false,
       body: "",
       showBody: false,
-      backgroundImage: activeBgImage
-        ? { ...activeBgImage }
-        : editableSlides[0]?.backgroundImage
-          ? { ...editableSlides[0].backgroundImage }
-          : undefined,
+      ...(sharedBg ? { backgroundImage: { ...sharedBg } } : {}),
       flowWithPrev: false,
     };
-    const bodySlides = editableSlides.map((s) => ({
-      ...s,
-      showHeading: false,
+
+    const continuationSlide: EditableSlideItem = {
+      id: `${section.id}-s-${generateUuid().slice(0, 8)}`,
+      heading: inheritedHeading,
+      showHeading: Boolean(section.style.showTitleOnEverySlide),
+      body: "",
       showBody: true,
-    }));
-    commitSlides([titleSlide, ...bodySlides], {
-      ...(section.kind === "text" ? { showTitle: true } : {}),
-      style: { ...section.style, showTitleOnEverySlide: false },
-    } as Partial<MassSection>);
-    setActiveSlideIdx(0);
+      ...(sharedBg ? { backgroundImage: { ...sharedBg } } : {}),
+      flowWithPrev: false,
+    };
+
+    const replaceAll = editableSlides.length === 0 || isSingleUntouched;
+    const nextSlides = replaceAll ? [titleSlide, continuationSlide] : [...editableSlides, titleSlide, continuationSlide];
+    const targetIdx = replaceAll ? 0 : editableSlides.length;
+
+    commitSlides(nextSlides, replaceAll && section.kind === "text" ? { showTitle: true } : undefined);
+    setSlideSelection({ sectionId: section.id, ids: [titleSlide.id], anchorId: titleSlide.id });
+    setActiveSlideIdx(targetIdx);
     setActiveTarget("title");
     setIsEditingBody(false);
   }
 
-  function toggleFirstSlideInlineTitle() {
-    if (readOnly || section.kind === "image" || editableSlides.length === 0) return;
+  /** Bật/tắt dòng tiêu đề phía trên nội dung ngay tại slide đang chọn. */
+  function toggleActiveSlideHeading() {
+    if (readOnly || section.kind === "image" || editableSlides.length === 0 || !activeEditableSlide) return;
 
-    if (hasFirstSlideInlineTitle) {
-      const nextSlides = editableSlides.map((s) => ({ ...s, showHeading: false, showBody: true }));
-      commitSlides(nextSlides, {
-        ...(section.kind === "text" ? { showTitle: false } : {}),
-        style: { ...section.style, showTitleOnEverySlide: false },
-      } as Partial<MassSection>);
+    if (isActiveSlideTitleOnly) {
+      const nextSlides = editableSlides.map((item, idx) =>
+        idx === safeSlideIdx
+          ? { ...item, showHeading: true, showBody: true, flowWithPrev: false, joinSeparator: undefined }
+          : item,
+      );
+      commitSlides(nextSlides);
       setActiveTarget("body");
       return;
     }
 
-    const baseBodySlides =
-      hasDedicatedTitleSlide && editableSlides.length > 1 ? editableSlides.slice(1) : editableSlides;
-    const nextSlides = baseBodySlides.map((s, idx) => ({
-      ...s,
-      showHeading: idx === 0,
-      showBody: true,
-    }));
-    commitSlides(nextSlides, {
-      ...(section.kind === "text" ? { showTitle: true } : {}),
-      style: { ...section.style, showTitleOnEverySlide: false },
-    } as Partial<MassSection>);
-    setActiveSlideIdx(0);
+    if (hasActiveSlideHeading) {
+      const nextSlides = editableSlides.map((item, idx) =>
+        idx === safeSlideIdx ? { ...item, showHeading: false, showBody: true } : item,
+      );
+      commitSlides(
+        nextSlides,
+        section.style.showTitleOnEverySlide
+          ? ({ style: { ...section.style, showTitleOnEverySlide: false } } as Partial<MassSection>)
+          : undefined,
+      );
+      setActiveTarget("body");
+      return;
+    }
+
+    const nextHeading = (activeEditableSlide.heading ?? section.title).trim() || "TIÊU ĐỀ MỚI";
+    const nextSlides = editableSlides.map((item, idx) =>
+      idx === safeSlideIdx
+        ? {
+            ...item,
+            heading: nextHeading,
+            showHeading: true,
+            showBody: true,
+            flowWithPrev: false,
+            joinSeparator: undefined,
+          }
+        : item,
+    );
+    commitSlides(
+      nextSlides,
+      safeSlideIdx === 0 && section.kind === "text" ? ({ showTitle: true } as Partial<MassSection>) : undefined,
+    );
+    setActiveTarget("title");
   }
 
   function stageLocalImage(file: File): string | null {
@@ -1023,14 +1248,6 @@ export default function SectionStudioEditor({
     setThemeFeedback(null);
     setAllSettingsFeedback(null);
     updateActiveSlide({ backgroundImage: { ...activeBgImage, ...patch } });
-  }
-
-  function handleImageDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setIsDraggingImage(false);
-    if (readOnly || section.kind !== "image") return;
-    const file = event.dataTransfer.files?.[0];
-    if (file) handleMainImageUpload(file);
   }
 
   function handleThumbDragStart(event: DragStartEvent) {
@@ -1144,16 +1361,15 @@ export default function SectionStudioEditor({
   }
 
   function removeSlideAt(targetIdx: number) {
-    const minSlides = section.kind === "song" ? 0 : 1;
-    if (readOnly || section.kind === "image" || editableSlides.length <= minSlides) return;
+    if (readOnly || section.kind === "image" || editableSlides.length === 0) return;
     const nextSlides = editableSlides.filter((_, idx) => idx !== targetIdx);
+    if (nextSlides.length === 0) {
+      clearAllSlidesInSection();
+      return;
+    }
     commitSlides(nextSlides);
     const nextActiveIdx =
-      nextSlides.length === 0
-        ? 0
-        : safeSlideIdx > targetIdx
-          ? safeSlideIdx - 1
-          : Math.min(safeSlideIdx, nextSlides.length - 1);
+      safeSlideIdx > targetIdx ? safeSlideIdx - 1 : Math.min(safeSlideIdx, nextSlides.length - 1);
     const nextActiveId = nextSlides[nextActiveIdx]?.id ?? null;
     setActiveSlideIdx(nextActiveIdx);
     setSlideSelection({ sectionId: section.id, ids: nextActiveId ? [nextActiveId] : [], anchorId: nextActiveId });
@@ -1162,18 +1378,34 @@ export default function SectionStudioEditor({
 
   function removeSelectedSlides() {
     if (readOnly || section.kind === "image" || selectedOrderedIds.length === 0) return;
-    const minSlides = section.kind === "song" ? 0 : 1;
     const remaining = editableSlides.filter((s) => !selectedIdSet.has(s.id));
-    if (remaining.length < minSlides) return;
+    if (remaining.length === 0) {
+      clearAllSlidesInSection();
+      return;
+    }
 
     const firstDeletedIdx = editableSlides.findIndex((s) => selectedIdSet.has(s.id));
     commitSlides(remaining);
-    const nextActiveIdx =
-      remaining.length === 0 ? 0 : Math.min(Math.max(0, firstDeletedIdx), remaining.length - 1);
+    const nextActiveIdx = Math.min(Math.max(0, firstDeletedIdx), remaining.length - 1);
     const nextActiveId = remaining[nextActiveIdx]?.id ?? null;
     setActiveSlideIdx(nextActiveIdx);
     setSlideSelection({ sectionId: section.id, ids: nextActiveId ? [nextActiveId] : [], anchorId: nextActiveId });
     setIsEditingBody(false);
+  }
+
+  function clearAllSlidesInSection() {
+    if (readOnly || section.kind === "image") return;
+    if (section.kind === "text") {
+      onChange({ ...section, slides: [], content: "", extraSlides: undefined });
+    } else if (section.kind === "song") {
+      onChange({ ...section, slides: [], partOrder: [] });
+    } else {
+      onChange({ ...section, slides: [] });
+    }
+    setActiveSlideIdx(0);
+    setSlideSelection({ sectionId: section.id, ids: [], anchorId: null });
+    setIsEditingBody(false);
+    setShowClearAllSlidesConfirm(false);
   }
 
   function appendSongPartSlides(partId: string) {
@@ -1185,7 +1417,7 @@ export default function SectionStudioEditor({
     const addedSlides = createEditableSlidesFromSongPart(
       linkedSong,
       part,
-      section.style,
+      { ...section.style, slidePadding: effectiveSlidePadding },
       aspectRatio,
       `song-${generateUuid().slice(0, 8)}`,
       showHeadingOnFirst,
@@ -1209,7 +1441,7 @@ export default function SectionStudioEditor({
     const generatedSlides = createEditableSlidesFromSongOrder(
       linkedSong,
       repeatedOrder,
-      section.style,
+      { ...section.style, slidePadding: effectiveSlidePadding },
       aspectRatio,
       `song-${generateUuid().slice(0, 8)}`,
       firstSlideHasHeading,
@@ -1225,10 +1457,120 @@ export default function SectionStudioEditor({
     setIsEditingBody(false);
   }
 
+  /** Chèn nhanh Kinh có sẵn từ thư viện vào cuối mục Văn bản hiện tại (hoặc thay thế nếu mục đang trống/chưa gõ). */
+  function insertPresetPrayer(prayer: Prayer) {
+    if (readOnly || (section.kind !== "text" && section.kind !== "prayer")) return;
+    const rawSlides = createEditableSlidesFromPrayer(
+      prayer.title,
+      prayer.content,
+      { ...section.style, slidePadding: effectiveSlidePadding },
+      aspectRatio,
+      `${section.id}-pr-${generateUuid().slice(0, 6)}`,
+    );
+    const syncedSlides = rawSlides.map((s, idx) => ({
+      ...s,
+      heading: prayer.title,
+      showHeading: idx === 0 ? true : Boolean(section.style.showTitleOnEverySlide),
+      ...(activeBgImage ? { backgroundImage: { ...activeBgImage } } : {}),
+    }));
+
+    const isReplaceableEmpty =
+      editableSlides.length === 0 ||
+      (editableSlides.length === 1 && editableSlides[0].showBody !== false && isUntouchedDefaultBody(editableSlides[0].body));
+
+    const nextSlides = isReplaceableEmpty ? syncedSlides : [...editableSlides, ...syncedSlides];
+    const targetIdx = isReplaceableEmpty ? 0 : editableSlides.length;
+
+    commitSlides(
+      nextSlides,
+      isReplaceableEmpty && isDefaultTextSectionTitle(section.title) ? { title: prayer.title } : undefined,
+    );
+    const firstId = syncedSlides[0]?.id ?? null;
+    setSlideSelection({ sectionId: section.id, ids: firstId ? [firstId] : [], anchorId: firstId });
+    setActiveSlideIdx(targetIdx);
+    setActiveTarget("body");
+    setIsEditingBody(false);
+    setShowInsertPrayerModal(false);
+  }
+
+  /** Chèn lời Bài hát từ thư viện dưới dạng slide văn bản tự do vào cuối mục Văn bản hiện tại. */
+  function insertPresetSongAsText(song: Song) {
+    if (readOnly || (section.kind !== "text" && section.kind !== "prayer")) return;
+    const idPrefix = `${section.id}-sg-${generateUuid().slice(0, 6)}`;
+    const songSlides: EditableSlideItem[] = [];
+
+    song.parts.forEach((part, partIdx) => {
+      const trimmedLyrics = part.lyrics.trim();
+      if (!trimmedLyrics) return;
+      const hasLeadingPrefix = /^((?:ĐK|DK|Coda|Kết)\s*\d*\s*[:.]|\d+\s*[:.)])/i.test(trimmedLyrics);
+      const partPrefix = formatSongPartPrefix(part, song.parts);
+      const fullPartText = hasLeadingPrefix ? trimmedLyrics : `${partPrefix} ${trimmedLyrics}`;
+      const isFirstSongSlide = songSlides.length === 0;
+      const chunks = splitTextIntoSlideChunks(
+        fullPartText,
+        section.style.fontSize,
+        aspectRatio,
+        isFirstSongSlide || Boolean(section.style.showTitleOnEverySlide),
+        Boolean(section.style.showTitleOnEverySlide),
+        section.style.fontSizePt,
+        {
+          preserveLineBreaks: true,
+          fontFamily: section.style.fontFamily,
+          customLineSpacingPt: section.style.lineSpacingPt,
+          slidePadding: effectiveSlidePadding,
+        },
+      );
+
+      chunks.forEach((body, chunkIdx) => {
+        const isVeryFirst = songSlides.length === 0;
+        songSlides.push({
+          id: `${idPrefix}-${partIdx}-${chunkIdx}`,
+          heading: song.title,
+          showHeading: isVeryFirst ? true : Boolean(section.style.showTitleOnEverySlide),
+          body,
+          showBody: true,
+          ...(activeBgImage ? { backgroundImage: { ...activeBgImage } } : {}),
+          flowWithPrev: chunkIdx > 0,
+          joinSeparator: chunkIdx > 0 ? " " : undefined,
+        });
+      });
+    });
+
+    if (songSlides.length === 0) {
+      songSlides.push({
+        id: `${idPrefix}-0`,
+        heading: song.title,
+        showHeading: true,
+        body: "",
+        showBody: true,
+        ...(activeBgImage ? { backgroundImage: { ...activeBgImage } } : {}),
+        flowWithPrev: false,
+      });
+    }
+
+    const isReplaceableEmpty =
+      editableSlides.length === 0 ||
+      (editableSlides.length === 1 && editableSlides[0].showBody !== false && isUntouchedDefaultBody(editableSlides[0].body));
+
+    const nextSlides = isReplaceableEmpty ? songSlides : [...editableSlides, ...songSlides];
+    const targetIdx = isReplaceableEmpty ? 0 : editableSlides.length;
+
+    commitSlides(
+      nextSlides,
+      isReplaceableEmpty && isDefaultTextSectionTitle(section.title) ? { title: song.title } : undefined,
+    );
+    const firstId = songSlides[0]?.id ?? null;
+    setSlideSelection({ sectionId: section.id, ids: firstId ? [firstId] : [], anchorId: firstId });
+    setActiveSlideIdx(targetIdx);
+    setActiveTarget("body");
+    setIsEditingBody(false);
+    setShowInsertSongModal(false);
+  }
+
   function renderStaticSlideContent(slideItem: EditableSlideItem, idx: number) {
     if (section.kind === "image") return null;
     const { showHeading, showBody } = resolveSlideVisibility(section, slideItem, idx);
-    const slideBoxes = getSlideLayoutBoxes(aspectRatio, showHeading, showBody);
+    const slideBoxes = getSlideLayoutBoxes(aspectRatio, showHeading, showBody, effectiveSlidePadding);
     const headingText = (slideItem.heading ?? section.title).trim();
     const subheadingText =
       showHeading && !showBody && slideItem.showSubheading ? (slideItem.subheading ?? "").trim() : "";
@@ -1334,40 +1676,59 @@ export default function SectionStudioEditor({
 
   const draggingSlideIdx = draggingSlideId ? editableSlides.findIndex((s) => s.id === draggingSlideId) : -1;
   const draggingSlide = draggingSlideIdx >= 0 ? editableSlides[draggingSlideIdx] : undefined;
+  const defaultSectionMeta = SECTION_META[section.kind];
+  const DefaultSectionIcon = defaultSectionMeta.icon;
+  const fallbackSlideCount = section.kind === "image" ? 1 : editableSlides.length;
 
   return (
     <div
       className={cn(
-        "grid grid-cols-1",
+        "grid min-w-0 grid-cols-1",
         workspaceMode
-          ? "min-h-full lg:grid-cols-[minmax(0,1fr)_295px] xl:grid-cols-[minmax(0,1fr)_330px]"
-          : "gap-4 lg:grid-cols-[minmax(0,1fr)_305px]",
+          ? "min-h-full lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]"
+          : "items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px] xl:grid-cols-[minmax(0,1fr)_340px]",
       )}
     >
       {/* Cột chính (Giữa): 1 Slide duy nhất WYSIWYG + Dải hình thu nhỏ kéo thả */}
       <div
         className={cn(
           "flex min-w-0 flex-col",
-          workspaceMode ? "border-b border-slate-200 p-3 sm:p-4 lg:border-b-0" : "space-y-2.5",
+          workspaceMode ? "border-b border-slate-200 p-4 sm:p-5 lg:border-b-0 lg:p-6" : "",
         )}
       >
-        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-2.5">
-          {/* Thanh trên cùng: Tiêu đề section + 2 chế độ Tiêu đề */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            {headerSlot ? <div className="min-w-0 flex-1">{headerSlot}</div> : <div />}
+        <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-1 flex-col gap-3.5">
+          {/* Thanh trên cùng: Tiêu đề mục + chế độ Tiêu đề */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {headerSlot ? (
+              <div className="min-w-0 flex-1">{headerSlot}</div>
+            ) : (
+              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span
+                    className={cn(
+                      "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold",
+                      defaultSectionMeta.color,
+                    )}
+                  >
+                    <DefaultSectionIcon className="size-3.5" /> {defaultSectionMeta.label}
+                  </span>
+                  <h2 className="truncate text-base font-bold text-slate-900">
+                    {section.title || "Chưa đặt tiêu đề"}
+                  </h2>
+                </div>
+                <span className="shrink-0 rounded-full bg-slate-200/70 px-2.5 py-1 text-xs font-bold text-slate-600">
+                  {fallbackSlideCount} slide
+                </span>
+              </div>
+            )}
 
             {section.kind !== "image" && !readOnly && (
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={toggleDedicatedTitleSlide}
-                  title="Tạo 1 slide tiêu đề riêng ở đầu section; các slide tiếp theo sẽ không hiển thị tiêu đề nữa"
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition",
-                    hasDedicatedTitleSlide
-                      ? "border-violet-600 bg-violet-600 text-white shadow-2xs"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
-                  )}
+                  onClick={appendDedicatedTitleAndContinuationSlide}
+                  title="Thêm 1 slide tiêu đề riêng và tự động sinh 1 slide nội dung tiếp nối ở cuối mục"
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
                 >
                   <Plus className="size-3" /> Thêm slide tiêu đề
                 </button>
@@ -1375,23 +1736,27 @@ export default function SectionStudioEditor({
                 <button
                   type="button"
                   disabled={editableSlides.length === 0}
-                  onClick={toggleFirstSlideInlineTitle}
-                  title="Hiển thị tiêu đề ở ngay trên đầu slide đầu tiên; các slide tiếp theo không hiển thị tiêu đề"
+                  onClick={toggleActiveSlideHeading}
+                  title={
+                    isActiveSlideTitleOnly
+                      ? "Chuyển slide tiêu đề riêng này thành slide có cả tiêu đề và nội dung"
+                      : "Bật hoặc tắt dòng tiêu đề trên slide đang chọn"
+                  }
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40",
-                    hasFirstSlideInlineTitle
+                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40",
+                    hasActiveSlideHeading
                       ? "border-violet-600 bg-violet-600 text-white shadow-2xs"
                       : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
                   )}
                 >
-                  <Type className="size-3" /> Tiêu đề ở slide đầu
+                  <Type className="size-3" /> Tiêu đề ở slide này
                 </button>
               </div>
             )}
           </div>
 
           {/* Viewport chính: luôn hiển thị DUY NHẤT 1 slide lớn sắc nét */}
-          <div className="relative rounded-2xl border border-slate-200/80 bg-slate-100/90 p-2.5 sm:p-3.5">
+          <div className="relative rounded-2xl border border-slate-200/80 bg-slate-100/90 p-3.5 sm:p-5">
             {section.kind === "image" ? (
               <div className={cn("mx-auto w-full", aspectRatio === "4:3" ? "max-w-[440px]" : "max-w-[580px]")}>
                 <SlideScaledFrame
@@ -1413,26 +1778,23 @@ export default function SectionStudioEditor({
                     />
                   ) : (
                     <div
-                      onDragOver={(event) => {
-                        event.preventDefault();
-                        if (!readOnly) setIsDraggingImage(true);
+                      style={{
+                        left: effectiveSlidePadding.left,
+                        top: effectiveSlidePadding.top,
+                        right: effectiveSlidePadding.right,
+                        bottom: effectiveSlidePadding.bottom,
                       }}
-                      onDragLeave={() => setIsDraggingImage(false)}
-                      onDrop={handleImageDrop}
-                      onClick={() => !readOnly && imageFileInputRef.current?.click()}
-                      className={cn(
-                        "absolute inset-12 flex cursor-pointer flex-col items-center justify-center rounded-3xl border-4 border-dashed text-center transition",
-                        isDraggingImage
-                          ? "border-violet-500 bg-violet-50/80"
-                          : "border-slate-300/80 bg-white/60 hover:border-violet-400",
-                      )}
+                      className="pointer-events-none absolute flex select-none flex-col items-center justify-center rounded-3xl border-4 border-dashed border-slate-300/75 bg-white/60 px-12 text-center"
                     >
-                      <ImageIcon className={cn("mb-5 size-24", resolvedTheme.titleClass)} />
-                      <p className="font-bold" style={{ fontSize: "40pt", lineHeight: "50pt" }}>
-                        Bấm hoặc kéo thả ảnh vào slide
+                      <ImageIcon className={cn("mb-5 size-24 opacity-45", resolvedTheme.mutedClass)} />
+                      <p className="font-bold text-slate-700" style={{ fontSize: "38pt", lineHeight: "48pt" }}>
+                        Chưa có hình ảnh
                       </p>
-                      <p className={cn("mt-3", resolvedTheme.mutedClass)} style={{ fontSize: "24pt", lineHeight: "32pt" }}>
-                        Hỗ trợ JPG, PNG, WebP, GIF (≤ 10MB) · Chỉ lưu khi bấm Lưu slide
+                      <p
+                        className={cn("mt-3 max-w-[78%]", resolvedTheme.mutedClass)}
+                        style={{ fontSize: "22pt", lineHeight: "32pt" }}
+                      >
+                        Hãy chọn hoặc tải ảnh lên ở mục Cài đặt Hình ảnh
                       </p>
                     </div>
                   )}
@@ -1463,13 +1825,27 @@ export default function SectionStudioEditor({
                     className="rounded-[14px] border border-slate-200/80 shadow-xl shadow-slate-300/60"
                   >
                     {editableSlides.length === 0 ? (
-                      <div className="absolute inset-10 flex flex-col items-center justify-center rounded-3xl border-4 border-dashed border-slate-300/80 bg-white/70 px-12 text-center">
-                        <Music2 className={cn("mb-5 size-24 opacity-80", resolvedTheme.titleClass)} />
+                      <div
+                        style={{
+                          left: effectiveSlidePadding.left,
+                          top: effectiveSlidePadding.top,
+                          right: effectiveSlidePadding.right,
+                          bottom: effectiveSlidePadding.bottom,
+                        }}
+                        className="absolute flex flex-col items-center justify-center rounded-3xl border-4 border-dashed border-slate-300/80 bg-white/70 px-12 text-center"
+                      >
+                        {section.kind === "song" ? (
+                          <Music2 className={cn("mb-5 size-24 opacity-80", resolvedTheme.titleClass)} />
+                        ) : (
+                          <Type className={cn("mb-5 size-24 opacity-80", resolvedTheme.titleClass)} />
+                        )}
                         <p className="font-bold text-slate-800" style={{ fontSize: "38pt", lineHeight: "48pt" }}>
-                          Section bài hát đang trống
+                          {section.kind === "song" ? "Chưa có slide lời hát" : "Mục này chưa có slide nào"}
                         </p>
                         <p className="mt-3 max-w-[900px] text-slate-500" style={{ fontSize: "24pt", lineHeight: "34pt" }}>
-                          Chọn các phần lời bên dưới (Phiên khúc, Điệp khúc, Rải ĐK xen kẽ) hoặc bấm &ldquo;+ Thêm slide&rdquo; để bắt đầu tạo slide.
+                          {section.kind === "song"
+                            ? "Chọn các phần lời bên dưới (Phiên khúc, Điệp khúc, Lặp Điệp khúc) hoặc bấm “+ Thêm slide” để bắt đầu."
+                            : "Bấm “+ Thêm slide” bên dưới để bắt đầu nhập nội dung."}
                         </p>
                       </div>
                     ) : !readOnly ? (
@@ -1506,11 +1882,22 @@ export default function SectionStudioEditor({
                                 onBlur={() => setIsEditingTitle(false)}
                                 onChange={(event) => {
                                   const val = event.target.value;
-                                  if (safeSlideIdx === 0 && activeEditableSlide?.heading === undefined) {
-                                    onChange({ ...section, title: val });
-                                  } else {
-                                    updateActiveSlide({ heading: val });
-                                  }
+                                  const prevSlideHeading = activeEditableSlide?.heading ?? section.title;
+                                  const nextSlides = editableSlides.map((item, idx) => {
+                                    if (idx === safeSlideIdx) return { ...item, heading: val };
+                                    if (
+                                      idx > safeSlideIdx &&
+                                      item.flowWithPrev &&
+                                      (item.heading ?? section.title) === prevSlideHeading
+                                    ) {
+                                      return { ...item, heading: val };
+                                    }
+                                    return item;
+                                  });
+                                  const shouldSyncSectionTitle =
+                                    safeSlideIdx === 0 &&
+                                    (isDefaultTextSectionTitle(section.title) || section.title === prevSlideHeading);
+                                  commitSlides(nextSlides, shouldSyncSectionTitle ? { title: val } : undefined);
                                 }}
                                 placeholder="BẤM ĐỂ NHẬP TIÊU ĐỀ..."
                                 className={cn(
@@ -1653,7 +2040,9 @@ export default function SectionStudioEditor({
                                 )}
                                 style={{ fontSize: "28pt", lineHeight: "36pt" }}
                               >
-                                {currentPreviewSlide?.emptyHint ?? "Bấm vào đây để gõ nội dung slide..."}
+                                {activeHeadingValue.trim() || activeBgImage?.url
+                                  ? "Bấm vào đây để nhập nội dung slide..."
+                                  : "Bấm vào đây để bắt đầu nhập nội dung..."}
                               </p>
                             )}
                             <div
@@ -1706,8 +2095,8 @@ export default function SectionStudioEditor({
                     type="button"
                     disabled={safeSlideIdx >= editableSlides.length - 1}
                     onClick={() => selectSlide(safeSlideIdx + 1)}
-                    aria-label="Slide kế tiếp"
-                    title="Slide kế tiếp"
+                    aria-label="Slide tiếp theo"
+                    title="Slide tiếp theo"
                     className="hidden size-9 shrink-0 items-center justify-center rounded-full border border-slate-200/90 bg-white/95 text-slate-700 shadow-sm transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:pointer-events-none disabled:opacity-30 sm:flex"
                   >
                     <ChevronRight className="size-4" />
@@ -1719,15 +2108,15 @@ export default function SectionStudioEditor({
             {section.kind !== "image" && isBodyOverflowing && (
               <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
                 <AlertTriangle className="size-4 shrink-0 text-amber-600" />
-                <span>Một từ quá dài vượt khung slide — hãy giảm nhẹ cỡ chữ (`pt`) để chữ nằm gọn trong khung chiếu.</span>
+                <span>Có từ quá dài vượt khỏi khung slide — hãy giảm nhẹ cỡ chữ để chữ nằm gọn trong khung.</span>
               </div>
             )}
           </div>
 
           {/* Dải hình thu nhỏ (Thumbnail Filmstrip) */}
           {section.kind !== "image" && (
-            <div className="rounded-2xl border border-slate-200/80 bg-white p-2.5 shadow-2xs">
-              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-bold text-slate-800">
                     {editableSlides.length === 0
@@ -1742,21 +2131,19 @@ export default function SectionStudioEditor({
                       <button
                         type="button"
                         onClick={duplicateSelectedSlides}
-                        title="Nhân đôi cụm slide đang chọn"
+                        title="Nhân đôi các slide đang chọn"
                         className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-0.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-50"
                       >
                         <Copy className="size-3" /> Nhân đôi
                       </button>
-                      {(section.kind === "song" || selectedOrderedIds.length < editableSlides.length) && (
-                        <button
-                          type="button"
-                          onClick={removeSelectedSlides}
-                          title="Xóa các slide đang chọn"
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50"
-                        >
-                          <Trash2 className="size-3" /> Xóa ({selectedOrderedIds.length})
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={removeSelectedSlides}
+                        title="Xóa các slide đang chọn"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50"
+                      >
+                        <Trash2 className="size-3" /> Xóa ({selectedOrderedIds.length})
+                      </button>
                       <button
                         type="button"
                         onClick={clearMultiSelection}
@@ -1768,25 +2155,39 @@ export default function SectionStudioEditor({
                     </div>
                   ) : !readOnly && editableSlides.length > 1 ? (
                     <span className="hidden text-[11px] text-slate-400 sm:inline">
-                      Giữ Shift + bấm để chọn nhiều slide · Kéo thả để đổi vị trí cả cụm
+                      Kéo chuột qua nhiều slide để chọn cùng lúc · Kéo biểu tượng ⠿ để đổi vị trí
                     </span>
                   ) : null}
                 </div>
 
                 {!readOnly && (
-                  <button
-                    type="button"
-                    onClick={addBlankSlideAfterCurrent}
-                    className="inline-flex items-center gap-1 rounded-lg border border-dashed border-violet-300 bg-violet-50/60 px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:bg-violet-100/80"
-                  >
-                    <Plus className="size-3" /> Thêm slide
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    {editableSlides.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowClearAllSlidesConfirm(true)}
+                        title="Xóa toàn bộ slide trong mục này"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50/60 px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:border-rose-300 hover:bg-rose-100/70"
+                      >
+                        <Trash2 className="size-3" /> Xóa tất cả
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={addBlankSlideAfterCurrent}
+                      className="inline-flex items-center gap-1 rounded-lg border border-dashed border-violet-300 bg-violet-50/60 px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:bg-violet-100/80"
+                    >
+                      <Plus className="size-3" /> Thêm slide
+                    </button>
+                  </div>
                 )}
               </div>
 
               {editableSlides.length === 0 ? (
-                <div className="flex items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-4 text-center text-xs text-slate-400">
-                  Chưa có slide nào — hãy chọn phần lời ở hàng bên dưới để bắt đầu thêm slide.
+                <div className="flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-4 py-4 text-center text-xs text-slate-400">
+                  {section.kind === "song"
+                    ? "Chưa có slide nào — hãy chọn phần lời bên dưới hoặc bấm “+ Thêm slide”."
+                    : "Chưa có slide nào — hãy bấm “+ Thêm slide” để bắt đầu."}
                 </div>
               ) : (
                 <div className="flex items-center gap-2">
@@ -1796,12 +2197,12 @@ export default function SectionStudioEditor({
                     onClick={() => scrollThumbTrack(-1)}
                     aria-label="Trượt danh sách slide sang trái"
                     title="Trượt sang trái"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:pointer-events-none disabled:opacity-30"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:pointer-events-none disabled:opacity-30"
                   >
                     <ChevronLeft className="size-4" />
                   </button>
 
-                  <div className="min-w-0 flex-1 overflow-hidden">
+                  <div className="relative min-w-0 flex-1 overflow-hidden">
                     <DndContext
                       sensors={thumbSensors}
                       collisionDetection={closestCenter}
@@ -1818,7 +2219,8 @@ export default function SectionStudioEditor({
                       >
                         <div
                           ref={thumbTrackRef}
-                          className="flex gap-2.5 overflow-x-auto py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+                          onPointerDown={handleThumbTrackPointerDown}
+                          className="relative flex gap-2.5 overflow-x-auto px-0.5 py-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                         >
                           {editableSlides.map((slideItem, idx) => (
                             <SortableSlideThumbnail
@@ -1829,8 +2231,9 @@ export default function SectionStudioEditor({
                               aspectRatio={aspectRatio}
                               isActive={idx === safeSlideIdx}
                               isSelected={selectedIdSet.has(slideItem.id)}
+                              isMultiSelected={hasMultiSelection && selectedIdSet.has(slideItem.id)}
                               isInDraggedCluster={Boolean(draggingSlideId && draggingClusterSet.has(slideItem.id))}
-                              canRemove={section.kind === "song" || editableSlides.length > 1}
+                              canRemove={true}
                               readOnly={readOnly}
                               onRegisterEl={registerThumbEl}
                               onSelect={(event) => handleThumbnailClick(idx, event)}
@@ -1843,7 +2246,7 @@ export default function SectionStudioEditor({
                                 resolvedTheme={resolvedTheme}
                                 backgroundImage={slideItem.backgroundImage}
                                 initialWidthPx={aspectRatio === "4:3" ? 80 : 102}
-                                className="rounded-lg border border-slate-200/80"
+                                className="rounded-[4px] border border-slate-200/80"
                               >
                                 {renderStaticSlideContent(slideItem, idx)}
                               </SlideScaledFrame>
@@ -1851,6 +2254,19 @@ export default function SectionStudioEditor({
                           ))}
                         </div>
                       </SortableContext>
+
+                      {marqueeBox && (
+                        <div
+                          aria-hidden
+                          style={{
+                            left: marqueeBox.left,
+                            top: marqueeBox.top,
+                            width: marqueeBox.width,
+                            height: marqueeBox.height,
+                          }}
+                          className="pointer-events-none absolute z-30 rounded-[4px] border border-violet-500 bg-violet-500/15"
+                        />
+                      )}
 
                       <DragOverlay dropAnimation={null}>
                         {draggingSlide && draggingSlideIdx >= 0 ? (
@@ -1860,7 +2276,7 @@ export default function SectionStudioEditor({
                                 aria-hidden
                                 className={cn(
                                   aspectRatio === "4:3" ? "w-[88px]" : "w-[112px]",
-                                  "pointer-events-none absolute inset-0 translate-x-2 translate-y-2 rotate-2 rounded-xl border border-violet-300 bg-violet-50/90 shadow-md",
+                                  "pointer-events-none absolute inset-0 translate-x-2 translate-y-2 rotate-2 rounded-[8px] border border-violet-300 bg-violet-50/90 shadow-md",
                                 )}
                               />
                             )}
@@ -1869,20 +2285,20 @@ export default function SectionStudioEditor({
                                 aria-hidden
                                 className={cn(
                                   aspectRatio === "4:3" ? "w-[88px]" : "w-[112px]",
-                                  "pointer-events-none absolute inset-0 translate-x-1 translate-y-1 rotate-1 rounded-xl border border-violet-400 bg-white shadow-md",
+                                  "pointer-events-none absolute inset-0 translate-x-1 translate-y-1 rotate-1 rounded-[8px] border border-violet-400 bg-white shadow-md",
                                 )}
                               />
                             )}
                             <div
                               className={cn(
                                 aspectRatio === "4:3" ? "w-[88px]" : "w-[112px]",
-                                "relative rounded-xl border-2 border-violet-500 bg-white p-1 shadow-xl",
+                                "relative rounded-[8px] border-2 border-violet-500 bg-white p-1 shadow-xl",
                               )}
                             >
                               <div className="mb-1 flex items-center justify-between gap-1 px-0.5">
                                 <div className="inline-flex items-center gap-0.5">
                                   <GripVertical className="size-3 text-violet-500" />
-                                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded bg-violet-600 px-1 text-[10px] font-extrabold text-white">
+                                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-[4px] bg-violet-600 px-1 text-[10px] font-extrabold text-white">
                                     {draggingSlideIdx + 1}
                                   </span>
                                 </div>
@@ -1898,7 +2314,7 @@ export default function SectionStudioEditor({
                                 resolvedTheme={resolvedTheme}
                                 backgroundImage={draggingSlide.backgroundImage}
                                 initialWidthPx={aspectRatio === "4:3" ? 80 : 102}
-                                className="rounded-lg border border-slate-200/80"
+                                className="rounded-[4px] border border-slate-200/80"
                               >
                                 {renderStaticSlideContent(draggingSlide, draggingSlideIdx)}
                               </SlideScaledFrame>
@@ -1915,16 +2331,76 @@ export default function SectionStudioEditor({
                     onClick={() => scrollThumbTrack(1)}
                     aria-label="Trượt danh sách slide sang phải"
                     title="Trượt sang phải"
-                    className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:pointer-events-none disabled:opacity-30"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:pointer-events-none disabled:opacity-30"
                   >
                     <ChevronRight className="size-4" />
                   </button>
                 </div>
               )}
 
-              {/* Chèn thêm lời từ bài hát & Rải ĐK xen kẽ */}
+              {/* Hộp thoại xác nhận xóa toàn bộ slide trong mục */}
+              {showClearAllSlidesConfirm && (
+                <div
+                  className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Xác nhận xóa toàn bộ slide"
+                  onClick={() => setShowClearAllSlidesConfirm(false)}
+                >
+                  <div
+                    className="animate-modal-panel w-full max-w-sm overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
+                          <Trash2 className="size-4" />
+                        </span>
+                        <div>
+                          <h3 className="text-sm font-extrabold text-slate-900">Xóa toàn bộ slide</h3>
+                          <p className="mt-0.5 text-[11px] text-slate-500">
+                            Mục &ldquo;{section.title || "Chưa đặt tiêu đề"}&rdquo;
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowClearAllSlidesConfirm(false)}
+                        aria-label="Đóng"
+                        className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                      >
+                        <X className="size-4" />
+                      </button>
+                    </div>
+                    <div className="space-y-4 p-5 text-xs">
+                      <p className="leading-5 text-slate-600">
+                        Bạn có chắc muốn xóa toàn bộ <strong>{editableSlides.length} slide</strong> trong mục này không?
+                        Sau khi xóa, bạn vẫn có thể thêm lại slide mới bất cứ lúc nào.
+                      </p>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowClearAllSlidesConfirm(false)}
+                          className="rounded-xl border border-slate-200 bg-white px-4 py-2 font-semibold text-slate-600 hover:bg-slate-50"
+                        >
+                          Hủy
+                        </button>
+                        <button
+                          type="button"
+                          onClick={clearAllSlidesInSection}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 font-bold text-white shadow-xs transition hover:bg-rose-700"
+                        >
+                          <Trash2 className="size-3.5" /> Xóa tất cả ({editableSlides.length})
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Chèn thêm lời từ bài hát & Lặp Điệp khúc */}
               {section.kind === "song" && linkedSong && !readOnly && (
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="mr-0.5 text-[11px] font-bold text-slate-400">Chèn thêm lời:</span>
                     {linkedSong.parts.map((part) => (
@@ -1949,12 +2425,55 @@ export default function SectionStudioEditor({
                       type="button"
                       onClick={applyRepeatChorusSlides}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:bg-violet-100"
-                      title="Đổ lại thứ tự hát Điệp khúc xen kẽ sau mỗi Phiên khúc"
+                      title="Tự động chèn Điệp khúc xen kẽ sau mỗi Phiên khúc"
                     >
-                      <Sparkles className="size-3" /> Rải ĐK xen kẽ
+                      <Sparkles className="size-3" /> Lặp Điệp khúc
                     </button>
                   )}
                 </div>
+              )}
+
+              {/* Chèn nội dung có sẵn (Kinh / Bài hát) vào mục Văn bản */}
+              {(section.kind === "text" || section.kind === "prayer") && !readOnly && (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
+                  <span className="mr-0.5 text-[11px] font-bold text-slate-400">Chèn nội dung có sẵn:</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowInsertPrayerModal(true)}
+                    title="Chọn kinh đọc hoặc lời nguyện từ thư viện để chèn vào mục này"
+                    className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-700 transition hover:bg-teal-100"
+                  >
+                    <BookHeart className="size-3" /> + Chèn Kinh có sẵn
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInsertSongModal(true)}
+                    title="Chọn bài hát từ thư viện để chèn lời thành các slide văn bản trong mục này"
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Music2 className="size-3" /> + Chèn lời Bài hát
+                  </button>
+                </div>
+              )}
+
+              {showInsertPrayerModal && (
+                <PrayerLibraryModal
+                  prayers={availablePrayers}
+                  readOnly={readOnly}
+                  onSelectPrayer={insertPresetPrayer}
+                  onClose={() => setShowInsertPrayerModal(false)}
+                />
+              )}
+
+              {showInsertSongModal && (
+                <SongLibraryModal
+                  songs={availableSongsForInsert}
+                  usingDemoSongs={effectiveUsingDemoSongs}
+                  currentUserId={currentUserId}
+                  readOnly={readOnly}
+                  onSelectSong={insertPresetSongAsText}
+                  onClose={() => setShowInsertSongModal(false)}
+                />
               )}
             </div>
           )}
@@ -1964,7 +2483,8 @@ export default function SectionStudioEditor({
       {/* Cột phải (Inspector) đã module hóa */}
       <SlideInspectorPanel
         section={section}
-        aspectRatio={aspectRatio}
+        savedSectionTitle={savedSectionTitle}
+        onSavedSectionTitleChange={onSavedSectionTitleChange}
         readOnly={readOnly}
         workspaceMode={workspaceMode}
         effectiveTarget={effectiveTarget}
@@ -1985,14 +2505,25 @@ export default function SectionStudioEditor({
         pickerColor={pickerColor}
         themeFeedback={themeFeedback}
         allSettingsFeedback={allSettingsFeedback}
-        isUploadingImage={false}
         uploadError={uploadError}
         hasApplyThemeToAll={Boolean(onApplyThemeToAllSections)}
         imageInspectorSlot={imageInspectorSlot}
         imageFileInputRef={imageFileInputRef}
         bgFileInputRef={bgFileInputRef}
-        onChangeSection={onChange}
-        onAspectRatioChange={onAspectRatioChange}
+        onChangeSection={(nextSection) => {
+          if (
+            nextSection.kind !== "image" &&
+            section.kind !== "image" &&
+            nextSection.title !== section.title
+          ) {
+            const syncedSlides = editableSlides.map((s) =>
+              s.heading === section.title ? { ...s, heading: undefined } : s,
+            );
+            onChange({ ...nextSection, slides: syncedSlides });
+            return;
+          }
+          onChange(nextSection);
+        }}
         onMainImageFile={handleMainImageUpload}
         onBgImageFile={handleBgImageUpload}
         onSelectTheme={selectSectionTheme}
@@ -2015,3 +2546,6 @@ export default function SectionStudioEditor({
     </div>
   );
 }
+
+const SectionStudioEditor = memo(SectionStudioEditorInner);
+export default SectionStudioEditor;

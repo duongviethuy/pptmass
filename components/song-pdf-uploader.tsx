@@ -3,22 +3,11 @@
 import { AlertCircle, CheckCircle2, ExternalLink, FileText, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 
+import { formatFileSize, getFileNameFromUrl } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function formatPdfBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function getFileNameFromUrl(url: string): string {
-  try {
-    const pathname = new URL(url).pathname;
-    const raw = pathname.split("/").pop() ?? "sheet-nhac.pdf";
-    return decodeURIComponent(raw);
-  } catch {
-    return "sheet-nhac.pdf";
-  }
+  return formatFileSize(bytes, { roundKb: true });
 }
 
 /**
@@ -64,7 +53,7 @@ export function SongPdfUploader({
     if (disabled) return;
     const lower = file.name.toLowerCase();
     if (!lower.endsWith(".pdf") && file.type !== "application/pdf") {
-      onError("Vui lòng chọn đúng tệp sheet nhạc PDF (.pdf).");
+      onError("Vui lòng chọn đúng tệp PDF (.pdf).");
       return;
     }
     if (file.size === 0) {
@@ -97,12 +86,12 @@ export function SongPdfUploader({
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="text-xs font-bold text-slate-700">
-          Sheet nhạc PDF{" "}
+          Bản nhạc PDF{" "}
           <span className="font-normal text-slate-400">
             (tùy chọn · được lưu khi bấm {saveActionLabel})
           </span>
         </span>
-        <span className="text-[11px] text-slate-400">Tự kiểm tra &amp; nén ≤ 200 KB/trang (300 PPI)</span>
+        <span className="text-[11px] text-slate-400">Tối đa 30 trang · ≤ 30MB</span>
       </div>
 
       <input
@@ -131,10 +120,10 @@ export function SongPdfUploader({
                   <span className="font-semibold text-violet-700">{statusMessage}</span>
                 ) : (
                   <>
-                    Dung lượng gốc: <strong>{formatPdfBytes(value.size)}</strong> ·{" "}
+                    Dung lượng: <strong>{formatPdfBytes(value.size)}</strong> ·{" "}
                     {existingPdfUrl
-                      ? `Tệp mới sẽ thay thế và tự xóa tệp cũ khi bấm «${saveActionLabel}»`
-                      : `Chờ nén & lưu khi bấm «${saveActionLabel}»`}
+                      ? `Sẽ thay thế bản cũ khi bấm “${saveActionLabel}”`
+                      : `Sẽ được lưu khi bấm “${saveActionLabel}”`}
                   </>
                 )}
               </p>
@@ -188,7 +177,7 @@ export function SongPdfUploader({
                 <p className="truncate text-xs font-bold text-slate-900">{getFileNameFromUrl(existingPdfUrl)}</p>
               </div>
               <p className="mt-0.5 text-[11px] text-emerald-800">
-                Sheet nhạc PDF hiện tại
+                Bản nhạc PDF hiện tại
               </p>
             </div>
 
@@ -263,9 +252,9 @@ export function SongPdfUploader({
               <Upload className="size-5" />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-slate-800">Bấm chọn hoặc kéo thả tệp sheet nhạc PDF vào đây</p>
+              <p className="text-xs font-bold text-slate-800">Bấm chọn hoặc kéo thả bản nhạc PDF vào đây</p>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Hỗ trợ PDF tối đa 30 trang (≤ 30MB). Tệp chỉ được tối ưu và lưu khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
+                Hỗ trợ tệp PDF tối đa 30 trang (≤ 30MB). Tệp chỉ được lưu khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
               </p>
             </div>
           </div>

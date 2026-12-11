@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { PresentationSlideStage } from "@/components/presentation/presentation-slide-stage";
+import { useIdleAutoHide } from "@/components/presentation/presentation-utils";
 import {
   getPresentationChannelName,
   type PresentationDeck,
@@ -43,11 +44,10 @@ export function AudienceWindow() {
     getExtendedScreenSnapshot,
     getExtendedScreenServerSnapshot,
   );
-  const [chromeVisible, setChromeVisible] = useState(true);
+  const { showChrome: chromeVisible, revealChrome: wakeChrome } = useIdleAutoHide(2200);
 
   const channelRef = useRef<BroadcastChannel | null>(null);
   const deckLoadedRef = useRef(false);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const sendToPresenter = useCallback((msg: PresentationMessage) => {
     try {
@@ -62,14 +62,6 @@ export function AudienceWindow() {
     } catch {
       // ignore
     }
-  }, []);
-
-  const wakeChrome = useCallback(() => {
-    setChromeVisible(true);
-    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = setTimeout(() => {
-      setChromeVisible(false);
-    }, 2200);
   }, []);
 
   useEffect(() => {
@@ -199,18 +191,12 @@ export function AudienceWindow() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [sendToPresenter, sessionId, toggleFullscreen, wakeChrome]);
 
-  useEffect(() => {
-    return () => {
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    };
-  }, []);
-
   if (!sessionId) {
     return (
       <div className="flex h-screen w-screen flex-col items-center justify-center bg-slate-950 p-6 text-center text-slate-300">
         <MonitorPlay className="mb-3 size-10 text-violet-400" />
-        <p className="text-sm font-bold text-white">Không tìm thấy phiên trình chiếu</p>
-        <p className="mt-1 text-xs text-slate-400">Hãy mở cửa sổ này từ nút Trình chiếu trong trang Soạn Thánh lễ.</p>
+        <p className="text-sm font-bold text-white">Chưa kết nối được với màn hình điều khiển</p>
+        <p className="mt-1 text-xs text-slate-400">Hãy bấm nút Trình chiếu trong trang Soạn Thánh lễ để mở cửa sổ này.</p>
       </div>
     );
   }
@@ -219,7 +205,7 @@ export function AudienceWindow() {
     return (
       <div className="flex h-screen w-screen flex-col items-center justify-center bg-black p-6 text-center text-slate-300">
         <p className="text-base font-bold text-white">Đã kết thúc bài trình chiếu</p>
-        <p className="mt-1 text-xs text-slate-400">Bạn có thể đóng cửa sổ này.</p>
+        <p className="mt-1 text-xs text-slate-400">Bạn có thể đóng cửa sổ này lại.</p>
       </div>
     );
   }
@@ -236,11 +222,16 @@ export function AudienceWindow() {
       )}
     >
       {deck && activeSlide ? (
-        <PresentationSlideStage slide={activeSlide} aspectRatio={deck.aspectRatio} fillViewport />
+        <PresentationSlideStage
+          slide={activeSlide}
+          aspectRatio={deck.aspectRatio}
+          slidePadding={deck.slidePadding}
+          fillViewport
+        />
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-slate-300">
           <MonitorPlay className="size-10 animate-pulse text-violet-400" />
-          <p className="text-sm font-semibold">Đang đồng bộ bộ slide từ màn hình điều khiển...</p>
+          <p className="text-sm font-semibold">Đang tải nội dung từ màn hình điều khiển...</p>
         </div>
       )}
 
@@ -254,7 +245,7 @@ export function AudienceWindow() {
         <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 rounded-2xl border border-white/15 bg-slate-950/85 px-3.5 py-2 text-xs text-white shadow-2xl backdrop-blur-md">
           {!isFullscreen && (
             <span className="text-slate-300">
-              Kéo cửa sổ này sang màn hình máy chiếu rồi bấm <strong className="text-white">Toàn màn hình</strong> (hoặc nhấp đúp chuột)
+              Kéo cửa sổ này sang máy chiếu rồi bấm <strong className="text-white">Toàn màn hình</strong> (hoặc nhấp đúp chuột vào màn hình)
             </span>
           )}
 

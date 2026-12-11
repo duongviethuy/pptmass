@@ -4,7 +4,7 @@ import { Image as ImageIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import type { PresentationSlide } from "@/lib/presentation";
-import type { SlideAspectRatio } from "@/lib/pptmass-types";
+import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import {
   SLIDE_DPI,
   SLIDE_FONT_FAMILY,
@@ -23,11 +23,13 @@ import { cn } from "@/lib/utils";
 export function PresentationSlideStage({
   slide,
   aspectRatio,
+  slidePadding,
   fillViewport = false,
   className,
 }: {
   slide?: PresentationSlide;
   aspectRatio: SlideAspectRatio;
+  slidePadding?: Partial<SlidePadding> | null;
   fillViewport?: boolean;
   className?: string;
 }) {
@@ -61,7 +63,7 @@ export function PresentationSlideStage({
   const preview = slide?.preview;
   const hasHeading = Boolean(preview?.heading);
   const hasBody = Boolean(preview?.body || preview?.bodyPrefix);
-  const boxes = getSlideLayoutBoxes(aspectRatio, hasHeading, hasBody);
+  const boxes = getSlideLayoutBoxes(aspectRatio, hasHeading, hasBody, slidePadding);
 
   const headingFont = getSlideFontOption(preview?.headingFont).cssFont;
   const headingPt = preview?.headingPt ?? 40;

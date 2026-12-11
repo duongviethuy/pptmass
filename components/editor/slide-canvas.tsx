@@ -94,6 +94,7 @@ export function SortableSlideThumbnail({
   aspectRatio,
   isActive,
   isSelected = false,
+  isMultiSelected = false,
   isInDraggedCluster = false,
   canRemove,
   readOnly,
@@ -109,6 +110,7 @@ export function SortableSlideThumbnail({
   aspectRatio: SlideAspectRatio;
   isActive: boolean;
   isSelected?: boolean;
+  isMultiSelected?: boolean;
   isInDraggedCluster?: boolean;
   canRemove?: boolean;
   readOnly: boolean;
@@ -126,6 +128,7 @@ export function SortableSlideThumbnail({
   });
 
   const dimmedByDrag = isDragging || isInDraggedCluster;
+  const canDragPreviewBody = canDrag && isMultiSelected;
 
   return (
     <div
@@ -139,7 +142,7 @@ export function SortableSlideThumbnail({
       }}
       className={cn(
         aspectRatio === "4:3" ? "w-[88px]" : "w-[112px]",
-        "group/thumb shrink-0 rounded-xl border p-1 transition-colors select-none",
+        "group/thumb shrink-0 rounded-[8px] border p-1 transition-colors select-none",
         dimmedByDrag
           ? "border-dashed border-violet-400 bg-violet-50/50 opacity-35"
           : isActive
@@ -151,12 +154,13 @@ export function SortableSlideThumbnail({
     >
       <div className="mb-1 flex items-center justify-between gap-1 px-0.5">
         <div
+          data-thumb-drag-handle="true"
           {...(canDrag ? attributes : {})}
           {...(canDrag ? listeners : {})}
           onClick={onSelect}
           title={
             canDrag
-              ? "Kéo sang trái/phải để đổi thứ tự · Giữ Shift + bấm để chọn nhiều slide"
+              ? "Kéo để đổi thứ tự slide · Bấm để chọn slide"
               : `Slide ${index + 1}`
           }
           className={cn(
@@ -167,7 +171,7 @@ export function SortableSlideThumbnail({
           {canDrag && <GripVertical className="size-3 text-slate-400" />}
           <span
             className={cn(
-              "inline-flex h-4 min-w-4 items-center justify-center rounded px-1 text-[10px] font-extrabold",
+              "inline-flex h-4 min-w-4 items-center justify-center rounded-[4px] px-1 text-[10px] font-extrabold",
               isActive
                 ? "bg-violet-600 text-white"
                 : isSelected
@@ -180,7 +184,10 @@ export function SortableSlideThumbnail({
         </div>
 
         {!readOnly && (
-          <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/thumb:opacity-100 focus-within:opacity-100">
+          <div
+            data-thumb-action="true"
+            className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover/thumb:opacity-100 focus-within:opacity-100"
+          >
             <button
               type="button"
               onClick={(event) => {
@@ -188,7 +195,7 @@ export function SortableSlideThumbnail({
                 onDuplicate();
               }}
               title="Nhân đôi slide"
-              className="flex size-4 items-center justify-center rounded text-slate-400 hover:bg-violet-100 hover:text-violet-700"
+              className="flex size-4 items-center justify-center rounded-[4px] text-slate-400 hover:bg-violet-100 hover:text-violet-700"
             >
               <Copy className="size-2.5" />
             </button>
@@ -200,7 +207,7 @@ export function SortableSlideThumbnail({
                   onRemove();
                 }}
                 title="Xóa slide"
-                className="flex size-4 items-center justify-center rounded text-slate-400 hover:bg-rose-100 hover:text-rose-600"
+                className="flex size-4 items-center justify-center rounded-[4px] text-slate-400 hover:bg-rose-100 hover:text-rose-600"
               >
                 <Trash2 className="size-2.5" />
               </button>
@@ -210,10 +217,14 @@ export function SortableSlideThumbnail({
       </div>
 
       <div
-        {...(canDrag ? attributes : {})}
-        {...(canDrag ? listeners : {})}
+        data-thumb-drag-handle={canDragPreviewBody ? "true" : undefined}
+        {...(canDragPreviewBody ? attributes : {})}
+        {...(canDragPreviewBody ? listeners : {})}
         onClick={onSelect}
-        className={cn("overflow-hidden rounded-lg", canDrag ? "cursor-pointer active:cursor-grabbing" : "cursor-pointer")}
+        className={cn(
+          "overflow-hidden rounded-[4px]",
+          canDragPreviewBody ? "cursor-grab active:cursor-grabbing" : "cursor-pointer",
+        )}
       >
         {children}
       </div>

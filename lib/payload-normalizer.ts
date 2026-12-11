@@ -22,7 +22,9 @@ import {
   clampTitleFontPt,
   getSlideTypography,
   getTitleTypography,
+  isDefaultSlidePadding,
   normalizeHexColor,
+  normalizeSlidePadding,
 } from "@/lib/slide-utils";
 import { toTitleCaseVi } from "@/lib/utils";
 
@@ -90,12 +92,17 @@ function deduplicateStrings(items: string[] | undefined): string[] {
 export function normalizeCustomTheme(theme?: CustomSlideTheme): CustomSlideTheme {
   const src = theme ?? DEFAULT_CUSTOM_THEME;
   const angle = typeof src.angle === "number" && Number.isFinite(src.angle) ? Math.min(360, Math.max(0, Math.round(src.angle))) : 135;
+  const slidePadding =
+    src.slidePadding && !isDefaultSlidePadding(src.slidePadding)
+      ? normalizeSlidePadding(src.slidePadding)
+      : undefined;
   return {
     mode: src.mode === "solid" ? "solid" : "gradient",
     colorFrom: normalizeHexColor(src.colorFrom ?? "", DEFAULT_CUSTOM_THEME.colorFrom),
     colorTo: normalizeHexColor(src.colorTo ?? "", DEFAULT_CUSTOM_THEME.colorTo),
     angle,
     textColor: src.textColor === "light" ? "light" : "dark",
+    ...(slidePadding ? { slidePadding } : {}),
   };
 }
 
@@ -181,6 +188,11 @@ function normalizeTextStyle(
       ? normalizeHexColor(rawTitleColor, "#dc2626")
       : undefined;
 
+  const slidePadding =
+    style?.slidePadding && !isDefaultSlidePadding(style.slidePadding)
+      ? normalizeSlidePadding(style.slidePadding)
+      : undefined;
+
   return {
     fontSize,
     ...(fontSizePt !== undefined ? { fontSizePt } : {}),
@@ -193,6 +205,7 @@ function normalizeTextStyle(
     ...(titleLineSpacingPt !== undefined ? { titleLineSpacingPt } : {}),
     ...(titleAlign ? { titleAlign } : {}),
     ...(titleColor ? { titleColor } : {}),
+    ...(slidePadding ? { slidePadding } : {}),
     showTitleOnEverySlide: Boolean(style?.showTitleOnEverySlide),
   };
 }
@@ -273,9 +286,7 @@ export function normalizeSectionForStorage(
   const slides = Array.isArray(section.slides)
     ? section.slides.length > 0
       ? section.slides.map((slide) => normalizeEditableSlide(slide, title, options))
-      : section.kind === "song"
-        ? []
-        : undefined
+      : []
     : undefined;
 
   if (section.kind === "text") {
@@ -396,12 +407,17 @@ export function buildExportPptxPayload(mass: Mass, songLookup: Map<string, Song>
 
   const aspectRatio: SlideAspectRatio = VALID_ASPECT_RATIOS.has(mass.aspectRatio) ? mass.aspectRatio : "16:9";
   const themeId: MassThemeId = VALID_THEME_IDS.has(mass.themeId) ? mass.themeId : "pure-white";
+  const slidePadding =
+    mass.slidePadding && !isDefaultSlidePadding(mass.slidePadding)
+      ? normalizeSlidePadding(mass.slidePadding)
+      : undefined;
 
   const compactMass: Mass = {
     id: mass.id || "export",
     title: mass.title.trim() || "Thánh lễ",
     celebrationDate: mass.celebrationDate?.trim() ?? "",
     aspectRatio,
+    ...(slidePadding ? { slidePadding } : {}),
     themeId,
     ...(themeId === "custom" ? { customTheme: normalizeCustomTheme(mass.customTheme) } : {}),
     isPublic: false,
@@ -430,12 +446,17 @@ export function hydrateExportPptxPayload(payload: ExportPptxRequestPayload): { m
     ? payload.mass.aspectRatio
     : "16:9";
   const themeId: MassThemeId = VALID_THEME_IDS.has(payload.mass.themeId) ? payload.mass.themeId : "pure-white";
+  const slidePadding =
+    payload.mass.slidePadding && !isDefaultSlidePadding(payload.mass.slidePadding)
+      ? normalizeSlidePadding(payload.mass.slidePadding)
+      : undefined;
 
   const hydratedMass: Mass = {
     id: typeof payload.mass.id === "string" && payload.mass.id.trim() ? payload.mass.id.trim() : "export",
     title: typeof payload.mass.title === "string" ? payload.mass.title.trim() : "Thánh lễ",
     celebrationDate: typeof payload.mass.celebrationDate === "string" ? payload.mass.celebrationDate.trim() : "",
     aspectRatio,
+    ...(slidePadding ? { slidePadding } : {}),
     themeId,
     ...(themeId === "custom" ? { customTheme: normalizeCustomTheme(payload.mass.customTheme) } : {}),
     isPublic: false,

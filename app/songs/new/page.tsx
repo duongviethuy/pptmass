@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 export default function NewSongPage() {
   return (
-    <div className="min-h-screen bg-[#f7f8fc] text-slate-900">
+    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
       <AppHeader />
       <main>
         <Suspense fallback={<SongFormSkeleton />}>
@@ -30,8 +30,8 @@ async function NewSongSection() {
 
 function SongFormSkeleton() {
   return (
-    <div className="mx-auto max-w-6xl px-5 py-7 lg:px-8 lg:py-9">
-      <div className="h-7 w-44 animate-pulse rounded-lg bg-slate-200" />
+    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+      <div className="h-16 w-64 animate-pulse rounded-2xl bg-white" />
       <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_390px]">
         <div className="h-96 animate-pulse rounded-2xl border border-slate-200 bg-white" />
         <div className="h-80 animate-pulse rounded-2xl border border-slate-200 bg-white" />

@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
 import sharp from "sharp";
 
+import { slugifyVi } from "@/lib/format";
 import type {
   CustomSlideTheme,
   ImageFitMode,
@@ -20,6 +21,7 @@ import {
   getSlideTypography,
   getTitleTypography,
   normalizeHexColor,
+  resolveEffectiveSectionTheme,
 } from "@/lib/slide-utils";
 
 type PptxThemeColors = {
@@ -258,19 +260,10 @@ async function prepareSlideImageDataUrl(
   }
 }
 
-export function slugifyFileName(title: string, celebrationDate?: string): string {
-  const base = title
-    .trim()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/đ/g, "d")
-    .replace(/Đ/g, "D")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-
+function slugifyFileName(title: string, celebrationDate?: string): string {
+  const base = slugifyVi(title.trim(), "thanh-le", 80);
   const datePart = celebrationDate?.trim() ? `-${celebrationDate.trim()}` : "";
-  return `${base || "thanh-le"}${datePart}.pptx`;
+  return `${base}${datePart}.pptx`;
 }
 
 /**
@@ -328,7 +321,7 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
 
   for (const section of mass.sections) {
     const linkedSong = section.kind === "song" ? songLookup.get(section.songId) : undefined;
-    const previewSlides = buildSectionSlides(section, linkedSong, mass.aspectRatio);
+    const previewSlides = buildSectionSlides(section, linkedSong, mass.aspectRatio, mass.slidePadding);
     const sectionStyle =
       section.kind === "song" || section.kind === "text" || section.kind === "prayer" ? section.style : undefined;
     const defaultBodyTypo = getSlideTypography(
@@ -337,14 +330,11 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
       sectionStyle?.lineSpacingPt,
     );
 
-    const effThemeId: MassThemeId =
-      section.kind === "image" ? "pure-white" : (section.themeId ?? mass.themeId);
-    const effCustomTheme: CustomSlideTheme | undefined =
-      section.kind === "image"
-        ? undefined
-        : section.themeId
-          ? (section.customTheme ?? mass.customTheme)
-          : mass.customTheme;
+    const { themeId: effThemeId, customTheme: effCustomTheme } = resolveEffectiveSectionTheme(
+      section,
+      mass.themeId,
+      mass.customTheme,
+    );
     const themeColors = resolvePptxTheme(effThemeId, effCustomTheme);
     const gradientDataUrl = await getGradientForTheme(effThemeId, effCustomTheme, themeColors);
 
@@ -393,7 +383,7 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
           }
         }
         if (item.heading) {
-          const { headingBox } = getSlideLayoutBoxes(mass.aspectRatio, true, false);
+          const { headingBox } = getSlideLayoutBoxes(mass.aspectRatio, true, false, mass.slidePadding);
           if (headingBox) {
             slide.addText(item.heading, {
               ...headingBox,
@@ -419,7 +409,12 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
       const bodyAlign = item.bodyAlign ?? "justify";
       const headingFontFace = getSlideFontOption(item.headingFont).pptxFont;
       const bodyFontFace = getSlideFontOption(item.bodyFont).pptxFont;
-      const { headingBox, bodyBox } = getSlideLayoutBoxes(mass.aspectRatio, Boolean(headingText), Boolean(bodyText));
+      const { headingBox, bodyBox } = getSlideLayoutBoxes(
+        mass.aspectRatio,
+        Boolean(headingText),
+        Boolean(bodyText),
+        mass.slidePadding,
+      );
 
       const headingPt = item.headingPt ?? defaultTitleTypo.fontSizePt;
       const headingLinePt = item.headingLinePt ?? defaultTitleTypo.lineSpacingPt;

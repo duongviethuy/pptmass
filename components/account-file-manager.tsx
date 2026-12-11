@@ -19,6 +19,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  User,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -26,20 +27,13 @@ import { useMemo, useState } from "react";
 
 import { cleanupOrphanedFiles, deleteUploadedFile } from "@/app/account/actions";
 import type { ManagedUploadedFile } from "@/lib/account";
+import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+export { formatFileSize };
 
 type FileFilter = "all" | "image" | "pdf" | "orphaned";
 type FileSort = "newest" | "largest" | "name";
-
-export function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(2)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
 
 export function AccountFileManager({
   files,
@@ -135,7 +129,7 @@ export function AccountFileManager({
           type: "success",
           message:
             result.unlinkedCount > 0
-              ? `Đã xóa tệp "${file.fileName}" và gỡ liên kết khỏi ${result.unlinkedCount} mục liên quan.`
+              ? `Đã xóa tệp "${file.fileName}" và gỡ khỏi ${result.unlinkedCount} nơi đang sử dụng.`
               : `Đã xóa vĩnh viễn tệp "${file.fileName}".`,
         });
       } else {
@@ -166,8 +160,8 @@ export function AccountFileManager({
           type: "success",
           message:
             result.deletedPaths.length > 0
-              ? `Đã dọn sạch ${result.deletedPaths.length} tệp không còn sử dụng.`
-              : "Không có tệp thừa nào cần dọn.",
+              ? `Đã dọn sạch ${result.deletedPaths.length} tệp chưa sử dụng.`
+              : "Không có tệp nào cần dọn.",
         });
       } else {
         setShowCleanupModal(false);
@@ -215,9 +209,9 @@ export function AccountFileManager({
         <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
           <div>
-            <p className="font-bold">Kho lưu trữ tệp chưa được cấu hình</p>
+            <p className="font-bold">Kho lưu trữ tệp tạm thời chưa sẵn sàng</p>
             <p className="mt-0.5 text-amber-800">
-              Hệ thống hiện chưa kết nối kho lưu trữ tệp tin nên chưa thể liệt kê hình ảnh và sheet nhạc PDF đã tải lên.
+              Hệ thống hiện chưa thể hiển thị danh sách hình ảnh và bản nhạc PDF đã tải lên. Vui lòng thử lại sau.
             </p>
           </div>
         </div>
@@ -246,7 +240,7 @@ export function AccountFileManager({
               className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100"
             >
               <Sparkles className="size-3.5 text-amber-600" />
-              Dọn {summary.orphanedCount} tệp không còn dùng ({formatFileSize(summary.orphanedBytes)})
+              Dọn {summary.orphanedCount} tệp chưa dùng ({formatFileSize(summary.orphanedBytes)})
             </button>
           )}
         </div>
@@ -265,7 +259,7 @@ export function AccountFileManager({
               <div
                 style={{ width: `${Math.max(4, pdfRatio)}%` }}
                 className="bg-rose-500 transition-all"
-                title={`Sheet nhạc PDF: ${formatFileSize(summary.pdfBytes)}`}
+                title={`Bản nhạc PDF: ${formatFileSize(summary.pdfBytes)}`}
               />
             )}
           </div>
@@ -279,13 +273,13 @@ export function AccountFileManager({
             </div>
             <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <span className="size-2.5 rounded-sm bg-rose-500" /> Sheet nhạc PDF ({summary.pdfCount})
+                <span className="size-2.5 rounded-sm bg-rose-500" /> Bản nhạc PDF ({summary.pdfCount})
               </span>
               <span className="text-xs font-bold text-slate-900">{formatFileSize(summary.pdfBytes)}</span>
             </div>
             <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <span className="size-2.5 rounded-sm bg-amber-500" /> Không còn dùng ({summary.orphanedCount})
+                <span className="size-2.5 rounded-sm bg-amber-500" /> Chưa sử dụng ({summary.orphanedCount})
               </span>
               <span className="text-xs font-bold text-slate-900">{formatFileSize(summary.orphanedBytes)}</span>
             </div>
@@ -300,8 +294,8 @@ export function AccountFileManager({
             [
               { id: "all", label: `Tất cả (${summary.totalCount})` },
               { id: "image", label: `Hình ảnh (${summary.imageCount})` },
-              { id: "pdf", label: `Sheet nhạc PDF (${summary.pdfCount})` },
-              { id: "orphaned", label: `Không còn dùng (${summary.orphanedCount})` },
+              { id: "pdf", label: `Bản nhạc PDF (${summary.pdfCount})` },
+              { id: "orphaned", label: `Chưa sử dụng (${summary.orphanedCount})` },
             ] as const
           ).map((tab) => {
             const active = filter === tab.id;
@@ -327,7 +321,7 @@ export function AccountFileManager({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tìm tên tệp, slide, bài hát..."
+              placeholder="Tìm tên tệp, bài trình chiếu, bài hát..."
               className="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pr-3 pl-8 text-xs outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
             />
           </div>
@@ -356,7 +350,7 @@ export function AccountFileManager({
           </p>
           <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
             {files.length === 0
-              ? "Hình ảnh trong các bài slide, section cá nhân và tệp sheet nhạc PDF bạn tải lên sẽ xuất hiện tại đây."
+              ? "Hình ảnh trong các bài trình chiếu, mẫu đã lưu và bản nhạc PDF bạn tải lên sẽ xuất hiện tại đây."
               : "Thử đổi bộ lọc hoặc từ khóa tìm kiếm khác."}
           </p>
         </div>
@@ -401,7 +395,7 @@ export function AccountFileManager({
                     type="button"
                     onClick={() => setPreviewFile(file)}
                     className="relative block aspect-video w-full overflow-hidden border-b border-slate-100 bg-white text-left"
-                    title="Bấm để xem trước sheet nhạc PDF"
+                    title="Bấm để xem trước bản nhạc PDF"
                   >
                     <iframe
                       src={`${file.publicUrl}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
@@ -438,14 +432,26 @@ export function AccountFileManager({
                   <div className="mt-2.5 flex flex-wrap gap-1">
                     {file.isOrphaned ? (
                       <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                        <AlertTriangle className="size-3 shrink-0" /> Không còn liên kết
+                        <AlertTriangle className="size-3 shrink-0" /> Chưa sử dụng
                       </span>
                     ) : (
                       file.linkedTo.map((link) => {
                         const LinkIcon =
-                          link.kind === "slide" ? Presentation : link.kind === "song" ? Music2 : Layers;
+                          link.kind === "slide"
+                            ? Presentation
+                            : link.kind === "song"
+                              ? Music2
+                              : link.kind === "avatar"
+                                ? User
+                                : Layers;
                         const prefix =
-                          link.kind === "slide" ? "Slide" : link.kind === "song" ? "Bài hát" : "Section";
+                          link.kind === "slide"
+                            ? "Bài trình chiếu"
+                            : link.kind === "song"
+                              ? "Bài hát"
+                              : link.kind === "avatar"
+                                ? "Hồ sơ"
+                                : "Mẫu đã lưu";
                         return (
                           <Link
                             key={`${link.kind}-${link.id}`}
@@ -479,7 +485,7 @@ export function AccountFileManager({
                         onClick={() => setPreviewFile(file)}
                         className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 transition hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
                       >
-                        <FileText className="size-3.5" /> Xem sheet nhạc
+                        <FileText className="size-3.5" /> Xem bản nhạc
                       </button>
                     )}
 
@@ -511,10 +517,10 @@ export function AccountFileManager({
         </div>
       )}
 
-      {/* Lightbox xem trước trực tiếp (hỗ trợ cả Hình ảnh lẫn Sheet nhạc PDF) */}
+      {/* Lightbox xem trước trực tiếp (hỗ trợ cả Hình ảnh lẫn Bản nhạc PDF) */}
       {previewFile && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
           role="dialog"
           aria-modal="true"
           aria-label={`Xem trước ${previewFile.fileName}`}
@@ -522,12 +528,12 @@ export function AccountFileManager({
             if (event.target === event.currentTarget) setPreviewFile(null);
           }}
         >
-          <div className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-900 shadow-2xl">
+          <div className="animate-modal-panel flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-900 shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 text-white">
               <div className="min-w-0">
                 <p className="truncate text-sm font-bold">{previewFile.fileName}</p>
                 <p className="text-[11px] text-slate-400">
-                  {previewFile.kind === "pdf" ? "Sheet nhạc PDF" : previewFile.extension} ·{" "}
+                  {previewFile.kind === "pdf" ? "Bản nhạc PDF" : previewFile.extension} ·{" "}
                   {formatFileSize(previewFile.sizeBytes)} · {previewFile.lastChangedLabel}
                 </p>
               </div>
@@ -570,7 +576,7 @@ export function AccountFileManager({
                 <iframe
                   key={previewFile.publicUrl}
                   src={`${previewFile.publicUrl}#toolbar=1&navpanes=0&view=FitH`}
-                  title={`Sheet nhạc PDF - ${previewFile.fileName}`}
+                  title={`Bản nhạc PDF - ${previewFile.fileName}`}
                   className="h-full w-full bg-white"
                 />
               </div>
@@ -582,7 +588,7 @@ export function AccountFileManager({
       {/* Modal xác nhận xóa 1 tệp tin */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Xác nhận xóa tệp tin"
@@ -593,7 +599,7 @@ export function AccountFileManager({
             }
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600">
@@ -623,7 +629,7 @@ export function AccountFileManager({
                 <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
                   <p className="flex items-center gap-1.5 font-bold">
                     <Link2 className="size-3.5 shrink-0 text-amber-600" />
-                    Tệp này đang được sử dụng trong {deleteTarget.linkedTo.length} mục:
+                    Tệp này đang được dùng trong {deleteTarget.linkedTo.length} nơi:
                   </p>
                   <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-amber-800">
                     {deleteTarget.linkedTo.map((link) => (
@@ -631,12 +637,12 @@ export function AccountFileManager({
                     ))}
                   </ul>
                   <p className="mt-2 text-[11px] text-amber-800">
-                    Nếu bạn tiếp tục xóa, hệ thống sẽ tự gỡ tệp khỏi các mục trên để tránh lỗi hiển thị.
+                    Nếu tiếp tục xóa, tệp sẽ được tự động gỡ khỏi những nơi trên để không bị lỗi hiển thị.
                   </p>
                 </div>
               ) : (
                 <p className="text-xs leading-5 text-slate-600">
-                  Tệp này hiện không còn được liên kết với slide, section hay bài hát nào. Xóa vĩnh viễn để giải phóng{" "}
+                  Tệp này hiện chưa được dùng trong bài trình chiếu, mẫu đã lưu hay bài hát nào. Xóa vĩnh viễn để giải phóng{" "}
                   <strong>{formatFileSize(deleteTarget.sizeBytes)}</strong> dung lượng lưu trữ?
                 </p>
               )}
@@ -675,25 +681,25 @@ export function AccountFileManager({
         </div>
       )}
 
-      {/* Modal dọn hàng loạt tệp không còn liên kết */}
+      {/* Modal dọn hàng loạt tệp chưa sử dụng */}
       {showCleanupModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Xác nhận dọn tệp không còn sử dụng"
+          aria-label="Xác nhận dọn tệp chưa sử dụng"
           onClick={(event) => {
             if (event.target === event.currentTarget && !isCleaning) setShowCleanupModal(false);
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-700">
                   <Sparkles className="size-5" />
                 </span>
                 <div>
-                  <h3 className="text-sm font-bold text-slate-900">Dọn tệp không còn sử dụng</h3>
+                  <h3 className="text-sm font-bold text-slate-900">Dọn tệp chưa sử dụng</h3>
                   <p className="mt-0.5 text-xs text-slate-500">
                     {summary.orphanedCount} tệp · {formatFileSize(summary.orphanedBytes)}
                   </p>
@@ -711,9 +717,9 @@ export function AccountFileManager({
             </div>
             <div className="space-y-4 p-5">
               <p className="text-xs leading-5 text-slate-600">
-                Hệ thống sẽ kiểm tra lại lần cuối và xóa vĩnh viễn toàn bộ{" "}
-                <strong>{summary.orphanedCount} tệp</strong> không còn được tham chiếu bởi bất kỳ bài trình chiếu,
-                section hay bài hát nào của bạn.
+                Hệ thống sẽ kiểm tra lại lần cuối và xóa vĩnh viễn{" "}
+                <strong>{summary.orphanedCount} tệp</strong> hiện không còn dùng trong bất kỳ bài trình chiếu, mẫu đã lưu
+                hay bài hát nào của bạn.
               </p>
               <div className="flex items-center justify-end gap-2">
                 <button

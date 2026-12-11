@@ -7,10 +7,10 @@ import UserMenu, { UserMenuSkeleton } from "@/components/user-menu";
 import { getCurrentUser } from "@/lib/auth";
 import { listPrayers } from "@/lib/prayers";
 import { listSavedSections } from "@/lib/saved-sections";
-import { getMySlideById, listMySlides } from "@/lib/slides";
+import { getMySlideById } from "@/lib/slides";
 import { listSongs } from "@/lib/songs";
 
-export const metadata: Metadata = { title: "Soạn slide Thánh lễ | Pptmass" };
+export const metadata: Metadata = { title: "Soạn bài trình chiếu | Pptmass" };
 
 export default function EditorPage({
   searchParams,
@@ -33,13 +33,12 @@ async function EditorLoader({
   const params = await searchParams;
   const requestedSlideId = typeof params.id === "string" ? params.id.trim() : "";
 
-  const [user, { songs }, { prayers }, { sections: savedSections }, { slides: savedSlides, tableMissing: slidesTableMissing }, loadedSlide] =
+  const [user, { songs }, { prayers }, { sections: savedSections }, loadedSlide] =
     await Promise.all([
       getCurrentUser(),
       listSongs(200),
       listPrayers(200),
       listSavedSections(200),
-      listMySlides(50),
       requestedSlideId ? getMySlideById(requestedSlideId) : Promise.resolve({ slide: null, tableMissing: false }),
     ]);
 
@@ -49,8 +48,6 @@ async function EditorLoader({
     <MassEditor
       key={loadedSlide.slide?.id ?? "new-draft"}
       initialMass={loadedSlide.slide}
-      initialSavedSlides={savedSlides}
-      slidesTableMissing={slidesTableMissing || loadedSlide.tableMissing}
       initialSongs={songs}
       initialPrayers={prayers}
       initialSavedSections={savedSections}
@@ -67,7 +64,7 @@ async function EditorLoader({
 
 function EditorSkeleton() {
   return (
-    <div className="min-h-screen bg-[#f7f8fc]">
+    <div className="min-h-screen bg-[#f7f7f4]">
       <div className="h-16 border-b border-slate-200 bg-white" />
       <div className="h-24 border-b border-slate-200 bg-white/80" />
       <div className="grid min-h-[calc(100vh-160px)] grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)_295px]">

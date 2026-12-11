@@ -1,5 +1,6 @@
 import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
 import { extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
+import { isValidUuid } from "@/lib/format";
 import type {
   CustomSlideTheme,
   Mass,
@@ -7,15 +8,26 @@ import type {
   MassThemeId,
   SavedSlideSummary,
   SlideAspectRatio,
+  SlidePadding,
 } from "@/lib/pptmass-types";
-import { DEFAULT_CUSTOM_THEME } from "@/lib/slide-utils";
+import { collectImageUrlsFromSections } from "@/lib/section-media";
+import {
+  DEFAULT_CUSTOM_THEME,
+  DEFAULT_SLIDE_PADDING,
+  normalizeAspectRatio,
+  normalizeSlidePadding,
+} from "@/lib/slide-utils";
+import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
+
+export { isValidUuid };
 
 export type SlideSummaryRow = {
   id: string;
   title: string;
   celebration_date: string | null;
   aspect_ratio: SlideAspectRatio;
+  slide_padding?: SlidePadding | null;
   theme_id: MassThemeId;
   section_count: number;
   slide_count: number;
@@ -37,13 +49,9 @@ export type ListMySlidesResult = {
 };
 
 const SUMMARY_SELECT =
+  "id, title, celebration_date, aspect_ratio, slide_padding, theme_id, section_count, slide_count, cover_image_url, created_by, created_at, updated_at";
+const LEGACY_SUMMARY_SELECT =
   "id, title, celebration_date, aspect_ratio, theme_id, section_count, slide_count, cover_image_url, created_by, created_at, updated_at";
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export function isValidUuid(value: string | undefined | null): value is string {
-  return Boolean(value && UUID_RE.test(value.trim()));
-}
 
 export function mapSlideRowToSummary(
   row: SlideSummaryRow,
@@ -53,7 +61,8 @@ export function mapSlideRowToSummary(
     id: row.id,
     title: row.title,
     celebrationDate: row.celebration_date ?? "",
-    aspectRatio: row.aspect_ratio === "4:3" ? "4:3" : "16:9",
+    aspectRatio: normalizeAspectRatio(row.aspect_ratio),
+    slidePadding: row.slide_padding ? normalizeSlidePadding(row.slide_padding) : { ...DEFAULT_SLIDE_PADDING },
     themeId: row.theme_id ?? "pure-white",
     sectionCount: typeof row.section_count === "number" ? row.section_count : 0,
     slideCount: typeof row.slide_count === "number" ? row.slide_count : 0,
@@ -66,11 +75,13 @@ export function mapSlideRowToSummary(
 }
 
 export function mapSlideRowToMass(row: SlideFullRow, displayNames?: ReadonlyMap<string, string>): Mass {
+  const rawPadding = row.slide_padding ?? row.custom_theme?.slidePadding;
   return {
     id: row.id,
     title: row.title,
     celebrationDate: row.celebration_date ?? "",
-    aspectRatio: row.aspect_ratio === "4:3" ? "4:3" : "16:9",
+    aspectRatio: normalizeAspectRatio(row.aspect_ratio),
+    slidePadding: rawPadding ? normalizeSlidePadding(rawPadding) : { ...DEFAULT_SLIDE_PADDING },
     themeId: row.theme_id ?? "pure-white",
     customTheme: row.custom_theme ?? DEFAULT_CUSTOM_THEME,
     isPublic: false,
@@ -95,21 +106,10 @@ export function extractOwnedBunnyPathsFromSections(
     prefix.endsWith("/") ? prefix : `${prefix}/`,
   );
 
-  const tryAdd = (url?: string) => {
-    if (!url) return;
+  for (const url of collectImageUrlsFromSections(sections)) {
     const objectPath = extractBunnyObjectPathFromUrl(url);
     if (objectPath && prefixList.some((prefix) => objectPath.startsWith(prefix))) {
       paths.add(objectPath);
-    }
-  };
-
-  for (const section of sections) {
-    if (section.kind === "image") {
-      tryAdd(section.imageUrl);
-      continue;
-    }
-    for (const slide of section.slides ?? []) {
-      tryAdd(slide.backgroundImage?.url);
     }
   }
 
@@ -126,15 +126,26 @@ export async function listMySlides(limit = 50): Promise<ListMySlidesResult> {
   }
 
   const supabase = await createClient();
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from("slides")
     .select(SUMMARY_SELECT)
     .eq("created_by", user.id)
     .order("updated_at", { ascending: false })
     .limit(limit);
 
+  if (error && isMissingColumnError(error)) {
+    const retry = await supabase
+      .from("slides")
+      .select(LEGACY_SUMMARY_SELECT)
+      .eq("created_by", user.id)
+      .order("updated_at", { ascending: false })
+      .limit(limit);
+    data = retry.data as typeof data;
+    error = retry.error;
+  }
+
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (isMissingTableError(error)) {
       return { slides: [], tableMissing: true };
     }
     console.error("[slides] Failed to list slides:", error.code, error.message);
@@ -175,7 +186,7 @@ export async function getMySlideById(id: string): Promise<{ slide: Mass | null; 
     .maybeSingle();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") {
+    if (isMissingTableError(error)) {
       return { slide: null, tableMissing: true };
     }
     console.error("[slides] Failed to get slide by id:", error.code, error.message);

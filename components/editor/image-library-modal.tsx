@@ -4,14 +4,8 @@ import { Check, FolderOpen, Image as ImageIcon, Loader2, RefreshCw, Search, X } 
 import { useEffect, useMemo, useState } from "react";
 
 import type { UserLibraryImageItem } from "@/app/api/account/images/route";
+import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
-
-function formatShortSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "";
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb.toFixed(kb >= 100 ? 0 : 1)} KB`;
-  return `${(kb / 1024).toFixed(2)} MB`;
-}
 
 export function ImageLibraryModal({
   currentImageUrl,
@@ -75,7 +69,7 @@ export function ImageLibraryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4 backdrop-blur-xs"
+      className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Chọn ảnh từ thư viện đã tải lên"
@@ -83,7 +77,7 @@ export function ImageLibraryModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+      <div className="animate-modal-panel flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-3">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
@@ -91,10 +85,10 @@ export function ImageLibraryModal({
             </span>
             <div>
               <h2 className="text-sm font-bold text-slate-900">
-                Thư viện ảnh đã tải lên {!isLoading && `(${images.length})`}
+                Thư viện ảnh của bạn {!isLoading && `(${images.length})`}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Chọn nhanh ảnh đã có sẵn để tái sử dụng ngay mà không cần tải lại từ máy.
+                Chọn nhanh ảnh bạn đã tải lên trước đó mà không cần tìm lại trong máy tính.
               </p>
             </div>
           </div>
@@ -126,7 +120,7 @@ export function ImageLibraryModal({
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tìm theo tên tệp hoặc ngày tải lên (vd: 21112026)..."
+              placeholder="Tìm theo tên ảnh..."
               className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
             />
           </div>
@@ -152,7 +146,7 @@ export function ImageLibraryModal({
               </p>
               <p className="mt-1 max-w-sm text-xs text-slate-500">
                 {images.length === 0
-                  ? "Các hình ảnh sau khi bạn bấm Lưu slide sẽ tự động xuất hiện ở đây để dùng lại cho các Thánh lễ sau."
+                  ? "Ảnh bạn thêm và lưu trong bài trình chiếu sẽ tự động lưu tại đây để dùng lại cho các buổi lễ sau."
                   : "Thử nhập từ khóa tìm kiếm khác."}
               </p>
             </div>
@@ -190,7 +184,7 @@ export function ImageLibraryModal({
                       )}
                       {item.sizeBytes > 0 && (
                         <span className="absolute bottom-1.5 left-1.5 rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
-                          {formatShortSize(item.sizeBytes)}
+                          {formatFileSize(item.sizeBytes, { emptyWhenZero: true })}
                         </span>
                       )}
                     </div>

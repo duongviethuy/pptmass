@@ -46,7 +46,7 @@ export function SongLibraryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 backdrop-blur-xs sm:p-6"
+      className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-3 sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-label="Thư viện bài hát"
@@ -54,16 +54,16 @@ export function SongLibraryModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+      <div className="animate-modal-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span className="flex size-8 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
               <Music2 className="size-4" />
             </span>
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Chọn bài hát từ Thư viện bài hát</h2>
+              <h2 className="text-sm font-bold text-slate-900">Chọn bài hát</h2>
               <p className="text-[11px] text-slate-500">
-                {usingDemoSongs ? "Đang dùng bài mẫu (chưa có bài trên Supabase)" : `${songs.length} bài hát khả dụng`}
+                {usingDemoSongs ? "Đang hiển thị bài hát mẫu" : `${songs.length} bài hát có sẵn`}
               </p>
             </div>
           </div>

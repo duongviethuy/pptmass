@@ -83,7 +83,7 @@ export async function validatePdfBuffer(input: Buffer | Uint8Array): Promise<Pdf
     return {
       valid: false,
       code: "invalid_header",
-      message: "Tệp không phải định dạng PDF hợp lệ (thiếu chữ ký %PDF).",
+      message: "Tệp này không phải định dạng PDF hợp lệ. Vui lòng chọn đúng tệp .pdf.",
     };
   }
 
@@ -95,7 +95,7 @@ export async function validatePdfBuffer(input: Buffer | Uint8Array): Promise<Pdf
       return {
         valid: false,
         code: "invalid_header",
-        message: "Tệp gửi lên không phải tài liệu PDF hợp lệ.",
+        message: "Tệp này không phải tài liệu PDF hợp lệ.",
       };
     }
 
@@ -165,7 +165,7 @@ export async function validatePdfBuffer(input: Buffer | Uint8Array): Promise<Pdf
     return {
       valid: false,
       code: "corrupted",
-      message: "Tệp PDF bị hỏng hoặc không thể đọc được. Vui lòng kiểm tra lại tệp nguồn.",
+      message: "Không thể đọc được tệp PDF này (có thể tệp bị hỏng). Vui lòng kiểm tra lại tệp.",
     };
   } finally {
     doc?.destroy();

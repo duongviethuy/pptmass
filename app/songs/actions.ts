@@ -3,15 +3,17 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
-import { deleteFromBunnyStorage, extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
+import { getCurrentUser } from "@/lib/auth";
+import { formatDateTimeVi } from "@/lib/format";
 import { normalizeSongPayload } from "@/lib/payload-normalizer";
 import type { Song, SongPart } from "@/lib/pptmass-types";
-import { formatDateTimeVi, mapSongRow, type SongRow } from "@/lib/songs";
+import { deleteSongPdfFromBunny } from "@/lib/server-actions";
+import { mapSongRow, type SongRow } from "@/lib/songs";
+import { extractZodFieldErrors, isSchemaMismatchError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 import { toTitleCaseVi } from "@/lib/utils";
 
-export type CreateSongInput = {
+type CreateSongInput = {
   title: string;
   author?: string;
   notes?: string;
@@ -22,16 +24,16 @@ export type CreateSongInput = {
   parts: SongPart[];
 };
 
-export type UpdateSongInput = CreateSongInput & {
+type UpdateSongInput = CreateSongInput & {
   id: string;
 };
 
-export type CreateSongResult =
+type CreateSongResult =
   | { status: "success"; song: Song; createdAtLabel: string; updatedAtLabel: string; oldPdfDeleted?: boolean }
   | { status: "table_missing"; message: string }
   | { status: "error"; message: string; fieldErrors?: { title?: string; parts?: string } };
 
-export type DeleteSongResult =
+type DeleteSongResult =
   | { status: "deleted"; id: string; pdfDeleted: boolean }
   | { status: "error"; message: string };
 
@@ -71,16 +73,10 @@ const createSongSchema = z.object({
 export async function createSong(input: CreateSongInput): Promise<CreateSongResult> {
   const parsed = createSongSchema.safeParse(normalizeSongPayload(input));
   if (!parsed.success) {
-    const fieldErrors: { title?: string; parts?: string } = {};
-    for (const issue of parsed.error.issues) {
-      const key = issue.path[0];
-      if (key === "title") fieldErrors.title ??= issue.message;
-      if (key === "parts") fieldErrors.parts ??= issue.message;
-    }
     return {
       status: "error",
       message: parsed.error.issues[0]?.message ?? "Dữ liệu bài hát chưa hợp lệ.",
-      fieldErrors,
+      fieldErrors: extractZodFieldErrors<"title" | "parts">(parsed.error),
     };
   }
 
@@ -108,17 +104,10 @@ export async function createSong(input: CreateSongInput): Promise<CreateSongResu
     .single();
 
   if (error) {
-    if (
-      error.code === "PGRST205" ||
-      error.code === "42P01" ||
-      error.code === "42703" ||
-      error.code === "PGRST204" ||
-      error.code === "23502"
-    ) {
+    if (isSchemaMismatchError(error)) {
       return {
         status: "table_missing",
-        message:
-          "Cấu trúc bảng songs chưa đồng bộ với phiên bản mới. Hãy mở Supabase Dashboard -> SQL Editor và chạy lại file supabase/schema.sql trước khi lưu.",
+        message: "Hệ thống lưu bài hát đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
       };
     }
     console.error("[songs] Failed to create song:", error.code, error.message);
@@ -128,8 +117,7 @@ export async function createSong(input: CreateSongInput): Promise<CreateSongResu
   revalidatePath("/", "layout");
 
   const songRow = data as SongRow;
-  const displayNames = await resolveProfileDisplayNames([songRow.created_by, songRow.updated_by], [user]);
-  const song = mapSongRow(songRow, displayNames);
+  const song = mapSongRow(songRow, new Map([[user.id, user.name]]));
   return {
     status: "success",
     song,
@@ -150,16 +138,10 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
 
   const parsed = createSongSchema.safeParse(normalizeSongPayload(input));
   if (!parsed.success) {
-    const fieldErrors: { title?: string; parts?: string } = {};
-    for (const issue of parsed.error.issues) {
-      const key = issue.path[0];
-      if (key === "title") fieldErrors.title ??= issue.message;
-      if (key === "parts") fieldErrors.parts ??= issue.message;
-    }
     return {
       status: "error",
       message: parsed.error.issues[0]?.message ?? "Dữ liệu bài hát chưa hợp lệ.",
-      fieldErrors,
+      fieldErrors: extractZodFieldErrors<"title" | "parts">(parsed.error),
     };
   }
 
@@ -202,11 +184,10 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
     .single();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01" || error.code === "42703" || error.code === "PGRST204") {
+    if (isSchemaMismatchError(error)) {
       return {
         status: "table_missing",
-        message:
-          "Bảng songs trên Supabase chưa có hoặc thiếu cột is_public / pdf_url. Hãy chạy lại file supabase/schema.sql trong Supabase SQL Editor.",
+        message: "Hệ thống lưu bài hát đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên.",
       };
     }
     console.error("[songs] Failed to update song:", error.code, error.message);
@@ -214,23 +195,13 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
   }
 
   // Nếu tệp PDF bị thay bằng tệp mới hoặc bị gỡ bỏ -> xóa tệp PDF cũ trên Bunny Storage
-  let oldPdfDeleted = false;
-  if (previousPdfUrl && previousPdfUrl !== nextPdfUrl) {
-    const oldObjectPath = extractBunnyObjectPathFromUrl(previousPdfUrl);
-    if (oldObjectPath && oldObjectPath.startsWith("songs/pdfs/")) {
-      try {
-        oldPdfDeleted = await deleteFromBunnyStorage(oldObjectPath);
-      } catch (err) {
-        console.error("[songs] Failed to delete replaced PDF on Bunny Storage:", err);
-      }
-    }
-  }
+  const oldPdfDeleted =
+    Boolean(previousPdfUrl && previousPdfUrl !== nextPdfUrl) && (await deleteSongPdfFromBunny(previousPdfUrl));
 
   revalidatePath("/", "layout");
 
   const songRow = data as SongRow;
-  const displayNames = await resolveProfileDisplayNames([songRow.created_by, songRow.updated_by], [user]);
-  const song = mapSongRow(songRow, displayNames);
+  const song = mapSongRow(songRow, new Map([[user.id, user.name]]));
   return {
     status: "success",
     song,
@@ -277,18 +248,7 @@ export async function deleteSong(songId: string): Promise<DeleteSongResult> {
     return { status: "error", message: "Không thể xóa bài hát. Vui lòng thử lại." };
   }
 
-  let pdfDeleted = false;
-  const pdfUrl = (existing as { pdf_url?: string | null }).pdf_url;
-  if (pdfUrl) {
-    const objectPath = extractBunnyObjectPathFromUrl(pdfUrl);
-    if (objectPath && objectPath.startsWith("songs/pdfs/")) {
-      try {
-        pdfDeleted = await deleteFromBunnyStorage(objectPath);
-      } catch (err) {
-        console.error("[songs] Failed to delete PDF on Bunny Storage:", err);
-      }
-    }
-  }
+  const pdfDeleted = await deleteSongPdfFromBunny((existing as { pdf_url?: string | null }).pdf_url);
 
   revalidatePath("/", "layout");
   return { status: "deleted", id: trimmedId, pdfDeleted };

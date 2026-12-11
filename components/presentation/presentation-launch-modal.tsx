@@ -32,7 +32,7 @@ export function PresentationLaunchModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Cài đặt trình chiếu"
@@ -40,7 +40,7 @@ export function PresentationLaunchModal({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+      <div className="animate-modal-panel w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-6 py-4">
           <div className="flex items-center gap-3">
@@ -50,7 +50,7 @@ export function PresentationLaunchModal({
             <div>
               <h2 className="text-base font-bold text-slate-900">Trình chiếu Thánh lễ</h2>
               <p className="text-xs text-slate-500">
-                {deck.sections.length} section · {totalSlides} slide · Tỉ lệ {deck.aspectRatio}
+                {deck.sections.length} mục · {totalSlides} slide · Tỉ lệ {deck.aspectRatio}
               </p>
             </div>
           </div>
@@ -153,9 +153,9 @@ export function PresentationLaunchModal({
                   <Maximize2 className="size-4" />
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-slate-900">Toàn màn hình hiện tại</p>
+                  <p className="text-sm font-bold text-slate-900">Chiếu toàn màn hình tại đây</p>
                   <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                    Phóng toàn bộ slide lên toàn màn hình ngay tại đây. Phù hợp khi dùng 1 màn hình hoặc chế độ nhân bản (Duplicate) máy chiếu.
+                    Phóng to slide hết màn hình này. Phù hợp khi dùng 1 màn hình hoặc máy chiếu đang chiếu giống hệt màn hình máy tính.
                   </p>
                 </div>
               </button>
@@ -180,14 +180,14 @@ export function PresentationLaunchModal({
                 </span>
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold text-slate-900">Cửa sổ chiếu mới + Màn hình điều khiển</p>
+                    <p className="text-sm font-bold text-slate-900">Cửa sổ chiếu riêng + Bàn điều khiển</p>
                     <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                      <Tv className="size-3" /> Chuẩn máy chiếu (2 màn hình)
+                      <Tv className="size-3" /> Dùng với máy chiếu (2 màn hình)
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                    Mở cửa sổ trình chiếu riêng để kéo sang máy chiếu/TV (bật Fullscreen), còn màn hình hiện tại làm{" "}
-                    <strong className="font-semibold text-slate-700">Bàn điều khiển</strong> (giống Presenter View của MS PowerPoint): xem trước slide tiếp theo, bấm danh sách trang để chiếu tức thì.
+                    Mở một cửa sổ riêng để kéo sang máy chiếu hoặc TV, còn màn hình máy tính làm{" "}
+                    <strong className="font-semibold text-slate-700">Bàn điều khiển</strong>: xem trước slide tiếp theo và bấm chọn bất kỳ slide nào để chiếu ngay.
                   </p>
                 </div>
               </button>

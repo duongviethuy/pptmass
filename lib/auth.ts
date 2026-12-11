@@ -1,27 +1,117 @@
-import { createClient } from "@/lib/supabase/server";
+import { cacheTag } from "next/cache";
+import { cookies } from "next/headers";
 
-export type CurrentUser = { id: string; name: string; email: string };
+import { isValidUuid } from "@/lib/format";
+import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
+import { DEFAULT_SLIDE_PADDING, normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
+import { isMissingTableError } from "@/lib/supabase/errors";
+import { createClient } from "@/lib/supabase/server";
+import {
+  DEFAULT_FAVORITE_COLOR,
+  FAVORITE_COLOR_COOKIE_NAME,
+  normalizeFavoriteColor,
+  parseFavoriteColorCookie,
+} from "@/lib/theme-colors";
+
+export type CurrentUser = {
+  id: string;
+  name: string;
+  email: string;
+  avatarUrl?: string;
+  favoriteColor: string;
+  defaultAspectRatio: SlideAspectRatio;
+  defaultSlidePadding: SlidePadding;
+};
 
 /**
- * Đọc người dùng đang đăng nhập. Phụ thuộc request nên phải gọi bên trong <Suspense>.
+ * Đọc người dùng đang đăng nhập kèm ảnh đại diện và màu yêu thích từ `public.profiles`.
+ * Phụ thuộc request nên phải gọi bên trong <Suspense>.
  * `use cache: private` cho phép đọc cookies và dùng thời gian (Supabase kiểm tra hạn token)
  * trong lúc prerender/prefetch; kết quả chỉ được giữ theo từng phiên, không lưu chung trên server.
  */
 export async function getCurrentUser(): Promise<CurrentUser | null> {
   "use cache: private";
+  cacheTag("current-user");
 
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const claims = data?.claims;
   if (!claims) return null;
 
+  const cookieStore = await cookies();
+  const cookieColor = parseFavoriteColorCookie(
+    cookieStore.get(FAVORITE_COLOR_COOKIE_NAME)?.value,
+    claims.sub,
+  );
+
   const email = typeof claims.email === "string" ? claims.email : "";
   const metadata = (claims.user_metadata ?? {}) as Record<string, unknown>;
-  const name =
-    [metadata.display_name, metadata.full_name, metadata.name].find((value): value is string => typeof value === "string" && value.trim().length > 0) ??
-    email.split("@")[0];
+  const metaName =
+    [metadata.display_name, metadata.full_name, metadata.name].find(
+      (value): value is string => typeof value === "string" && value.trim().length > 0,
+    ) ??
+    email.split("@")[0] ??
+    "Thành viên";
+  const metaAvatar =
+    typeof metadata.avatar_url === "string" && metadata.avatar_url.trim().length > 0
+      ? metadata.avatar_url.trim()
+      : undefined;
+  const metaColor =
+    typeof metadata.favorite_color === "string" && metadata.favorite_color.trim().length > 0
+      ? metadata.favorite_color.trim()
+      : DEFAULT_FAVORITE_COLOR;
 
-  return { id: claims.sub, name, email };
+  const { data: profileRow } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("id", claims.sub)
+    .maybeSingle();
+
+  const row = (profileRow ?? null) as {
+    display_name?: string | null;
+    avatar_url?: string | null;
+    favorite_color?: string | null;
+    default_aspect_ratio?: string | null;
+    default_slide_padding?: Partial<SlidePadding> | null;
+  } | null;
+
+  const name =
+    typeof row?.display_name === "string" && row.display_name.trim().length > 0
+      ? row.display_name.trim()
+      : metaName;
+  const avatarUrl =
+    row && "avatar_url" in row
+      ? typeof row.avatar_url === "string" && row.avatar_url.trim().length > 0
+        ? row.avatar_url.trim()
+        : undefined
+      : metaAvatar;
+  const dbColor =
+    typeof row?.favorite_color === "string" && row.favorite_color.trim().length > 0
+      ? row.favorite_color.trim()
+      : null;
+  const favoriteColor = normalizeFavoriteColor(cookieColor ?? dbColor ?? metaColor);
+  const rawAspect =
+    row?.default_aspect_ratio ??
+    (typeof metadata.default_aspect_ratio === "string" ? metadata.default_aspect_ratio : undefined);
+  const defaultAspectRatio: SlideAspectRatio = normalizeAspectRatio(rawAspect);
+  const rawPadding =
+    row?.default_slide_padding ??
+    (metadata.default_slide_padding && typeof metadata.default_slide_padding === "object"
+      ? (metadata.default_slide_padding as Partial<SlidePadding>)
+      : null);
+  const defaultSlidePadding: SlidePadding = rawPadding
+    ? normalizeSlidePadding(rawPadding)
+    : { ...DEFAULT_SLIDE_PADDING };
+
+  return {
+    id: claims.sub,
+    name,
+    email,
+    ...(avatarUrl ? { avatarUrl } : {}),
+    favoriteColor,
+    defaultAspectRatio,
+    defaultSlidePadding,
+  };
 }
 
 export type UserRole = "member" | "moderator" | "admin";
@@ -40,7 +130,7 @@ export async function getUserRole(userId?: string): Promise<UserRole> {
     .maybeSingle();
 
   if (error) {
-    if (error.code === "PGRST205" || error.code === "42P01") return "member";
+    if (isMissingTableError(error)) return "member";
     console.error("[auth] Failed to check user role:", error.code, error.message);
     return "member";
   }
@@ -63,8 +153,6 @@ export async function isModeratorOrAdmin(userId?: string): Promise<boolean> {
   return role === "admin" || role === "moderator";
 }
 
-const PROFILE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /**
  * Tra cứu tên hiển thị (`display_name`) từ bảng `public.profiles` theo danh sách UUID.
  * Dùng RPC `get_profile_display_names` (SECURITY DEFINER) để đọc được tên tác giả của bài hát/kinh công khai
@@ -86,7 +174,7 @@ export async function resolveProfileDisplayNames(
   const uniqueIds = Array.from(
     new Set(
       userIds
-        .filter((id): id is string => typeof id === "string" && PROFILE_UUID_RE.test(id.trim()))
+        .filter((id): id is string => isValidUuid(id))
         .map((id) => id.trim()),
     ),
   );

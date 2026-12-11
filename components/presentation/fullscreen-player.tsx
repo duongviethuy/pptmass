@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, LayoutGrid, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { PresentationSlideStage } from "@/components/presentation/presentation-slide-stage";
+import { useIdleAutoHide } from "@/components/presentation/presentation-utils";
 import type { PresentationDeck } from "@/lib/presentation";
 import { cn } from "@/lib/utils";
 
@@ -20,10 +21,9 @@ export function FullscreenPlayer({
     Math.min(Math.max(0, initialIndex), Math.max(0, deck.slides.length - 1)),
   );
   const [showGrid, setShowGrid] = useState(false);
-  const [controlsVisible, setControlsVisible] = useState(true);
+  const { showChrome: controlsVisible, revealChrome: wakeControls } = useIdleAutoHide(2200);
 
   const hadFullscreenRef = useRef(false);
-  const idleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const totalSlides = deck.slides.length;
   const activeSlide = deck.slides[currentIndex];
@@ -43,14 +43,6 @@ export function FullscreenPlayer({
     onExit();
   }, [onExit]);
 
-  const wakeControls = useCallback(() => {
-    setControlsVisible(true);
-    if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    idleTimerRef.current = setTimeout(() => {
-      setControlsVisible(false);
-    }, 2200);
-  }, []);
-
   useEffect(() => {
     const syncFs = () => {
       const nowFs = Boolean(document.fullscreenElement);
@@ -66,15 +58,6 @@ export function FullscreenPlayer({
     document.addEventListener("fullscreenchange", syncFs);
     return () => document.removeEventListener("fullscreenchange", syncFs);
   }, [onExit]);
-
-  useEffect(() => {
-    idleTimerRef.current = setTimeout(() => {
-      setControlsVisible(false);
-    }, 2200);
-    return () => {
-      if (idleTimerRef.current) clearTimeout(idleTimerRef.current);
-    };
-  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -144,7 +127,12 @@ export function FullscreenPlayer({
           }
         }}
       >
-        <PresentationSlideStage slide={activeSlide} aspectRatio={deck.aspectRatio} fillViewport />
+        <PresentationSlideStage
+          slide={activeSlide}
+          aspectRatio={deck.aspectRatio}
+          slidePadding={deck.slidePadding}
+          fillViewport
+        />
       </div>
 
       {/* Thanh điều khiển siêu gọn, tự ẩn khi không di chuột */}
@@ -162,8 +150,8 @@ export function FullscreenPlayer({
             type="button"
             disabled={currentIndex <= 0}
             onClick={goPrev}
-            title="Trang trước (←)"
-            aria-label="Trang trước"
+            title="Slide trước (←)"
+            aria-label="Slide trước"
             className="flex size-7 items-center justify-center rounded-full transition hover:bg-white/15 disabled:opacity-30"
           >
             <ChevronLeft className="size-4" />
@@ -180,8 +168,8 @@ export function FullscreenPlayer({
             type="button"
             disabled={currentIndex >= totalSlides - 1}
             onClick={goNext}
-            title="Trang kế tiếp (→ / Space)"
-            aria-label="Trang kế tiếp"
+            title="Slide tiếp theo (→ / Phím cách)"
+            aria-label="Slide tiếp theo"
             className="flex size-7 items-center justify-center rounded-full transition hover:bg-white/15 disabled:opacity-30"
           >
             <ChevronRight className="size-4" />
@@ -192,8 +180,8 @@ export function FullscreenPlayer({
           <button
             type="button"
             onClick={() => setShowGrid((prev) => !prev)}
-            title="Danh sách trang (G)"
-            aria-label="Danh sách trang"
+            title="Danh sách slide (G)"
+            aria-label="Danh sách slide"
             className={cn(
               "flex size-7 items-center justify-center rounded-full transition",
               showGrid ? "bg-violet-600 text-white" : "text-slate-200 hover:bg-white/15",
@@ -214,7 +202,7 @@ export function FullscreenPlayer({
         </div>
       </div>
 
-      {/* Bảng lưới chọn nhanh bất kỳ trang nào (phím G) */}
+      {/* Bảng lưới chọn nhanh slide (phím G) */}
       {showGrid && (
         <div
           onClick={(event) => event.stopPropagation()}
@@ -222,8 +210,8 @@ export function FullscreenPlayer({
         >
           <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
             <div>
-              <h3 className="text-sm font-bold">Chọn nhanh trang trình chiếu</h3>
-              <p className="text-xs text-slate-400">Bấm vào bất kỳ slide nào để nhảy tới ngay lập tức</p>
+              <h3 className="text-sm font-bold">Chọn nhanh slide</h3>
+              <p className="text-xs text-slate-400">Bấm vào slide bất kỳ để chuyển đến ngay</p>
             </div>
             <button
               type="button"
@@ -263,6 +251,7 @@ export function FullscreenPlayer({
                           <PresentationSlideStage
                             slide={slide}
                             aspectRatio={deck.aspectRatio}
+                            slidePadding={deck.slidePadding}
                             className="rounded-lg"
                           />
                           <div className="mt-1.5 flex items-center justify-between px-1">

@@ -26,6 +26,7 @@ alter table public.songs drop column if exists updated_by_name;
 
 create index if not exists songs_updated_at_idx on public.songs (updated_at desc);
 create index if not exists songs_visibility_idx on public.songs (is_public, created_by);
+create index if not exists songs_created_by_idx on public.songs (created_by);
 
 create or replace function public.handle_updated_at()
 returns trigger
@@ -95,16 +96,21 @@ create table if not exists public.profiles (
   avatar_url text,
   bio text,
   role text not null default 'member' check (role in ('member', 'moderator', 'admin')),
+  favorite_color text not null default 'violet',
   default_aspect_ratio text not null default '16:9' check (default_aspect_ratio in ('16:9', '4:3')),
-  storage_quota_mb integer not null default 500 check (storage_quota_mb > 0),
+  default_slide_padding jsonb not null default '{"top":20,"bottom":20,"left":24,"right":24}'::jsonb,
   admin_note text,
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
-alter table public.profiles add column if not exists storage_quota_mb integer not null default 500;
+alter table public.profiles add column if not exists avatar_url text;
+alter table public.profiles add column if not exists favorite_color text not null default 'violet';
+alter table public.profiles add column if not exists default_aspect_ratio text not null default '16:9';
+alter table public.profiles add column if not exists default_slide_padding jsonb not null default '{"top":20,"bottom":20,"left":24,"right":24}'::jsonb;
 alter table public.profiles add column if not exists admin_note text;
+alter table public.profiles drop column if exists storage_quota_mb cascade;
 
 -- Cập nhật ràng buộc phân quyền 3 cấp: member (Thành viên) | moderator (Quản trị viên nội dung) | admin (Admin tối cao)
 do $$
@@ -125,8 +131,25 @@ begin
 end;
 $$;
 
-create index if not exists profiles_role_idx on public.profiles (role);
-create index if not exists profiles_parish_idx on public.profiles (parish_name);
+-- Bảo đảm ràng buộc tỉ lệ khung chiếu (16:9 / 4:3) trên các bảng profiles đã tạo trước đó
+do $$
+begin
+  if not exists (
+    select 1
+    from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and conname = 'profiles_default_aspect_ratio_check'
+  ) then
+    alter table public.profiles
+      add constraint profiles_default_aspect_ratio_check
+      check (default_aspect_ratio in ('16:9', '4:3'));
+  end if;
+end;
+$$;
+
+-- Gỡ bỏ 2 index không có truy vấn SQL nào sử dụng (lọc role & giáo xứ thực hiện phía client)
+drop index if exists public.profiles_role_idx;
+drop index if exists public.profiles_parish_idx;
 
 drop trigger if exists set_profiles_updated_at on public.profiles;
 create trigger set_profiles_updated_at
@@ -151,7 +174,7 @@ as $$
   );
 $$;
 
--- Hàm kiểm tra quyền Admin hoặc Quản trị viên nội dung (moderator: được quản lý kinh & kiểm duyệt/xóa bài hát công khai, KHÔNG có quyền trên tài khoản khác)
+-- Hàm kiểm tra quyền Admin hoặc Quản trị viên nội dung (moderator: được quản lý kinh & quản lý bài hát toàn hệ thống, KHÔNG có quyền trên tài khoản khác)
 create or replace function public.is_moderator_or_admin()
 returns boolean
 language sql
@@ -167,6 +190,14 @@ as $$
       and is_active = true
   );
 $$;
+
+-- Cho phép Admin và Quản trị viên (moderator) xem toàn bộ bài hát trong hệ thống (kể cả bài riêng tư)
+drop policy if exists "Moderators and admins can read all songs" on public.songs;
+create policy "Moderators and admins can read all songs"
+  on public.songs
+  for select
+  to authenticated
+  using (public.is_moderator_or_admin());
 
 -- Hàm tra cứu tên hiển thị theo danh sách UUID (chỉ trả về id & display_name, giữ kín các thông tin cá nhân khác)
 create or replace function public.get_profile_display_names(user_ids uuid[])
@@ -295,11 +326,10 @@ create policy "Users can insert own profile"
     auth.uid() = id
     and role = 'member'
     and is_active = true
-    and storage_quota_mb = 500
     and admin_note is null
   );
 
--- Chống tự nâng quyền: người dùng chỉ được sửa hồ sơ của mình, không được tự đổi role, is_active, storage_quota_mb hay admin_note
+-- Chống tự nâng quyền: người dùng chỉ được sửa hồ sơ của mình, không được tự đổi role, is_active hay admin_note
 drop policy if exists "Users can update own profile" on public.profiles;
 create policy "Users can update own profile"
   on public.profiles
@@ -310,25 +340,47 @@ create policy "Users can update own profile"
     auth.uid() = id
     and role = (select p.role from public.profiles p where p.id = auth.uid())
     and is_active = (select p.is_active from public.profiles p where p.id = auth.uid())
-    and storage_quota_mb = (select p.storage_quota_mb from public.profiles p where p.id = auth.uid())
     and admin_note is not distinct from (select p.admin_note from public.profiles p where p.id = auth.uid())
   );
 
 -- ==========================================
--- 3. BẢNG CÁC KINH (public.prayers) — chỉ Admin được thêm/sửa/xóa
+-- 3. BẢNG CÁC KINH (public.prayers) — Admin & Quản trị viên (moderator) được thêm/sửa/xóa
 -- ==========================================
 create table if not exists public.prayers (
   id uuid primary key default gen_random_uuid(),
   title text not null,
   content text not null,
-  created_by uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  created_by uuid default auth.uid() references auth.users(id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.prayers drop column if exists created_by_name;
 
-create index if not exists prayers_updated_at_idx on public.prayers (updated_at desc);
+-- Chuyển khóa ngoại created_by sang ON DELETE SET NULL để khi xóa tài khoản Quản trị viên không làm mất các bài kinh dùng chung
+do $$
+declare
+  v_fk text;
+begin
+  alter table public.prayers alter column created_by drop not null;
+  for v_fk in
+    select conname
+    from pg_constraint
+    where conrelid = 'public.prayers'::regclass
+      and contype = 'f'
+      and pg_get_constraintdef(oid) ilike '%created_by%'
+  loop
+    execute format('alter table public.prayers drop constraint %I', v_fk);
+  end loop;
+  alter table public.prayers
+    add constraint prayers_created_by_fkey
+    foreign key (created_by) references auth.users(id) on delete set null;
+end;
+$$;
+
+-- Dùng index theo title (khớp truy vấn ORDER BY title ASC), gỡ index updated_at không sử dụng
+drop index if exists public.prayers_updated_at_idx;
+create index if not exists prayers_title_idx on public.prayers (title asc);
 
 drop trigger if exists set_prayers_updated_at on public.prayers;
 create trigger set_prayers_updated_at
@@ -369,6 +421,8 @@ create policy "Admins can delete prayers"
 
 -- ==========================================
 -- 4. STORAGE BUCKET ẢNH THÁNH LỄ (storage.buckets: mass-images)
+--    TÙY CHỌN (DỰ PHÒNG): Khi đã cấu hình Bunny Storage (BUNNY_*), toàn bộ ảnh & PDF được lưu trên Bunny CDN.
+--    Bucket này chỉ dùng làm phương án dự phòng trong /api/upload-image nếu chưa thiết lập Bunny Storage.
 -- ==========================================
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
 values (
@@ -394,18 +448,33 @@ create policy "Authenticated users can upload mass images"
   to authenticated
   with check (
     bucket_id = 'mass-images'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or name = ('avatar/' || auth.uid()::text || '.jpg')
+    )
   );
 
-drop policy if exists "Users can delete own mass images" on storage.objects;
-create policy "Users can delete own mass images"
+drop policy if exists "Authenticated users can update own mass images" on storage.objects;
+create policy "Authenticated users can update own mass images"
   on storage.objects
-  for delete
+  for update
   to authenticated
   using (
     bucket_id = 'mass-images'
-    and (storage.foldername(name))[1] = auth.uid()::text
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or name = ('avatar/' || auth.uid()::text || '.jpg')
+    )
+  )
+  with check (
+    bucket_id = 'mass-images'
+    and (
+      (storage.foldername(name))[1] = auth.uid()::text
+      or name = ('avatar/' || auth.uid()::text || '.jpg')
+    )
   );
+
+drop policy if exists "Users can delete own mass images" on storage.objects;
 
 -- ==========================================
 -- 5. BẢNG SECTION ĐÃ LƯU CÁ NHÂN (public.saved_sections)
@@ -472,6 +541,7 @@ create table if not exists public.slides (
   title text not null,
   celebration_date date,
   aspect_ratio text not null default '16:9' check (aspect_ratio in ('16:9', '4:3')),
+  slide_padding jsonb not null default '{"top":20,"bottom":20,"left":24,"right":24}'::jsonb,
   theme_id text not null default 'pure-white' check (theme_id in ('pure-white', 'warm-light', 'lenten-violet', 'feast-red', 'custom')),
   custom_theme jsonb,
   sections jsonb not null default '[]'::jsonb,
@@ -484,9 +554,11 @@ create table if not exists public.slides (
 );
 
 alter table public.slides drop column if exists created_by_name;
+alter table public.slides add column if not exists slide_padding jsonb not null default '{"top":20,"bottom":20,"left":24,"right":24}'::jsonb;
 
 create index if not exists slides_owner_updated_idx on public.slides (created_by, updated_at desc);
-create index if not exists slides_owner_date_idx on public.slides (created_by, celebration_date desc);
+-- Gỡ bỏ index không có truy vấn SQL nào sử dụng (sắp xếp theo ngày lễ thực hiện phía client)
+drop index if exists public.slides_owner_date_idx;
 
 drop trigger if exists set_slides_updated_at on public.slides;
 create trigger set_slides_updated_at
@@ -555,9 +627,10 @@ create policy "Admins can insert audit logs"
   on public.admin_audit_logs
   for insert
   to authenticated
-  with check (public.is_moderator_or_admin());
+  with check (public.is_moderator_or_admin() and actor_id = auth.uid());
 
 -- Liệt kê toàn bộ tài khoản kèm số lượng bài hát, slide, section, kinh & thời điểm đăng nhập cuối
+drop function if exists public.admin_list_users();
 create or replace function public.admin_list_users()
 returns table (
   id uuid,
@@ -569,10 +642,10 @@ returns table (
   parish_name text,
   diocese_name text,
   ministry_role text,
+  avatar_url text,
   bio text,
   role text,
-  default_aspect_ratio text,
-  storage_quota_mb integer,
+  favorite_color text,
   admin_note text,
   is_active boolean,
   created_at timestamptz,
@@ -605,10 +678,10 @@ begin
     p.parish_name,
     p.diocese_name,
     p.ministry_role,
+    p.avatar_url,
     p.bio,
     p.role,
-    p.default_aspect_ratio,
-    p.storage_quota_mb,
+    p.favorite_color,
     p.admin_note,
     p.is_active,
     p.created_at,
@@ -701,7 +774,7 @@ $$;
 revoke all on function public.admin_update_user_note(uuid, text) from public;
 grant execute on function public.admin_update_user_note(uuid, text) to authenticated;
 
--- Cấp / thu hồi quyền Quản trị viên (moderator) — TUYỆT ĐỐI KHÔNG cho cấp hoặc gỡ quyền admin qua ứng dụng để bảo vệ tài khoản Admin gốc
+-- Cấp / thay đổi quyền tài khoản (member / moderator / admin) — yêu cầu xác thực mật khẩu Admin ở tầng ứng dụng và không cho tự đổi quyền chính mình
 create or replace function public.admin_set_user_role(
   target_user_id uuid,
   next_role text
@@ -718,8 +791,8 @@ begin
     raise exception 'Forbidden: Admin privileges required' using errcode = '42501';
   end if;
 
-  if next_role not in ('member', 'moderator') then
-    raise exception 'Only member or moderator roles can be assigned from the dashboard' using errcode = '22023';
+  if next_role not in ('member', 'moderator', 'admin') then
+    raise exception 'Invalid target role' using errcode = '22023';
   end if;
 
   if target_user_id = auth.uid() then
@@ -729,9 +802,6 @@ begin
   select role into v_target_role from public.profiles where id = target_user_id;
   if v_target_role is null then
     raise exception 'User not found' using errcode = 'P0002';
-  end if;
-  if v_target_role = 'admin' then
-    raise exception 'Cannot modify an admin account role' using errcode = 'P0001';
   end if;
 
   update public.profiles
@@ -776,7 +846,7 @@ $$;
 revoke all on function public.admin_delete_user(uuid) from public;
 grant execute on function public.admin_delete_user(uuid) to authenticated;
 
--- Kiểm duyệt bài hát công khai (Admin và Quản trị viên moderator đều có quyền ẩn về riêng tư hoặc xóa bài hát vi phạm)
+-- Quản lý bài hát (Chỉ người tạo mới có quyền chỉnh riêng tư; Admin và Quản trị viên chỉ xem hoặc xóa bài hát vi phạm)
 create or replace function public.admin_moderate_song(
   target_song_id uuid,
   moderation_action text
@@ -798,17 +868,11 @@ begin
     raise exception 'Song not found' using errcode = 'P0002';
   end if;
 
-  if moderation_action = 'set_private' then
-    update public.songs set is_public = false where id = target_song_id;
-    return null;
-  elsif moderation_action = 'set_public' then
-    update public.songs set is_public = true where id = target_song_id;
-    return null;
-  elsif moderation_action = 'delete' then
+  if moderation_action = 'delete' then
     delete from public.songs where id = target_song_id;
     return v_pdf_url;
   else
-    raise exception 'Unsupported moderation action' using errcode = '22023';
+    raise exception 'Only delete action is allowed for song moderation' using errcode = '22023';
   end if;
 end;
 $$;

@@ -1,5 +1,10 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
+import { Suspense } from "react";
+
+import { UserThemeClientSync } from "@/components/user-theme-client-sync";
+import { getCurrentUser } from "@/lib/auth";
+import { buildAccentStyleText, DEFAULT_FAVORITE_COLOR } from "@/lib/theme-colors";
 import "./globals.css";
 
 const beVietnamPro = Be_Vietnam_Pro({
@@ -10,14 +15,32 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "Pptmass | Trình soạn Thánh lễ",
+  title: "pptmass | Trình soạn Thánh lễ",
   description: "Tạo bài trình chiếu Thánh lễ.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="vi" className={`${beVietnamPro.variable} h-full antialiased`}>
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <Suspense fallback={null}>
+          <UserThemeStyle />
+        </Suspense>
+        {children}
+      </body>
     </html>
+  );
+}
+
+async function UserThemeStyle() {
+  const user = await getCurrentUser();
+  const favoriteColor = user?.favoriteColor ?? DEFAULT_FAVORITE_COLOR;
+  const cssVariables = buildAccentStyleText(favoriteColor);
+
+  return (
+    <>
+      <style id="pptmass-user-accent">{`:root,:host{${cssVariables}}`}</style>
+      <UserThemeClientSync favoriteColor={favoriteColor} userId={user?.id ?? null} />
+    </>
   );
 }

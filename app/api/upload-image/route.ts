@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isObjectPathOwnedByUser } from "@/lib/account";
 import {
   buildDatedImageFileName,
   deleteFromBunnyStorage,
@@ -28,13 +29,15 @@ export async function POST(request: NextRequest) {
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return NextResponse.json({ error: "Vui lòng đăng nhập để lưu hình ảnh lên hệ thống." }, { status: 401 });
+      return NextResponse.json({ error: "Vui lòng đăng nhập để tải hình ảnh lên." }, { status: 401 });
     }
 
     const formData = await request.formData();
     const entry = formData.get("file");
     const rawSlideId = String(formData.get("slideId") ?? "").trim();
-    const scope = String(formData.get("scope") ?? "slide").trim() === "section" ? "section" : "slide";
+    const rawScope = String(formData.get("scope") ?? "slide").trim();
+    const scope: "slide" | "section" | "avatar" =
+      rawScope === "avatar" ? "avatar" : rawScope === "section" ? "section" : "slide";
 
     if (!(entry instanceof File)) {
       return NextResponse.json({ error: "Không tìm thấy tệp ảnh được gửi lên." }, { status: 400 });
@@ -42,7 +45,7 @@ export async function POST(request: NextRequest) {
 
     if (entry.type && !IMAGE_ALLOWED_MIME_TYPES.has(entry.type.toLowerCase())) {
       return NextResponse.json(
-        { error: "Chỉ hỗ trợ định dạng ảnh JPG, PNG, WebP, AVIF hoặc GIF." },
+        { error: "Chỉ hỗ trợ các định dạng ảnh phổ biến (JPG, PNG, WebP, GIF)." },
         { status: 400 },
       );
     }
@@ -51,28 +54,33 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Ảnh vượt quá dung lượng tối đa 15MB." }, { status: 400 });
     }
 
-    if (!SAFE_ID_RE.test(rawSlideId)) {
-      return NextResponse.json({ error: "Thiếu hoặc không hợp lệ mã định danh slide (slideId)." }, { status: 400 });
+    if (scope !== "avatar" && !SAFE_ID_RE.test(rawSlideId)) {
+      return NextResponse.json(
+        { error: "Thông tin bài trình chiếu không hợp lệ. Vui lòng tải lại trang rồi thử lại." },
+        { status: 400 },
+      );
     }
 
     const inputBuffer = Buffer.from(await entry.arrayBuffer());
     const compressed = await validateAndCompressImage(inputBuffer, {
-      maxBytes: IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
-      maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
-      maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
+      maxBytes: scope === "avatar" ? 250 * 1024 : IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
+      maxWidth: scope === "avatar" ? 512 : IMAGE_FULL_HD_MAX_WIDTH,
+      maxHeight: scope === "avatar" ? 512 : IMAGE_FULL_HD_MAX_HEIGHT,
       preserveTransparency: false,
       allowWebpFallback: false,
     });
 
-    // Chuẩn hóa tên tệp ảnh: ddmmyyyy-{id}.jpg
-    const fileName = buildDatedImageFileName(compressed.extension);
-
-    // Cấu trúc lưu trữ trên Bunny Storage (luôn nằm trong thư mục gốc `mass-images`):
+    // Cấu trúc lưu trữ trên Bunny Storage:
+    // - Ảnh đại diện: avatar/{userId}.jpg (ghi đè trực tiếp theo UUID người dùng, kèm ?v=timestamp để xóa cache CDN/trình duyệt)
     // - Slide Thánh lễ: mass-images/{userId}/{slideId}/{ten-anh}
     // - Section cá nhân: mass-images/{userId}/sections/{sectionId}/{ten-anh}
     const relativePath =
-      scope === "section" ? `${user.id}/sections/${rawSlideId}/${fileName}` : `${user.id}/${rawSlideId}/${fileName}`;
-    const objectPath = `${STORAGE_BUCKET}/${relativePath}`;
+      scope === "avatar"
+        ? `avatar/${user.id}.jpg`
+        : scope === "section"
+          ? `${user.id}/sections/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`
+          : `${user.id}/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`;
+    const objectPath = scope === "avatar" ? `avatar/${user.id}.jpg` : `${STORAGE_BUCKET}/${relativePath}`;
 
     if (isBunnyStorageConfigured()) {
       const uploaded = await uploadToBunnyStorage({
@@ -80,8 +88,10 @@ export async function POST(request: NextRequest) {
         objectPath,
         contentType: compressed.contentType,
       });
+      const publicUrl =
+        scope === "avatar" ? `${uploaded.publicUrl}?v=${Date.now()}` : uploaded.publicUrl;
       return NextResponse.json({
-        url: uploaded.publicUrl,
+        url: publicUrl,
         objectPath: uploaded.objectPath,
         storage: "bunny" as const,
         width: compressed.width,
@@ -93,18 +103,20 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Dự phòng sang Supabase Storage nếu chưa cấu hình BUNNY_* (bucket `mass-images` dùng đường dẫn con `{userId}/...`)
+    // Dự phòng sang Supabase Storage nếu chưa cấu hình BUNNY_* (bucket `mass-images`)
     const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET).upload(relativePath, compressed.buffer, {
       contentType: compressed.contentType,
       cacheControl: "3600",
-      upsert: false,
+      upsert: scope === "avatar",
     });
 
     if (!uploadError) {
       const { data: publicUrlData } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(relativePath);
       if (publicUrlData?.publicUrl) {
+        const publicUrl =
+          scope === "avatar" ? `${publicUrlData.publicUrl}?v=${Date.now()}` : publicUrlData.publicUrl;
         return NextResponse.json({
-          url: publicUrlData.publicUrl,
+          url: publicUrl,
           objectPath: relativePath,
           storage: "supabase" as const,
           width: compressed.width,
@@ -144,14 +156,12 @@ export async function DELETE(request: NextRequest) {
 
     const body = (await request.json().catch(() => null)) as { objectPaths?: unknown } | null;
     const rawPaths = Array.isArray(body?.objectPaths) ? body.objectPaths : [];
-    const ownerPrefix = `${STORAGE_BUCKET}/${user.id}/`;
 
     let deleted = 0;
     for (const item of rawPaths) {
       if (typeof item !== "string") continue;
       const trimmed = item.trim();
-      // Chỉ cho phép xóa tệp thuộc đúng thư mục `mass-images/{userId}/` của chính người dùng đang đăng nhập
-      if (!trimmed.startsWith(ownerPrefix) || trimmed.includes("..")) continue;
+      if (!isObjectPathOwnedByUser(trimmed, user.id)) continue;
       const ok = await deleteFromBunnyStorage(trimmed).catch(() => false);
       if (ok) deleted += 1;
     }
