@@ -193,16 +193,16 @@ export function SlideInspectorPanel({
           </label>
         )}
 
-        {/* 1. Tiêu đề / Tên mục (đồng bộ trực tiếp với tiêu đề trên slide) */}
+        {/* 1. Tiêu đề slide / Tên mục (đồng bộ trực tiếp với tiêu đề trên slide) */}
         <label className="block text-[11px] font-bold text-slate-500">
-          {section.kind === "image" ? "Tên mục" : "Tiêu đề mục"}
+          {section.kind === "image" ? "Tên mục" : "Tiêu đề slide"}
           <div className="mt-1 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 focus-within:border-violet-400 focus-within:bg-white">
             <Type className="size-3.5 shrink-0 text-violet-600" />
             <input
               value={section.title}
               disabled={readOnly}
               onChange={(event) => onChangeSection({ ...section, title: event.target.value })}
-              placeholder={section.kind === "image" ? "Nhập tên mục..." : "Nhập tiêu đề mục..."}
+              placeholder={section.kind === "image" ? "Nhập tên mục..." : "Nhập tiêu đề slide..."}
               className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
             />
           </div>

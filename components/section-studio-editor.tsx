@@ -109,7 +109,7 @@ function isDefaultTextSectionTitle(title: string): boolean {
   const trimmed = title.trim();
   return (
     !trimmed ||
-    trimmed === "TIÊU ĐỀ MỤC" ||
+    trimmed === "TIÊU ĐỀ SLIDE" ||
     trimmed === "NỘI DUNG MỚI" ||
     trimmed === "Mục văn bản mới"
   );
@@ -1111,89 +1111,10 @@ function SectionStudioEditorInner({
       : { showHeading: false, showBody: false };
   const hasDedicatedTitleSlide = firstSlideVis.showHeading && !firstSlideVis.showBody;
   const hasFirstSlideInlineTitle = firstSlideVis.showHeading && firstSlideVis.showBody;
-  const hasActiveSlideHeading = Boolean(activeEditableSlide && showHeadingOnActiveSlide && showBodyOnActiveSlide);
-
-  /** Thêm 1 Slide tiêu đề riêng và tự động sinh kèm 1 Slide nội dung tiếp nối ở cuối mục. */
-  function appendDedicatedTitleAndContinuationSlide() {
-    if (readOnly || section.kind === "image") return;
-
-    const isSingleUntouched =
-      editableSlides.length === 1 &&
-      editableSlides[0].showBody !== false &&
-      isUntouchedDefaultBody(editableSlides[0].body);
-
-    const inheritedHeading =
-      editableSlides.length === 0 || isSingleUntouched
-        ? (activeEditableSlide?.heading ?? section.title).trim() || "TIÊU ĐỀ MỤC"
-        : "TIÊU ĐỀ MỚI";
-
-    const sharedBg = activeBgImage
-      ? { ...activeBgImage }
-      : editableSlides[0]?.backgroundImage
-        ? { ...editableSlides[0].backgroundImage }
-        : undefined;
-
-    const titleSlide: EditableSlideItem = {
-      id: `${section.id}-title-${generateUuid().slice(0, 8)}`,
-      heading: inheritedHeading,
-      showHeading: true,
-      subheading: "Nhập tiêu đề phụ...",
-      showSubheading: false,
-      body: "",
-      showBody: false,
-      ...(sharedBg ? { backgroundImage: { ...sharedBg } } : {}),
-      flowWithPrev: false,
-    };
-
-    const continuationSlide: EditableSlideItem = {
-      id: `${section.id}-s-${generateUuid().slice(0, 8)}`,
-      heading: inheritedHeading,
-      showHeading: Boolean(section.style.showTitleOnEverySlide),
-      body: "",
-      showBody: true,
-      ...(sharedBg ? { backgroundImage: { ...sharedBg } } : {}),
-      flowWithPrev: false,
-    };
-
-    const replaceAll = editableSlides.length === 0 || isSingleUntouched;
-    const nextSlides = replaceAll ? [titleSlide, continuationSlide] : [...editableSlides, titleSlide, continuationSlide];
-    const targetIdx = replaceAll ? 0 : editableSlides.length;
-
-    commitSlides(nextSlides, replaceAll && section.kind === "text" ? { showTitle: true } : undefined);
-    setSlideSelection({ sectionId: section.id, ids: [titleSlide.id], anchorId: titleSlide.id });
-    setActiveSlideIdx(targetIdx);
-    setActiveTarget("title");
-    setIsEditingBody(false);
-  }
-
-  /** Bật/tắt dòng tiêu đề phía trên nội dung ngay tại slide đang chọn. */
-  function toggleActiveSlideHeading() {
+  /** Thêm vùng tiêu đề vào slide đang chọn mà không tạo slide mới. */
+  function addHeadingToActiveSlide() {
     if (readOnly || section.kind === "image" || editableSlides.length === 0 || !activeEditableSlide) return;
-
-    if (isActiveSlideTitleOnly) {
-      const nextSlides = editableSlides.map((item, idx) =>
-        idx === safeSlideIdx
-          ? { ...item, showHeading: true, showBody: true, flowWithPrev: false, joinSeparator: undefined }
-          : item,
-      );
-      commitSlides(nextSlides);
-      setActiveTarget("body");
-      return;
-    }
-
-    if (hasActiveSlideHeading) {
-      const nextSlides = editableSlides.map((item, idx) =>
-        idx === safeSlideIdx ? { ...item, showHeading: false, showBody: true } : item,
-      );
-      commitSlides(
-        nextSlides,
-        section.style.showTitleOnEverySlide
-          ? ({ style: { ...section.style, showTitleOnEverySlide: false } } as Partial<MassSection>)
-          : undefined,
-      );
-      setActiveTarget("body");
-      return;
-    }
+    if (showHeadingOnActiveSlide || !showBodyOnActiveSlide) return;
 
     const nextHeading = (activeEditableSlide.heading ?? section.title).trim() || "TIÊU ĐỀ MỚI";
     const nextSlides = editableSlides.map((item, idx) =>
@@ -1213,6 +1134,22 @@ function SectionStudioEditorInner({
       safeSlideIdx === 0 && section.kind === "text" ? ({ showTitle: true } as Partial<MassSection>) : undefined,
     );
     setActiveTarget("title");
+    setTimeout(() => headingInputRef.current?.focus(), 0);
+  }
+
+  function removeHeadingFromActiveSlide() {
+    if (readOnly || section.kind === "image" || editableSlides.length === 0 || !activeEditableSlide) return;
+    if (!showHeadingOnActiveSlide || !showBodyOnActiveSlide) return;
+
+    const nextSlides = editableSlides.map((item, idx) =>
+      idx === safeSlideIdx ? { ...item, heading: "", showHeading: false } : item,
+    );
+    commitSlides(
+      nextSlides,
+      safeSlideIdx === 0 && section.kind === "text" ? ({ showTitle: false } as Partial<MassSection>) : undefined,
+    );
+    setIsEditingTitle(false);
+    setActiveTarget("body");
   }
 
   function stageLocalImage(file: File): string | null {
@@ -1703,7 +1640,7 @@ function SectionStudioEditorInner({
         )}
       >
         <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-1 flex-col gap-3.5">
-          {/* Thanh trên cùng: Tiêu đề mục + chế độ Tiêu đề */}
+          {/* Thanh trên cùng: tiêu đề slide và chế độ tiêu đề */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             {headerSlot ? (
               <div className="min-w-0 flex-1">{headerSlot}</div>
@@ -1728,37 +1665,6 @@ function SectionStudioEditorInner({
               </div>
             )}
 
-            {section.kind !== "image" && !readOnly && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={appendDedicatedTitleAndContinuationSlide}
-                  title="Thêm 1 slide tiêu đề riêng và tự động sinh 1 slide nội dung tiếp nối ở cuối mục"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
-                >
-                  <Plus className="size-3" /> Thêm slide tiêu đề
-                </button>
-
-                <button
-                  type="button"
-                  disabled={editableSlides.length === 0}
-                  onClick={toggleActiveSlideHeading}
-                  title={
-                    isActiveSlideTitleOnly
-                      ? "Chuyển slide tiêu đề riêng này thành slide có cả tiêu đề và nội dung"
-                      : "Bật hoặc tắt dòng tiêu đề trên slide đang chọn"
-                  }
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:cursor-not-allowed disabled:opacity-40",
-                    hasActiveSlideHeading
-                      ? "border-violet-600 bg-violet-600 text-white shadow-2xs"
-                      : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
-                  )}
-                >
-                  <Type className="size-3" /> Tiêu đề ở slide này
-                </button>
-              </div>
-            )}
           </div>
 
           {/* Viewport chính: luôn hiển thị DUY NHẤT 1 slide lớn sắc nét */}
@@ -2108,7 +2014,7 @@ function SectionStudioEditorInner({
                     <ChevronRight className="size-4" />
                   </button>
                 )}
-              </div>
+                </div>
             )}
 
             {section.kind !== "image" && isBodyOverflowing && (
@@ -2168,6 +2074,25 @@ function SectionStudioEditorInner({
 
                 {!readOnly && (
                   <div className="flex items-center gap-1.5">
+                    {editableSlides.length > 0 && showBodyOnActiveSlide && (
+                      showHeadingOnActiveSlide ? (
+                        <button
+                          type="button"
+                          onClick={removeHeadingFromActiveSlide}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
+                        >
+                          <X aria-hidden="true" className="size-3" /> Xóa tiêu đề
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={addHeadingToActiveSlide}
+                          className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
+                        >
+                          <Plus aria-hidden="true" className="size-3" /> Thêm tiêu đề
+                        </button>
+                      )
+                    )}
                     {editableSlides.length > 0 && (
                       <button
                         type="button"

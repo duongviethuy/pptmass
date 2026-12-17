@@ -59,7 +59,7 @@ function createBlankTextSection(): MassSection {
   return {
     id,
     kind: "text",
-    title: "TIÊU ĐỀ MỤC",
+    title: "TIÊU ĐỀ SLIDE",
     content: "Bấm vào đây để nhập nội dung slide...",
     showTitle: true,
     showContent: true,
@@ -360,7 +360,7 @@ export default function SavedSectionStudio({
             <span className="flex size-9 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
               <Layers className="size-5" />
             </span>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Mẫu đã lưu</h1>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Slide đã lưu</h1>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
               <Lock className="size-3" /> Riêng tư
             </span>
@@ -407,7 +407,7 @@ export default function SavedSectionStudio({
             <input
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Tìm mẫu đã lưu..."
+              placeholder="Tìm slide đã lưu..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-800 outline-none focus:border-violet-400 focus:bg-white"
             />
           </div>
@@ -416,7 +416,7 @@ export default function SavedSectionStudio({
             {filteredSections.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-6 text-center text-xs text-slate-400">
                 {savedList.length === 0
-                  ? "Chưa có mẫu nào được lưu. Chọn loại mẫu rồi soạn nội dung và bấm Lưu mẫu."
+                  ? "Chưa có slide nào được lưu. Chọn loại slide, soạn nội dung rồi lưu để dùng lại."
                   : "Không tìm thấy mẫu phù hợp."}
               </div>
             ) : (

@@ -26,7 +26,7 @@ export default function AppHeader({ wide = false }: { wide?: boolean }) {
             className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl bg-violet-700 px-3 text-xs font-extrabold text-white shadow-sm shadow-violet-200/70 hover:bg-violet-800 sm:h-9 sm:px-3.5"
           >
             <Presentation className="size-3.5" />
-            <span className="hidden sm:inline">Soạn mới</span>
+            <span className="hidden sm:inline">Soạn mới slide</span>
           </Link>
           <Suspense fallback={<UserMenuSkeleton variant="card" />}>
             <UserMenu variant="card" />

@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 const NAV_ITEMS = [
   { href: "/", label: "Tổng quan", icon: House, exact: true },
   { href: "/slides", label: "Bài trình chiếu", icon: Presentation, exact: false },
-  { href: "/sections", label: "Mẫu đã lưu", icon: Layers3, exact: false },
+  { href: "/sections", label: "Slide đã lưu", icon: Layers3, exact: false },
   { href: "/songs", label: "Thư viện bài hát", icon: Music2, exact: false },
 ] as const;
 

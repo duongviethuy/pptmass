@@ -10,7 +10,7 @@ import { listSavedSections } from "@/lib/saved-sections";
 import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
-  title: "Mẫu đã lưu | Pptmass",
+  title: "Slide đã lưu | Pptmass",
   description: "Tạo và quản lý các mẫu slide để dùng lại trong Thánh lễ.",
 };
 

@@ -938,7 +938,7 @@ export default function MassEditor({
               href="/sections"
               className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
             >
-              <Layers3 className="size-3.5" /> Mẫu đã lưu
+              <Layers3 className="size-3.5" /> Slide đã lưu
             </Link>
             <Link
               href="/songs"
@@ -1209,11 +1209,11 @@ export default function MassEditor({
             )}
           </div>
 
-          {/* Thư viện Mẫu đã lưu cá nhân (tự co giãn theo chiều cao màn hình + có ô tìm kiếm) */}
+          {/* Thư viện slide đã lưu cá nhân (tự co giãn theo chiều cao màn hình + có ô tìm kiếm) */}
           <div className="mt-4 flex min-h-0 flex-1 flex-col border-t border-slate-100 pt-3.5">
             <div className="mb-2 flex shrink-0 items-center justify-between gap-2">
               <h3 className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                <Layers className="size-3.5 text-violet-600" /> Mẫu đã lưu (
+                <Layers className="size-3.5 text-violet-600" /> Slide đã lưu (
                 {savedSectionQuery.trim()
                   ? `${filteredSavedSections.length}/${savedSections.length}`
                   : savedSections.length}
@@ -1230,8 +1230,8 @@ export default function MassEditor({
                 <input
                   value={savedSectionQuery}
                   onChange={(event) => setSavedSectionQuery(event.target.value)}
-                  placeholder="Tìm mẫu đã lưu..."
-                  aria-label="Tìm mẫu đã lưu"
+                  placeholder="Tìm slide đã lưu..."
+                  aria-label="Tìm slide đã lưu"
                   className="w-full rounded-lg border border-slate-200 bg-slate-50/80 py-1.5 pr-7 pl-8 text-[11px] text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white"
                 />
                 {savedSectionQuery && (

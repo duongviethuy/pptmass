@@ -46,7 +46,7 @@ const workspaceLinks: WorkspaceLink[] = [
   },
   {
     href: "/sections",
-    title: "Mẫu đã lưu",
+    title: "Slide đã lưu",
     description: "Lưu các mục thường dùng để chèn nhanh vào Thánh lễ.",
     icon: Layers3,
     tone: "bg-teal-50 text-teal-700",
@@ -133,12 +133,12 @@ export default function Home() {
                   <span className="grid size-9 place-items-center rounded-xl bg-violet-100 text-violet-800"><Presentation aria-hidden="true" className="size-[18px]" /></span>
                 </div>
                 <ol className="mt-4 space-y-1">
-                  <WorkflowStep number="01" title="Sắp xếp nội dung" detail="Bài hát · lời nguyện · hình ảnh" />
-                  <WorkflowStep number="02" title="Soát từng trang" detail="Chỉnh chữ, nền và thứ tự slide" />
-                  <WorkflowStep number="03" title="Trình chiếu" detail="Màn hình hoặc PowerPoint" last />
+                  <WorkflowStep number="01" title="Thêm nội dung" detail="Bài hát · lời nguyện · văn bản · ảnh · mẫu" />
+                  <WorkflowStep number="02" title="Chỉnh sửa slide" detail="Sửa chữ, giao diện và sắp xếp thứ tự" />
+                  <WorkflowStep number="03" title="Hoàn tất bài trình chiếu" detail="Lưu bài · trình chiếu · xuất PowerPoint" last />
                 </ol>
                 <div className="mt-4 flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2.5 text-[11px] font-semibold text-violet-900">
-                  <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-700" /> Bạn luôn có thể xem lại trước khi lưu.
+                  <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-700" /> Có thể mở lại bài đã lưu để chỉnh sửa.
                 </div>
               </div>
             </div>
