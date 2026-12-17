@@ -26,6 +26,31 @@ export function buildLibraryImageUrl(id: string): string {
   return `/api/images/${id}`;
 }
 
+/** Tạo đường dẫn ổn định nội bộ cho ảnh đại diện (`/api/images/avatar/<userId>`). */
+export function buildAvatarProxyUrl(userId: string, version?: number | string): string {
+  const base = `/api/images/avatar/${userId}`;
+  return version !== undefined && String(version).trim() ? `${base}?v=${encodeURIComponent(String(version).trim())}` : base;
+}
+
+const LEGACY_R2_AVATAR_RE = /\/users\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/avatar\.[a-z0-9]+(?:\?v=([0-9]+))?$/i;
+
+/**
+ * Chuẩn hóa URL ảnh đại diện để luôn hiển thị ổn định trên mọi tên miền kể cả khi tắt Public Access trên R2:
+ * - Nếu là URL R2 cũ (`.../users/<userId>/avatar.jpg?v=...`) -> tự đổi sang `/api/images/avatar/<userId>?v=...`.
+ * - Các URL khác (Google OAuth, `/api/images/avatar/...`, rỗng) giữ nguyên.
+ */
+export function normalizeAvatarDisplayUrl(rawUrl?: string | null): string {
+  const trimmed = rawUrl?.trim() ?? "";
+  if (!trimmed) return "";
+  if (trimmed.startsWith("/api/images/avatar/")) return trimmed;
+
+  const match = LEGACY_R2_AVATAR_RE.exec(trimmed);
+  if (match) {
+    return buildAvatarProxyUrl(match[1], match[2]);
+  }
+  return trimmed;
+}
+
 /**
  * Trích xuất UUID ảnh từ đường dẫn `/api/images/<id>` (dạng tương đối hoặc đầy đủ kèm origin).
  * Trả về `null` nếu không phải URL ảnh nội bộ.

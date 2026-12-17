@@ -1,6 +1,7 @@
 import { getCurrentUser, getUserRole, resolveProfileDisplayNames, type UserRole } from "@/lib/auth";
 import { isR2StorageConfigured, listR2FilesRecursive } from "@/lib/r2-storage";
 import { formatDateTimeVi } from "@/lib/format";
+import { normalizeAvatarDisplayUrl } from "@/lib/library-images";
 import type { Prayer } from "@/lib/pptmass-types";
 import { listPrayers } from "@/lib/prayers";
 import { isSupabaseAdminKeyConfigured } from "@/lib/supabase/admin";
@@ -309,7 +310,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       parishName: row.parish_name ?? "",
       dioceseName: row.diocese_name ?? "",
       ministryRole: row.ministry_role ?? "",
-      avatarUrl: row.avatar_url ?? "",
+      avatarUrl: normalizeAvatarDisplayUrl(row.avatar_url),
       bio: row.bio ?? "",
       role,
       favoriteColor: normalizeFavoriteColor(row.favorite_color),

@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isObjectPathOwnedByUser } from "@/lib/account";
 import { isModeratorOrAdmin } from "@/lib/auth";
 import {
+  buildAvatarProxyUrl,
   buildLibraryImageUrl,
   normalizeImageVisibility,
   sanitizeImageDisplayName,
@@ -24,6 +25,8 @@ import {
   validateAndCompressImage,
 } from "@/lib/image-processor";
 import { createClient } from "@/lib/supabase/server";
+
+export const maxDuration = 60;
 
 const STORAGE_BUCKET = "mass-images";
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
@@ -114,7 +117,7 @@ export async function POST(request: NextRequest) {
       let imageId: string | undefined;
       let displayName: string | undefined;
       let resolvedUrl =
-        scope === "avatar" ? `${uploaded.publicUrl}?v=${Date.now()}` : uploaded.publicUrl;
+        scope === "avatar" ? buildAvatarProxyUrl(user.id, Date.now()) : uploaded.publicUrl;
 
       if (scope !== "avatar") {
         const fallbackFileName = objectPath.split("/").pop() ?? "Hinh-anh.jpg";
@@ -184,8 +187,16 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    const missingR2Vars = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME"].filter(
+      (name) => !process.env[name]?.trim(),
+    );
+    const hint =
+      missingR2Vars.length > 0
+        ? ` Máy chủ thiếu biến môi trường: ${missingR2Vars.join(", ")}.`
+        : "";
+
     return NextResponse.json(
-      { error: "Dịch vụ lưu trữ ảnh chưa sẵn sàng. Vui lòng thử lại sau." },
+      { error: `Dịch vụ lưu trữ ảnh chưa sẵn sàng.${hint}` },
       { status: 500 },
     );
   } catch (error) {

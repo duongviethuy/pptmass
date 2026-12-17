@@ -1,10 +1,18 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { resolveOriginFromHeaders } from "@/lib/server-actions";
 import { createClient } from "@/lib/supabase/server";
 
-/** Nhận mã xác nhận email từ Supabase và đổi thành session. */
+/** Nhận mã xác nhận email từ Supabase và đổi thành session (hỗ trợ chạy sau Reverse Proxy / Nginx / Cloudflare). */
 export async function GET(request: NextRequest) {
-  const { searchParams, origin } = request.nextUrl;
+  const { searchParams } = request.nextUrl;
+  const origin = resolveOriginFromHeaders({
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+    host: request.headers.get("host"),
+    siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
+    fallbackOrigin: request.nextUrl.origin,
+  });
   const code = searchParams.get("code");
   const next = searchParams.get("next");
   const safeNext = next?.startsWith("/") && !next.startsWith("//") ? next : "/";

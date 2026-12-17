@@ -26,12 +26,12 @@ export type R2StorageFileItem = {
 
 /**
  * Đọc cấu hình Cloudflare R2 từ biến môi trường server-side.
- * Trả về `null` nếu chưa cấu hình đủ 5 biến bắt buộc:
+ * Chỉ bắt buộc 4 biến cốt lõi:
  * - R2_ACCOUNT_ID
  * - R2_ACCESS_KEY_ID
  * - R2_SECRET_ACCESS_KEY
  * - R2_BUCKET_NAME
- * - R2_PUBLIC_BASE_URL
+ * Biến `R2_PUBLIC_BASE_URL` là tùy chọn (dùng tương thích URL cũ; các tệp mới đi qua cổng proxy + Presigned URL).
  */
 export function getR2StorageConfig(env: NodeJS.ProcessEnv = process.env): R2StorageConfig | null {
   const accountId = env.R2_ACCOUNT_ID?.trim() ?? "";
@@ -40,20 +40,27 @@ export function getR2StorageConfig(env: NodeJS.ProcessEnv = process.env): R2Stor
   const bucketName = env.R2_BUCKET_NAME?.trim() ?? "";
   const rawPublicBase = env.R2_PUBLIC_BASE_URL?.trim() ?? "";
 
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucketName || !rawPublicBase) {
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucketName) {
     return null;
   }
 
-  const normalizedPublic = /^https?:\/\//i.test(rawPublicBase) ? rawPublicBase : `https://${rawPublicBase}`;
-  const cleanAccountId = accountId.replace(/^https?:\/\//i, "").replace(/\.r2\.cloudflarestorage\.com.*$/i, "").replace(/^\/+|\/+$/g, "");
+  const cleanAccountId = accountId
+    .replace(/^https?:\/\//i, "")
+    .replace(/\.r2\.cloudflarestorage\.com.*$/i, "")
+    .replace(/^\/+|\/+$/g, "");
+  const cleanBucket = bucketName.replace(/^\/+|\/+$/g, "");
+  const endpointHost = `${cleanAccountId}.r2.cloudflarestorage.com`;
+  const normalizedPublic = rawPublicBase
+    ? (/^https?:\/\//i.test(rawPublicBase) ? rawPublicBase : `https://${rawPublicBase}`).replace(/\/+$/, "")
+    : `https://${endpointHost}/${encodeRfc3986(cleanBucket)}`;
 
   return {
     accountId: cleanAccountId,
     accessKeyId,
     secretAccessKey,
-    bucketName: bucketName.replace(/^\/+|\/+$/g, ""),
-    publicBaseUrl: normalizedPublic.replace(/\/+$/, ""),
-    endpointHost: `${cleanAccountId}.r2.cloudflarestorage.com`,
+    bucketName: cleanBucket,
+    publicBaseUrl: normalizedPublic,
+    endpointHost,
   };
 }
 
@@ -443,28 +450,53 @@ export async function deleteDirectoryFromR2Storage(dirPath: string): Promise<boo
   return results.every(Boolean);
 }
 
-/** Trích xuất `objectPath` nội bộ trên R2 từ URL công khai (chỉ chấp nhận đúng domain `R2_PUBLIC_BASE_URL`). */
+/**
+ * Trích xuất `objectPath` nội bộ trên R2 từ URL công khai (`R2_PUBLIC_BASE_URL`),
+ * URL S3 endpoint (`https://<accountId>.r2.cloudflarestorage.com/<bucket>/...`),
+ * hoặc URL cũ `https://pub-*.r2.dev/users/...`.
+ */
 export function extractR2ObjectPathFromUrl(publicUrl: string, env: NodeJS.ProcessEnv = process.env): string | null {
   const config = getR2StorageConfig(env);
-  if (!config) return null;
-
   const trimmed = publicUrl.trim();
-  const expectedPrefix = `${config.publicBaseUrl}/`;
-  if (!trimmed.startsWith(expectedPrefix)) return null;
+  if (!trimmed) return null;
 
-  const rawPath = trimmed.slice(expectedPrefix.length).split(/[?#]/)[0] ?? "";
-  const segments = rawPath
-    .split("/")
-    .map((segment) => {
-      try {
-        return decodeURIComponent(segment).trim();
-      } catch {
-        return segment.trim();
-      }
-    })
-    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+  const parseRelativePath = (rawPath: string): string | null => {
+    const clean = rawPath.split(/[?#]/)[0] ?? "";
+    const segments = clean
+      .split("/")
+      .map((segment) => {
+        try {
+          return decodeURIComponent(segment).trim();
+        } catch {
+          return segment.trim();
+        }
+      })
+      .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+    return segments.length > 0 ? segments.join("/") : null;
+  };
 
-  return segments.length > 0 ? segments.join("/") : null;
+  if (config) {
+    const expectedPrefix = `${config.publicBaseUrl}/`;
+    if (trimmed.startsWith(expectedPrefix)) {
+      return parseRelativePath(trimmed.slice(expectedPrefix.length));
+    }
+    const s3Prefix = `https://${config.endpointHost}/${encodeRfc3986(config.bucketName)}/`;
+    if (trimmed.startsWith(s3Prefix)) {
+      return parseRelativePath(trimmed.slice(s3Prefix.length));
+    }
+  }
+
+  // Hỗ trợ tách objectPath từ URL `pub-*.r2.dev` cũ ngay cả khi server deploy không còn cài `R2_PUBLIC_BASE_URL`
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" && /^pub-[a-z0-9]+\.r2\.dev$/i.test(parsed.hostname)) {
+      return parseRelativePath(parsed.pathname.replace(/^\/+/, ""));
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
 }
 
 /** Kiểm tra một đường dẫn tệp đã tồn tại trên Cloudflare R2 hay chưa (HTTP HEAD). */

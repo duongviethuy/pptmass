@@ -12,6 +12,8 @@ import { createR2PresignedGetUrl, deleteFromR2Storage } from "@/lib/r2-storage";
 import { isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
+export const maxDuration = 30;
+
 type LibraryImageRow = {
   id: string;
   owner_id: string;

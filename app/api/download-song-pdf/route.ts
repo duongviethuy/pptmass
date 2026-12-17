@@ -13,6 +13,8 @@ import { fetchStoredAsset, isAllowedStoredAssetUrl } from "@/lib/safe-stored-ass
 import { buildAttachmentHeaders } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
+export const maxDuration = 60;
+
 /**
  * Proxy PDF bài hát công khai hoặc của chủ sở hữu từ Cloudflare R2 (có chữ ký AWS SigV4, hoạt động cả khi tắt Public Access).
  * - Mặc định trả về header `attachment` để tải về máy.

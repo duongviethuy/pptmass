@@ -57,9 +57,15 @@ const profileSchema = z.object({
     .string()
     .trim()
     .max(1000, { error: "Đường dẫn ảnh đại diện quá dài." })
-    .refine((val) => val === "" || /^https?:\/\/\S+$/i.test(val), {
-      error: "Đường dẫn ảnh đại diện không hợp lệ.",
-    })
+    .refine(
+      (val) =>
+        val === "" ||
+        /^https?:\/\/\S+$/i.test(val) ||
+        /^\/api\/images\/avatar\/[0-9a-f-]{36}(?:\?v=\d+)?$/i.test(val),
+      {
+        error: "Đường dẫn ảnh đại diện không hợp lệ.",
+      },
+    )
     .optional(),
   favoriteColor: z
     .string()

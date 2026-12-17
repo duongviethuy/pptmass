@@ -5,6 +5,8 @@ import { generateMassPptxBuffer } from "@/lib/export-pptx";
 import { hydrateExportPptxPayload, type ExportPptxRequestPayload } from "@/lib/payload-normalizer";
 import { buildAttachmentHeaders } from "@/lib/supabase/errors";
 
+export const maxDuration = 60;
+
 const MAX_SECTIONS = 120;
 const MAX_REQUEST_BYTES = 50 * 1024 * 1024;
 const ALLOWED_SECTION_KINDS = new Set(["image", "text", "song", "prayer"]);

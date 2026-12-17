@@ -12,6 +12,8 @@ import {
 } from "@/lib/r2-storage";
 import { MAX_PDF_UPLOAD_BYTES, compressPdfForStorage } from "@/lib/pdf-processor";
 
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   try {
     const user = await getCurrentUser();

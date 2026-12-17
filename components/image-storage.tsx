@@ -149,7 +149,12 @@ export default function ImageStorage() {
       formData.set("displayName", file.name);
       const response = await fetch("/api/upload-image", { method: "POST", body: formData });
       const payload = (await response.json().catch(() => null)) as { error?: string } | null;
-      if (!response.ok) throw new Error(payload?.error ?? "Không thể tải ảnh lên.");
+      if (!response.ok) {
+        if (response.status === 413) {
+          throw new Error("Ảnh vượt quá giới hạn dung lượng của máy chủ. Vui lòng chọn ảnh nhẹ hơn.");
+        }
+        throw new Error(payload?.error ?? `Không thể tải ảnh lên (HTTP ${response.status}).`);
+      }
       setNotice(
         canUploadPublic && uploadVisibility === "public"
           ? "Đã thêm ảnh công khai vào kho dùng chung."

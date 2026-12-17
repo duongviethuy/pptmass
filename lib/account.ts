@@ -7,6 +7,7 @@ import {
   listR2FilesRecursive,
 } from "@/lib/r2-storage";
 import { formatDateTimeVi } from "@/lib/format";
+import { normalizeAvatarDisplayUrl } from "@/lib/library-images";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections } from "@/lib/section-media";
 import { DEFAULT_SLIDE_PADDING, normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
@@ -359,7 +360,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       parishName: profileRow?.parish_name ?? readStringMeta(meta, ["parish_name"]),
       dioceseName: profileRow?.diocese_name ?? "",
       ministryRole: profileRow?.ministry_role ?? readStringMeta(meta, ["role_title"]),
-      avatarUrl: resolvedAvatarUrl,
+      avatarUrl: normalizeAvatarDisplayUrl(resolvedAvatarUrl),
       bio: profileRow?.bio ?? "",
       favoriteColor: normalizeFavoriteColor(
         cookieColor ?? profileRow?.favorite_color ?? readStringMeta(meta, ["favorite_color"]),

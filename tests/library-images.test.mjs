@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  buildAvatarProxyUrl,
   buildLibraryImageUrl,
   extractLibraryImageIdFromUrl,
+  normalizeAvatarDisplayUrl,
   normalizeImageVisibility,
   sanitizeImageDisplayName,
 } from "../lib/library-images.ts";
-import { buildR2PresignedGetUrl } from "../lib/r2-storage.ts";
+import { buildR2PresignedGetUrl, getR2StorageConfig } from "../lib/r2-storage.ts";
 
 test("normalizeImageVisibility chỉ chấp nhận public, còn lại ép về private", () => {
   assert.equal(normalizeImageVisibility("public"), "public");
@@ -54,4 +56,26 @@ test("buildR2PresignedGetUrl tạo URL ký AWS SigV4 có X-Amz-Signature và th�
   assert.equal(parsed.searchParams.get("X-Amz-Expires"), "300");
   assert.equal(parsed.searchParams.get("X-Amz-SignedHeaders"), "host");
   assert.match(parsed.searchParams.get("X-Amz-Signature") ?? "", /^[0-9a-f]{64}$/);
+});
+
+test("getR2StorageConfig hoạt động chỉ với 4 biến cốt lõi (không bắt buộc R2_PUBLIC_BASE_URL)", () => {
+  const cfg = getR2StorageConfig({
+    R2_ACCOUNT_ID: "acc123",
+    R2_ACCESS_KEY_ID: "AKIA_TEST",
+    R2_SECRET_ACCESS_KEY: "SECRET_TEST",
+    R2_BUCKET_NAME: "pptmass",
+  });
+  assert.ok(cfg);
+  assert.equal(cfg.bucketName, "pptmass");
+  assert.equal(cfg.publicBaseUrl, "https://acc123.r2.cloudflarestorage.com/pptmass");
+});
+
+test("normalizeAvatarDisplayUrl tự chuyển URL R2 cũ sang cổng proxy /api/images/avatar/<userId>", () => {
+  const uid = "550e8400-e29b-41d4-a716-446655440000";
+  assert.equal(
+    normalizeAvatarDisplayUrl(`https://pub-60631db8f58d4d4babfb5642f4571a83.r2.dev/users/${uid}/avatar.jpg?v=12345`),
+    buildAvatarProxyUrl(uid, "12345"),
+  );
+  assert.equal(normalizeAvatarDisplayUrl(`/api/images/avatar/${uid}?v=99`), `/api/images/avatar/${uid}?v=99`);
+  assert.equal(normalizeAvatarDisplayUrl("https://lh3.googleusercontent.com/a/photo"), "https://lh3.googleusercontent.com/a/photo");
 });

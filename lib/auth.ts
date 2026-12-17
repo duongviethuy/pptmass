@@ -2,6 +2,7 @@ import { cacheTag } from "next/cache";
 import { cookies } from "next/headers";
 
 import { isValidUuid } from "@/lib/format";
+import { normalizeAvatarDisplayUrl } from "@/lib/library-images";
 import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { DEFAULT_SLIDE_PADDING, normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
 import { isMissingTableError } from "@/lib/supabase/errors";
@@ -79,12 +80,13 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     typeof row?.display_name === "string" && row.display_name.trim().length > 0
       ? row.display_name.trim()
       : metaName;
-  const avatarUrl =
+  const rawAvatarUrl =
     row && "avatar_url" in row
       ? typeof row.avatar_url === "string" && row.avatar_url.trim().length > 0
         ? row.avatar_url.trim()
         : undefined
       : metaAvatar;
+  const avatarUrl = rawAvatarUrl ? normalizeAvatarDisplayUrl(rawAvatarUrl) || undefined : undefined;
   const dbColor =
     typeof row?.favorite_color === "string" && row.favorite_color.trim().length > 0
       ? row.favorite_color.trim()

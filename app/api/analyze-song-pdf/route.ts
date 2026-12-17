@@ -12,6 +12,8 @@ import {
 } from "@/lib/r2-storage";
 import { fetchStoredAsset } from "@/lib/safe-stored-asset";
 
+export const maxDuration = 60;
+
 /**
  * POST /api/analyze-song-pdf — nhận tệp PDF bản nhạc (mới chọn cục bộ hoặc URL PDF đã lưu trên R2),
  * render ảnh các trang đầu bằng MuPDF và gửi sang Cloudflare Workers AI Vision để trích xuất
