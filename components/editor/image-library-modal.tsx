@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, FolderOpen, Image as ImageIcon, Loader2, RefreshCw, Search, X } from "lucide-react";
+import { Check, FolderOpen, Globe, Image as ImageIcon, Loader2, Lock, RefreshCw, Search, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import type { UserLibraryImageItem } from "@/app/api/account/images/route";
@@ -20,6 +20,7 @@ export function ImageLibraryModal({
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [visibilityFilter, setVisibilityFilter] = useState<"all" | "private" | "public">("all");
   const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
@@ -61,11 +62,15 @@ export function ImageLibraryModal({
 
   const filtered = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase("vi-VN");
-    if (!keyword) return images;
-    return images.filter((item) =>
-      [item.fileName, item.lastChangedLabel].join(" ").toLocaleLowerCase("vi-VN").includes(keyword),
-    );
-  }, [images, query]);
+    return images.filter((item) => {
+      if (visibilityFilter !== "all" && item.visibility !== visibilityFilter) return false;
+      if (!keyword) return true;
+      return [item.displayName, item.fileName, item.lastChangedLabel]
+        .join(" ")
+        .toLocaleLowerCase("vi-VN")
+        .includes(keyword);
+    });
+  }, [images, query, visibilityFilter]);
 
   return (
     <div
@@ -114,7 +119,7 @@ export function ImageLibraryModal({
           </div>
         </div>
 
-        <div className="border-b border-slate-100 bg-slate-50/70 px-5 py-3">
+        <div className="space-y-2.5 border-b border-slate-100 bg-slate-50/70 px-5 py-3">
           <div className="relative">
             <Search className="absolute top-2.5 left-3 size-3.5 text-slate-400" />
             <input
@@ -123,6 +128,31 @@ export function ImageLibraryModal({
               placeholder="Tìm theo tên ảnh..."
               className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pr-3 pl-8 text-xs outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
             />
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "all", label: "Tất cả" },
+                { id: "private", label: "Riêng tư" },
+                { id: "public", label: "Công khai" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setVisibilityFilter(tab.id)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition",
+                  visibilityFilter === tab.id
+                    ? "border-violet-200 bg-violet-50 text-violet-700"
+                    : "border-slate-200 bg-white text-slate-600 hover:border-slate-300",
+                )}
+              >
+                {tab.id === "private" && <Lock className="size-3" />}
+                {tab.id === "public" && <Globe className="size-3" />}
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
@@ -173,10 +203,19 @@ export function ImageLibraryModal({
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
                         src={item.publicUrl}
-                        alt={item.fileName}
+                        alt={item.displayName}
                         loading="lazy"
                         className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]"
                       />
+                      <span
+                        className={cn(
+                          "absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[9px] font-bold text-white backdrop-blur-xs",
+                          item.visibility === "public" ? "bg-violet-600/90" : "bg-slate-900/75",
+                        )}
+                      >
+                        {item.visibility === "public" ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
+                        {item.visibility === "public" ? "Công khai" : "Riêng tư"}
+                      </span>
                       {isSelected && (
                         <span className="absolute top-2 right-2 flex size-6 items-center justify-center rounded-full bg-violet-600 text-white shadow-sm">
                           <Check className="size-3.5" />
@@ -189,8 +228,8 @@ export function ImageLibraryModal({
                       )}
                     </div>
                     <div className="p-2.5">
-                      <p className="truncate text-[11px] font-bold text-slate-800" title={item.fileName}>
-                        {item.fileName}
+                      <p className="truncate text-[11px] font-bold text-slate-800" title={item.displayName}>
+                        {item.displayName}
                       </p>
                       {item.lastChangedLabel && (
                         <p className="mt-0.5 text-[10px] text-slate-400">{item.lastChangedLabel}</p>

@@ -7,7 +7,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { formatDateTimeVi } from "@/lib/format";
 import { normalizeSongPayload } from "@/lib/payload-normalizer";
 import type { Song, SongPart } from "@/lib/pptmass-types";
-import { deleteSongPdfFromBunny } from "@/lib/server-actions";
+import { deleteSongPdfFromR2 } from "@/lib/server-actions";
 import { mapSongRow, type SongRow } from "@/lib/songs";
 import { extractZodFieldErrors, isSchemaMismatchError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
@@ -128,7 +128,7 @@ export async function createSong(input: CreateSongInput): Promise<CreateSongResu
 
 /**
  * Cập nhật bài hát của người dùng hiện tại.
- * Nếu tệp PDF bị thay đổi hoặc bị gỡ bỏ -> tự động xóa tệp PDF cũ trên Bunny Storage sau khi cập nhật DB thành công.
+ * Nếu tệp PDF bị thay đổi hoặc bị gỡ bỏ -> tự động xóa tệp PDF cũ trên Cloudflare R2 sau khi cập nhật DB thành công.
  */
 export async function updateSong(input: UpdateSongInput): Promise<CreateSongResult> {
   const songId = input.id?.trim() ?? "";
@@ -194,9 +194,9 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
     return { status: "error", message: "Không thể cập nhật bài hát. Vui lòng thử lại." };
   }
 
-  // Nếu tệp PDF bị thay bằng tệp mới hoặc bị gỡ bỏ -> xóa tệp PDF cũ trên Bunny Storage
+  // Nếu tệp PDF bị thay bằng tệp mới hoặc bị gỡ bỏ -> xóa tệp PDF cũ trên Cloudflare R2
   const oldPdfDeleted =
-    Boolean(previousPdfUrl && previousPdfUrl !== nextPdfUrl) && (await deleteSongPdfFromBunny(previousPdfUrl));
+    Boolean(previousPdfUrl && previousPdfUrl !== nextPdfUrl) && (await deleteSongPdfFromR2(previousPdfUrl));
 
   revalidatePath("/", "layout");
 
@@ -212,7 +212,7 @@ export async function updateSong(input: UpdateSongInput): Promise<CreateSongResu
 }
 
 /**
- * Xóa bài hát thuộc quyền sở hữu của người dùng hiện tại và tự động dọn tệp PDF đã lưu trên Bunny Storage (nếu có).
+ * Xóa bài hát thuộc quyền sở hữu của người dùng hiện tại và tự động dọn tệp PDF đã lưu trên Cloudflare R2 (nếu có).
  */
 export async function deleteSong(songId: string): Promise<DeleteSongResult> {
   const trimmedId = songId.trim();
@@ -248,7 +248,7 @@ export async function deleteSong(songId: string): Promise<DeleteSongResult> {
     return { status: "error", message: "Không thể xóa bài hát. Vui lòng thử lại." };
   }
 
-  const pdfDeleted = await deleteSongPdfFromBunny((existing as { pdf_url?: string | null }).pdf_url);
+  const pdfDeleted = await deleteSongPdfFromR2((existing as { pdf_url?: string | null }).pdf_url);
 
   revalidatePath("/", "layout");
   return { status: "deleted", id: trimmedId, pdfDeleted };

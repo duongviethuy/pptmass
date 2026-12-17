@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 const { fetchStoredAsset, isAllowedStoredAssetUrl } = await import("../lib/safe-stored-asset.ts");
 const originalFetch = globalThis.fetch;
 const config = {
-  bunnyCdnBaseUrl: "https://cdn.example.test/pptmass",
+  r2PublicBaseUrl: "https://cdn.example.test/pptmass",
   supabaseUrl: "https://project.example.test",
 };
 

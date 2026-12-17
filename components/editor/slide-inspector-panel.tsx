@@ -433,32 +433,15 @@ export function SlideInspectorPanel({
                 </span>
                 <span className="text-[10px] text-slate-400">{activeSlideImages?.length ?? 0} ảnh</span>
               </div>
-              {activeSlideImages && activeSlideImages.length > 0 && (
-                <p className="mb-2 text-[10px] leading-relaxed text-slate-500">
-                  Kéo ảnh trực tiếp trên slide để di chuyển; kéo nút ở góc ảnh để đổi kích thước.
-                </p>
-              )}
               {activeSlideImages && activeSlideImages.length > 0 ? (
                 <div className="space-y-2">
                   {activeSlideImages.map((image, index) => (
                     <div key={image.id} className="flex items-center gap-2 rounded-lg bg-white p-1.5">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img src={image.url} alt={image.caption ?? `Ảnh ${index + 1}`} className="size-9 rounded-md object-cover" />
-                      <select
-                        value={image.fit ?? "cover"}
-                        disabled={readOnly}
-                        onChange={(event) =>
-                          updateActiveSlideImages(
-                            activeSlideImages.map((item) =>
-                              item.id === image.id ? { ...item, fit: event.target.value as ImageFitMode } : item,
-                            ),
-                          )
-                        }
-                        className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700"
-                      >
-                        <option value="cover">Phủ kín khung</option>
-                        <option value="contain">Vừa khung</option>
-                      </select>
+                      <img src={image.url} alt={image.caption ?? `Ảnh ${index + 1}`} className="size-9 shrink-0 rounded-md object-cover" />
+                      <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-slate-700">
+                        {image.caption?.trim() || `Ảnh ${index + 1}`}
+                      </span>
                       <button
                         type="button"
                         disabled={readOnly}
@@ -473,7 +456,7 @@ export function SlideInspectorPanel({
                 </div>
               ) : (
                 <p className="text-[10px] leading-relaxed text-slate-500">
-                  Chèn ảnh vào slide hiện tại; ảnh này nằm cùng nội dung chữ và vẫn được tính là một slide.
+                  Kéo thả, dán ảnh (Ctrl+V) trực tiếp vào slide hoặc chọn từ máy / kho ảnh.
                 </p>
               )}
               {!readOnly && (

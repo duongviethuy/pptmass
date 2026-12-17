@@ -261,7 +261,7 @@ async function assembleJpegsToPdf(
 }
 
 /**
- * Xác thực & nén PDF tờ nhạc tối ưu cho lưu trữ trên Bunny Storage:
+ * Xác thực & nén PDF tờ nhạc tối ưu cho lưu trữ trên Cloudflare R2:
  * 1) Kiểm tra toàn diện PDF có khả dụng không (`validatePdfBuffer`).
  * 2) Nếu PDF gốc (hoặc sau nén không mất dữ liệu `useObjectStreams`) đã <= 200 KB/trang -> giữ nguyên nét vector!
  * 3) Nếu vượt 200 KB/trang -> render ở chuẩn 300 PPI (tối đa A4 2480 × 3508 px) bằng MuPDF WASM,
@@ -416,5 +416,334 @@ export async function compressPdfForStorage(input: Buffer | Uint8Array): Promise
     appliedPpi: bestResult?.ppi ?? PDF_TARGET_PPI,
     appliedQuality: bestResult?.quality,
     withinBudget: finalBuf.byteLength <= maxBudgetBytes,
+  };
+}
+
+const VNI_LOOKUP: Record<string, string> = {
+  // 3 ký tự (nguyên âm có mũ/móc + dấu)
+  aâù: "ấ", aâø: "ầ", aâû: "ẩ", aâõ: "ẫ", aâï: "ậ",
+  AÂÙ: "Ấ", AÂØ: "Ầ", AÂÛ: "Ẩ", AÂÕ: "Ẫ", AÂÏ: "Ậ",
+  aêù: "ắ", aêø: "ằ", aêû: "ẳ", aêõ: "ẵ", aêï: "ặ",
+  AÊÙ: "Ắ", AÊØ: "Ằ", AÊÛ: "Ẳ", AÊÕ: "Ẵ", AÊÏ: "Ặ",
+  eâù: "ế", eâø: "ề", eâû: "ể", eâõ: "ễ", eâï: "ệ",
+  EÂÙ: "Ế", EÂØ: "Ề", EÂÛ: "Ể", EÂÕ: "Ễ", EÂÏ: "Ệ",
+  oâù: "ố", oâø: "ồ", oâû: "ổ", oâõ: "ỗ", oâï: "ộ",
+  OÂÙ: "Ố", OÂØ: "Ồ", OÂÛ: "Ổ", OÂÕ: "Ỗ", OÂÏ: "Ộ",
+  // 2 ký tự
+  aá: "ấ", aà: "ầ", aå: "ẩ", aã: "ẫ", aä: "ậ",
+  AÁ: "Ấ", AÀ: "Ầ", AÅ: "Ẩ", AÃ: "Ẫ", AÄ: "Ậ",
+  aé: "ắ", aè: "ằ", aü: "ẳ", aë: "ặ", aâ: "â", aê: "ă",
+  AÉ: "Ắ", AÈ: "Ằ", AÜ: "Ẳ", AË: "Ặ", AÂ: "Â", AÊ: "Ă",
+  aù: "á", aø: "à", aû: "ả", aõ: "ã", aï: "ạ",
+  AÙ: "Á", AØ: "À", AÛ: "Ả", AÕ: "Ã", AÏ: "Ạ",
+  eá: "ế", eà: "ề", eå: "ể", eã: "ễ", eä: "ệ", eâ: "ê",
+  EÁ: "Ế", EÀ: "Ề", EÅ: "Ể", EÃ: "Ễ", EÄ: "Ệ", EÂ: "Ê",
+  eù: "é", eø: "è", eû: "ẻ", eõ: "ẽ", eï: "ẹ",
+  EÙ: "É", EØ: "È", EÛ: "Ẻ", EÕ: "Ẽ", EÏ: "Ẹ",
+  oá: "ố", oà: "ồ", oå: "ổ", oã: "ỗ", oä: "ộ", oâ: "ô",
+  OÁ: "Ố", OÀ: "Ồ", OÅ: "Ổ", OÃ: "Ỗ", OÄ: "Ộ", OÂ: "Ô",
+  où: "ó", oø: "ò", oû: "ỏ", oõ: "õ", oï: "ọ",
+  OÙ: "Ó", OØ: "Ò", OÛ: "Ỏ", OÕ: "Õ", OÏ: "Ọ",
+  ôù: "ớ", ôø: "ờ", ôû: "ở", ôõ: "ỡ", ôï: "ợ",
+  ÔÙ: "Ớ", ÔØ: "Ờ", ÔÛ: "Ở", ÔÕ: "Ỡ", ÔÏ: "Ợ",
+  uù: "ú", uø: "ù", uû: "ủ", uõ: "ũ", uï: "ụ",
+  UÙ: "Ú", UØ: "Ù", UÛ: "Ủ", UÕ: "Ũ", UÏ: "Ụ",
+  öù: "ứ", öø: "ừ", öû: "ử", öõ: "ữ", öï: "ự",
+  ÖÙ: "Ứ", ÖØ: "Ừ", ÖÛ: "Ử", ÖÕ: "Ữ", ÖÏ: "Ự",
+  yù: "ý", yø: "ỳ", yû: "ỷ", yõ: "ỹ",
+  YÙ: "Ý", YØ: "Ỳ", YÛ: "Ỷ", YÕ: "Ỹ",
+  // 1 ký tự (chỉ chạy 1 lượt nên không ghi đè kết quả đã chuyển!)
+  æ: "ỉ", ó: "ĩ", ò: "ị", Æ: "Ỉ", Ó: "Ĩ", Ò: "Ị",
+  î: "ỵ", Î: "Ỵ",
+  ô: "ơ", Ô: "Ơ", ö: "ư", Ö: "Ư",
+  ñ: "đ", Ñ: "Đ",
+};
+
+const VNI_SINGLE_PASS_RE = new RegExp(
+  Object.keys(VNI_LOOKUP)
+    .sort((a, b) => b.length - a.length)
+    .map((key) => key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|"),
+  "g",
+);
+
+/** Tự động nhận diện và chuyển bảng mã VNI-Windows (rất phổ biến trong tờ nhạc Finale/Encore) sang Unicode một lượt duy nhất. */
+function maybeConvertVniToUnicode(text: string): string {
+  // Nếu đã có ký tự tiếng Việt Unicode đặc trưng (ơ, ư, ă, đ, ế, ệ...) thì giữ nguyên
+  if (/[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(text)) {
+    return text;
+  }
+  const looksLikeVni = /[ñÑöÖ]|[aeouyAEOUY][ùøûõïÙØÛÕÏ]|[aeoAEO][âáàåãäÂÁÀÅÃÄ]|a[êéèëü]/.test(text);
+  if (!looksLikeVni) return text;
+  return text.replace(VNI_SINGLE_PASS_RE, (match) => VNI_LOOKUP[match] ?? match);
+}
+
+const PURE_CHORD_TOKEN_RE =
+  /^[A-G](?:#|b)?(?:maj|min|dim|aug|sus|add|m)?\d*(?:\([^)]+\))?(?:\/[A-G](?:#|b)?)?$/;
+
+const INLINE_COMPLEX_CHORD_RE =
+  /(?:^|\s)[A-G](?:#|b)(?:maj|min|dim|aug|sus|add|m)?\d*(?:\([^)]+\))?(?:\/[A-G](?:#|b)?)?(?=\s|$)|(?:^|\s)[A-G](?:maj|min|dim|aug|sus|add|m)\d*(?:\([^)]+\))?(?:\/[A-G](?:#|b)?)?(?=\s|$)|(?:^|\s)[A-G]\d+(?:\([^)]+\))?(?:\/[A-G](?:#|b)?)?(?=\s|$)/g;
+
+/** Kiểm tra một dòng có phải chỉ toàn ký hiệu hợp âm nhạc (VD: `C Em Am G G7`, `F`, `D7 G Am7 Dm Ddim7`). */
+export function isChordOnlyLine(line: string): boolean {
+  const tokens = line.trim().split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return false;
+  return tokens.every((token) => PURE_CHORD_TOKEN_RE.test(token));
+}
+
+/** Loại bỏ các ký hiệu hợp âm phức bị dính lẫn vào giữa dòng lời (VD: `F#m7(b5)`, `Am7`, `Ddim7`). */
+export function stripInlineChordsFromLine(line: string): string {
+  return line.replace(INLINE_COMPLEX_CHORD_RE, " ").replace(/\s+/g, " ").trim();
+}
+
+export type OrderedLyricRow = {
+  y: number;
+  text: string;
+};
+
+const VERSE_START_RE = /^1\s*[.)\-:]/;
+
+function startsWithVerseOne(cluster: OrderedLyricRow[]): boolean {
+  return cluster.length > 0 && VERSE_START_RE.test(cluster[0].text.trim());
+}
+
+/**
+ * Ghép các dòng song song (Dòng 1, Dòng 2, ..., Dòng N) qua danh sách các khối cùng số dòng.
+ * VD: 4 hệ khuông × 3 dòng -> 3 phiên khúc hoàn chỉnh, nối liền mạch từng câu.
+ */
+function mergeParallelStanzaClusters(clusters: OrderedLyricRow[][]): string[] {
+  if (clusters.length === 0) return [];
+  const lineCount = clusters[0].length;
+  const merged: string[] = [];
+  for (let lineIdx = 0; lineIdx < lineCount; lineIdx += 1) {
+    const pieces = clusters
+      .map((cluster) => cluster[lineIdx]?.text.trim() ?? "")
+      .filter(Boolean);
+    merged.push(pieces.join(" ").replace(/\s+/g, " ").trim());
+  }
+  return merged;
+}
+
+/**
+ * Gom các dòng đã sắp xếp theo tọa độ `y` thành từng khối lời (cluster) theo khoảng cách dọc `Δy <= 18pt`.
+ * Tự động nhận diện:
+ * 1. Bản hợp xướng 2 bè song song (2 khối đầu đều đánh số `1.` và cùng số dòng lặp xen kẽ): tách riêng Bè chính (khối lẻ) và ghép sẵn từng phiên khúc.
+ * 2. Nhiều phiên khúc xếp chồng trong 1 bè (các khối liên tiếp cùng số dòng >= 2 bắt đầu từ `1.`): ghép sẵn Dòng 1, Dòng 2, ... qua các hệ khuông.
+ */
+export function formatStructuredLyricBlocks(rows: OrderedLyricRow[]): string {
+  const cleanedRows: OrderedLyricRow[] = [];
+  for (const row of rows) {
+    if (isChordOnlyLine(row.text)) continue;
+    const stripped = stripInlineChordsFromLine(row.text);
+    if (!stripped) continue;
+    cleanedRows.push({ y: row.y, text: stripped });
+  }
+
+  if (cleanedRows.length === 0) return "";
+
+  const clusters: OrderedLyricRow[][] = [];
+  for (const row of cleanedRows) {
+    const lastCluster = clusters[clusters.length - 1];
+    const lastRow = lastCluster?.[lastCluster.length - 1];
+    if (lastCluster && lastRow && row.y - lastRow.y <= 18) {
+      lastCluster.push(row);
+    } else {
+      clusters.push([row]);
+    }
+  }
+
+  const headerClusters: OrderedLyricRow[][] = [];
+  const lyricClusters: OrderedLyricRow[][] = [];
+
+  for (const cluster of clusters) {
+    const startY = cluster[0].y;
+    const isLikelyHeader =
+      lyricClusters.length === 0 &&
+      startY < 145 &&
+      !cluster.some((r) => /^(?:1\.|2\.|3\.|đk|dk)/i.test(r.text));
+    if (isLikelyHeader) {
+      headerClusters.push(cluster);
+    } else {
+      lyricClusters.push(cluster);
+    }
+  }
+
+  const output: string[] = [];
+  for (const cluster of headerClusters) {
+    const startY = cluster[0].y;
+    const endY = cluster[cluster.length - 1].y;
+    output.push(`[Thông tin đầu trang | y=${startY}..${endY}]`);
+    for (const r of cluster) {
+      output.push(`  ${r.text}`);
+    }
+  }
+
+  // Trường hợp 1: Bản hợp xướng 2 bè song song lặp xen kẽ (Khối 0 & Khối 1 cùng bắt đầu bằng "1.", cùng số dòng, tổng số khối chẵn >= 4)
+  const isAlternatingTwoVoiceChoral =
+    lyricClusters.length >= 4 &&
+    lyricClusters.length % 2 === 0 &&
+    startsWithVerseOne(lyricClusters[0]) &&
+    startsWithVerseOne(lyricClusters[1]) &&
+    lyricClusters.every((c) => c.length === lyricClusters[0].length);
+
+  if (isAlternatingTwoVoiceChoral) {
+    const mainVoiceClusters = lyricClusters.filter((_, idx) => idx % 2 === 0);
+    const mergedMain = mergeParallelStanzaClusters(mainVoiceClusters);
+    output.push(
+      `[Khối lời Bè chính đã ghép sẵn theo từng phiên khúc | ${mergedMain.length} phiên khúc | đã tách bỏ bè phụ họa]`,
+    );
+    mergedMain.forEach((stanza, idx) => {
+      output.push(`  Phiên khúc ${idx + 1}: ${stanza}`);
+    });
+    return output.join("\n");
+  }
+
+  // Trường hợp 2: Thông thường (có thể có ĐK 1 dòng xen kẽ các đoạn phiên khúc N dòng song song)
+  let blockIndex = 0;
+  let i = 0;
+  while (i < lyricClusters.length) {
+    const current = lyricClusters[i];
+
+    // Nếu gặp khối có >= 2 dòng bắt đầu bằng "1." và các khối tiếp theo cùng số dòng -> ghép sẵn thành các phiên khúc hoàn chỉnh
+    if (current.length >= 2 && startsWithVerseOne(current)) {
+      const group: OrderedLyricRow[][] = [current];
+      let j = i + 1;
+      while (
+        j < lyricClusters.length &&
+        lyricClusters[j].length === current.length &&
+        !startsWithVerseOne(lyricClusters[j])
+      ) {
+        group.push(lyricClusters[j]);
+        j += 1;
+      }
+
+      if (group.length >= 2) {
+        blockIndex += 1;
+        const merged = mergeParallelStanzaClusters(group);
+        output.push(`[Khối ${blockIndex} | Đã ghép sẵn ${merged.length} phiên khúc song song]`);
+        merged.forEach((stanza, idx) => {
+          output.push(`  Phiên khúc ${idx + 1}: ${stanza}`);
+        });
+        i = j;
+        continue;
+      }
+    }
+
+    blockIndex += 1;
+    const startY = current[0].y;
+    const endY = current[current.length - 1].y;
+    output.push(`[Khối ${blockIndex} | y=${startY}..${endY} | ${current.length} dòng]`);
+    current.forEach((r, idx) => {
+      output.push(`  Dòng ${idx + 1}: ${r.text}`);
+    });
+    i += 1;
+  }
+
+  return output.join("\n");
+}
+
+/** Trích xuất các dòng lời theo đúng tọa độ dọc `y` từ trang PDF vector (loại bỏ ký hiệu nốt nhạc PUA và hợp âm). */
+function extractOrderedLyricLinesFromPage(page: mupdf.Page): string {
+  try {
+    const stext = JSON.parse(page.toStructuredText("preserve-whitespace").asJSON()) as {
+      blocks?: Array<{ lines?: Array<{ bbox?: { x: number; y: number }; text?: string }> }>;
+    };
+    const items: Array<{ x: number; y: number; text: string }> = [];
+
+    for (const block of stext.blocks ?? []) {
+      for (const line of block.lines ?? []) {
+        if (!line.bbox || typeof line.text !== "string") continue;
+        // Xóa ký hiệu nốt nhạc trong vùng Private Use Area (U+E000..U+F8FF) và ký tự điều khiển
+        const cleaned = line.text.replace(/[\uE000-\uF8FF\u0000-\u001F]/g, " ").replace(/\s+/g, " ").trim();
+        if (!cleaned) continue;
+        // Bỏ qua các ký hiệu nhạc thuần (nhịp, số chùm 3, dấu hóa)
+        if (/^[&œ˙w~Œb#‚O3\d.,\s/\\|-]+$/.test(cleaned) && !/^\d+\.\s*/.test(cleaned)) continue;
+        items.push({ x: Math.round(line.bbox.x), y: Math.round(line.bbox.y), text: cleaned });
+      }
+    }
+
+    if (items.length === 0) return "";
+    items.sort((a, b) => (Math.abs(a.y - b.y) <= 4 ? a.x - b.x : a.y - b.y));
+
+    const rows: Array<{ y: number; parts: Array<{ x: number; text: string }> }> = [];
+    for (const item of items) {
+      const last = rows[rows.length - 1];
+      if (last && Math.abs(last.y - item.y) <= 5) {
+        last.parts.push({ x: item.x, text: item.text });
+      } else {
+        rows.push({ y: item.y, parts: [{ x: item.x, text: item.text }] });
+      }
+    }
+
+    const orderedRows: OrderedLyricRow[] = rows
+      .map((row) => {
+        row.parts.sort((a, b) => a.x - b.x);
+        const lineText = row.parts.map((p) => p.text).join(" ").replace(/\s+/g, " ").trim();
+        return lineText ? { y: row.y, text: maybeConvertVniToUnicode(lineText) } : null;
+      })
+      .filter((row): row is OrderedLyricRow => row !== null);
+
+    return formatStructuredLyricBlocks(orderedRows);
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Render tối đa `maxPages` trang đầu của tệp PDF thành ảnh JPEG base64 data URL (200 PPI sắc nét)
+ * đồng thời trích xuất sẵn văn bản từng dòng theo tọa độ `y` (tự chuyển VNI → Unicode nếu là PDF vector)
+ * để gửi cho Cloudflare Workers AI Vision đọc lời chính xác, chống bịa lời.
+ */
+export async function renderPdfPagesForAiVision(
+  rawBuffer: Buffer | Uint8Array,
+  options: { maxPages?: number; ppi?: number; quality?: number } = {},
+): Promise<{ pageCount: number; analyzedPages: number; dataUrls: string[]; pageTexts: string[] }> {
+  const maxPages = Math.max(1, Math.min(6, options.maxPages ?? 4));
+  const ppi = options.ppi ?? 200;
+  const quality = options.quality ?? 90;
+
+  const originalBuf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
+  const validation = await validatePdfBuffer(originalBuf);
+  if (!validation.valid) {
+    throw new Error(validation.message);
+  }
+
+  const pagesToRender = Math.min(validation.pageCount, maxPages);
+  const dataUrls: string[] = [];
+  const pageTexts: string[] = [];
+
+  const doc = mupdf.Document.openDocument(originalBuf, "application/pdf");
+  try {
+    for (let i = 0; i < pagesToRender; i += 1) {
+      const page = doc.loadPage(i);
+      try {
+        pageTexts.push(extractOrderedLyricLinesFromPage(page));
+        const { widthPt, heightPt } = validation.pages[i];
+        const scale = Math.min(ppi / 72, 1650 / Math.max(1, widthPt), 2340 / Math.max(1, heightPt));
+        const pixmap = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
+        try {
+          const widthPx = pixmap.getWidth();
+          const heightPx = pixmap.getHeight();
+          const rgbCopy = Buffer.from(pixmap.getPixels());
+          const jpegBuf = await sharp(rgbCopy, { raw: { width: widthPx, height: heightPx, channels: 3 } })
+            .jpeg({ quality, mozjpeg: true })
+            .toBuffer();
+          dataUrls.push(`data:image/jpeg;base64,${jpegBuf.toString("base64")}`);
+        } finally {
+          pixmap.destroy();
+        }
+      } finally {
+        page.destroy();
+      }
+    }
+  } finally {
+    doc.destroy();
+  }
+
+  return {
+    pageCount: validation.pageCount,
+    analyzedPages: pagesToRender,
+    dataUrls,
+    pageTexts,
   };
 }

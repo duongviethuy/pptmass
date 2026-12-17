@@ -60,7 +60,7 @@ export function countPendingImagesInSections(sections: MassSection[]): number {
   return count;
 }
 
-/** Gọi API xóa các tệp vừa tải lên Bunny để rollback sạch sẽ nếu bước lưu DB bị lỗi. */
+/** Gọi API xóa các tệp vừa tải lên Cloudflare R2 để rollback sạch sẽ nếu bước lưu DB bị lỗi. */
 export async function rollbackUploadedImages(objectPaths: string[]): Promise<void> {
   if (objectPaths.length === 0) return;
   try {
@@ -75,7 +75,7 @@ export async function rollbackUploadedImages(objectPaths: string[]): Promise<voi
 }
 
 /**
- * Tải toàn bộ các ảnh cục bộ (`blob:`) còn đang chờ trong `sections` lên Bunny Storage
+ * Tải toàn bộ các ảnh cục bộ (`blob:`) còn đang chờ trong `sections` lên Cloudflare R2
  * theo cấu trúc `{userId}/{slideId}/{image}` (hoặc `{userId}/sections/{sectionId}/{image}`),
  * tự động khử trùng lặp nếu 1 ảnh được gắn cho nhiều slide, và rollback sạch nếu tải lỗi giữa chừng.
  */

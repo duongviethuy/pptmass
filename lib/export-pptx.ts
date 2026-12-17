@@ -2,9 +2,16 @@ import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
 import sharp from "sharp";
 
+import { isObjectPathOwnedByUser } from "@/lib/account";
 import { slugifyVi } from "@/lib/format";
-import { getBunnyStorageConfig } from "@/lib/bunny-storage";
+import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
+import {
+  downloadFromR2Storage,
+  extractR2ObjectPathFromUrl,
+  getR2StorageConfig,
+} from "@/lib/r2-storage";
 import { fetchStoredAsset } from "@/lib/safe-stored-asset";
+import { createClient } from "@/lib/supabase/server";
 import { getSlideImagePosition } from "@/lib/slide-image-layout";
 import type {
   CustomSlideTheme,
@@ -131,10 +138,31 @@ async function loadImageBuffer(imageUrl: string): Promise<Buffer | null> {
     if (!match || Math.ceil((match[1].length * 3) / 4) > 15 * 1024 * 1024) return null;
     return Buffer.from(match[1], "base64");
   }
+
+  // Hỗ trợ URL ảnh nội bộ có kiểm quyền (`/api/images/<id>`) kể cả khi tắt Public Access trên R2
+  const libraryImageId = extractLibraryImageIdFromUrl(imageUrl);
+  if (libraryImageId) {
+    try {
+      const supabase = await createClient();
+      const { data } = await supabase
+        .from("library_images")
+        .select("object_path")
+        .eq("id", libraryImageId)
+        .maybeSingle();
+      const objectPath = typeof data?.object_path === "string" ? data.object_path : null;
+      if (!objectPath) return null;
+      const downloadedR2 = await downloadFromR2Storage(objectPath);
+      if (!downloadedR2 || downloadedR2.buffer.byteLength > 15 * 1024 * 1024) return null;
+      return downloadedR2.buffer;
+    } catch {
+      return null;
+    }
+  }
+
   const downloaded = await fetchStoredAsset(
     imageUrl,
     {
-      bunnyCdnBaseUrl: getBunnyStorageConfig()?.cdnBaseUrl,
+      r2PublicBaseUrl: getR2StorageConfig()?.publicBaseUrl,
       supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim(),
     },
     {
@@ -142,7 +170,28 @@ async function loadImageBuffer(imageUrl: string): Promise<Buffer | null> {
       allowedContentTypes: new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]),
     },
   );
-  return downloaded?.buffer ?? null;
+  if (downloaded?.buffer) return downloaded.buffer;
+
+  // Dự phòng cho URL R2 cũ thuộc chính người dùng sau khi tắt Public Access trên bucket R2
+  const legacyObjectPath = extractR2ObjectPathFromUrl(imageUrl);
+  if (legacyObjectPath) {
+    try {
+      const supabase = await createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user && isObjectPathOwnedByUser(legacyObjectPath, user.id)) {
+        const downloadedR2 = await downloadFromR2Storage(legacyObjectPath);
+        if (downloadedR2 && downloadedR2.buffer.byteLength <= 15 * 1024 * 1024) {
+          return downloadedR2.buffer;
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -228,7 +277,7 @@ async function renderCompositedBackgroundDataUrl(
   }
 }
 
-/** Chuẩn hóa ảnh data URL hoặc ảnh trong Bunny/Supabase allowlist theo tỉ lệ khung chiếu và giới hạn tài nguyên. */
+/** Chuẩn hóa ảnh data URL hoặc ảnh trong Cloudflare R2/Supabase allowlist theo tỉ lệ khung chiếu và giới hạn tài nguyên. */
 async function prepareSlideImageDataUrl(
   imageUrl: string,
   widthPx: number,

@@ -1,5 +1,5 @@
 type StoredAssetConfig = {
-  bunnyCdnBaseUrl?: string;
+  r2PublicBaseUrl?: string;
   supabaseUrl?: string;
 };
 
@@ -14,7 +14,7 @@ function usesAllowedTransport(candidate: URL): boolean {
 }
 
 /**
- * Chỉ cho phép URL thuộc CDN Bunny đã cấu hình hoặc bucket ảnh công khai của Supabase.
+ * Chỉ cho phép URL thuộc Cloudflare R2 đã cấu hình hoặc bucket ảnh công khai của Supabase.
  * Chặn URL tùy ý và redirect để các luồng server không trở thành proxy SSRF.
  */
 export function isAllowedStoredAssetUrl(rawUrl: string, config: StoredAssetConfig): boolean {
@@ -53,7 +53,7 @@ export function isAllowedStoredAssetUrl(rawUrl: string, config: StoredAssetConfi
     }
   };
 
-  if (isWithinBase(config.bunnyCdnBaseUrl)) return true;
+  if (isWithinBase(config.r2PublicBaseUrl)) return true;
 
   if (!config.supabaseUrl) return false;
   try {

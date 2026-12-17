@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
-import { deleteFromBunnyStorage, extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
+import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
 import { DATE_ISO_RE } from "@/lib/format";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections, findCoverImageUrl } from "@/lib/section-media";
@@ -183,16 +183,16 @@ export async function updateAccountProfile(input: {
   }
 
   // Nếu người dùng gỡ ảnh đại diện hoặc chuyển từ đường dẫn cũ sang `avatar/{userId}.jpg`,
-  // xóa tệp cũ trên Bunny Storage (không xóa nếu cùng một objectPath `avatar/{userId}.jpg` vì PUT đã ghi đè trực tiếp).
+  // xóa tệp cũ trên Cloudflare R2 (không xóa nếu cùng một objectPath `avatar/{userId}.jpg` vì PUT đã ghi đè trực tiếp).
   if (previousAvatarUrl && previousAvatarUrl !== nextAvatarUrl) {
-    const oldObjectPath = extractBunnyObjectPathFromUrl(previousAvatarUrl);
-    const newObjectPath = nextAvatarUrl ? extractBunnyObjectPathFromUrl(nextAvatarUrl) : null;
+    const oldObjectPath = extractR2ObjectPathFromUrl(previousAvatarUrl);
+    const newObjectPath = nextAvatarUrl ? extractR2ObjectPathFromUrl(nextAvatarUrl) : null;
     if (
       oldObjectPath &&
       oldObjectPath !== newObjectPath &&
       isObjectPathOwnedByUser(oldObjectPath, user.id)
     ) {
-      await deleteFromBunnyStorage(oldObjectPath).catch(() => false);
+      await deleteFromR2Storage(oldObjectPath).catch(() => false);
     }
   }
 
@@ -385,7 +385,7 @@ function stripObjectPathFromSections(
   let changed = false;
   const nextSections = sections.map((section) => {
     if (section.kind === "image") {
-      const path = section.imageUrl ? extractBunnyObjectPathFromUrl(section.imageUrl) : null;
+      const path = section.imageUrl ? extractR2ObjectPathFromUrl(section.imageUrl) : null;
       if (path === targetObjectPath) {
         changed = true;
         return { ...section, imageUrl: undefined };
@@ -397,7 +397,7 @@ function stripObjectPathFromSections(
 
     let slideChanged = false;
     const nextSlides = section.slides.map((slide) => {
-      const path = slide.backgroundImage?.url ? extractBunnyObjectPathFromUrl(slide.backgroundImage.url) : null;
+      const path = slide.backgroundImage?.url ? extractR2ObjectPathFromUrl(slide.backgroundImage.url) : null;
       if (path === targetObjectPath) {
         slideChanged = true;
         changed = true;
@@ -430,7 +430,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     return { status: "error", message: "Bạn không có quyền xóa tệp này." };
   }
 
-  const deleted = await deleteFromBunnyStorage(trimmedPath).catch(() => false);
+  const deleted = await deleteFromR2Storage(trimmedPath).catch(() => false);
   if (!deleted) {
     return { status: "error", message: "Không thể xóa tệp khỏi hệ thống lưu trữ. Vui lòng thử lại." };
   }
@@ -445,7 +445,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
       .not("pdf_url", "is", null);
 
     for (const row of (songRows ?? []) as Array<{ id: string; pdf_url: string | null }>) {
-      const path = row.pdf_url ? extractBunnyObjectPathFromUrl(row.pdf_url) : null;
+      const path = row.pdf_url ? extractR2ObjectPathFromUrl(row.pdf_url) : null;
       if (path === trimmedPath) {
         const { error } = await supabase
           .from("songs")
@@ -465,7 +465,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     const currentAvatarUrl = (profileRes.data as { avatar_url?: string | null } | null)?.avatar_url ?? null;
     if (
       trimmedPath === `avatar/${user.id}.jpg` ||
-      (currentAvatarUrl && extractBunnyObjectPathFromUrl(currentAvatarUrl) === trimmedPath)
+      (currentAvatarUrl && extractR2ObjectPathFromUrl(currentAvatarUrl) === trimmedPath)
     ) {
       const { error } = await supabase.from("profiles").update({ avatar_url: null }).eq("id", user.id);
       await supabase.auth.updateUser({ data: { avatar_url: null } });
@@ -535,7 +535,7 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
   const activePaths = new Set<string>();
   const registerUrl = (url?: string | null) => {
     if (!url) return;
-    const p = extractBunnyObjectPathFromUrl(url);
+    const p = extractR2ObjectPathFromUrl(url);
     if (p) activePaths.add(p);
   };
   registerUrl((profileRes.data as { avatar_url?: string | null } | null)?.avatar_url);
@@ -562,7 +562,7 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
       skippedCount += 1;
       continue;
     }
-    const ok = await deleteFromBunnyStorage(path).catch(() => false);
+    const ok = await deleteFromR2Storage(path).catch(() => false);
     if (ok) deletedPaths.push(path);
     else skippedCount += 1;
   }

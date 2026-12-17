@@ -1,12 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
+import { isModeratorOrAdmin } from "@/lib/auth";
+import {
+  buildLibraryImageUrl,
+  normalizeImageVisibility,
+  sanitizeImageDisplayName,
+} from "@/lib/library-images";
 import {
   buildDatedImageFileName,
-  deleteFromBunnyStorage,
-  isBunnyStorageConfigured,
-  uploadToBunnyStorage,
-} from "@/lib/bunny-storage";
+  deleteFromR2Storage,
+  isR2StorageConfigured,
+  uploadToR2Storage,
+} from "@/lib/r2-storage";
+import { isMissingTableError } from "@/lib/supabase/errors";
 import {
   IMAGE_ALLOWED_MIME_TYPES,
   IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
@@ -38,9 +45,21 @@ export async function POST(request: NextRequest) {
     const rawScope = String(formData.get("scope") ?? "slide").trim();
     const scope: "slide" | "section" | "avatar" | "library" =
       rawScope === "avatar" ? "avatar" : rawScope === "section" ? "section" : rawScope === "library" ? "library" : "slide";
+    const requestedVisibility = normalizeImageVisibility(String(formData.get("visibility") ?? "private").trim());
+    const rawDisplayName = String(formData.get("displayName") ?? "").trim();
 
     if (!(entry instanceof File)) {
       return NextResponse.json({ error: "Không tìm thấy tệp ảnh được gửi lên." }, { status: 400 });
+    }
+
+    if (scope !== "avatar" && requestedVisibility === "public") {
+      const canPublish = await isModeratorOrAdmin(user.id);
+      if (!canPublish) {
+        return NextResponse.json(
+          { error: "Chỉ quản trị viên hoặc admin mới có quyền tải ảnh công khai." },
+          { status: 403 },
+        );
+      }
     }
 
     if (entry.type && !IMAGE_ALLOWED_MIME_TYPES.has(entry.type.toLowerCase())) {
@@ -70,33 +89,66 @@ export async function POST(request: NextRequest) {
       allowWebpFallback: false,
     });
 
-    // Cấu trúc lưu trữ trên Bunny Storage:
-    // - Ảnh đại diện: avatar/{userId}.jpg (ghi đè trực tiếp theo UUID người dùng, kèm ?v=timestamp để xóa cache CDN/trình duyệt)
-    // - Slide Thánh lễ: mass-images/{userId}/{slideId}/{ten-anh}
-    // - Section cá nhân: mass-images/{userId}/sections/{sectionId}/{ten-anh}
-    // - Kho ảnh dùng chung: mass-images/{userId}/library/{ten-anh}
+    // Cấu trúc lưu trữ thống nhất trên Cloudflare R2 (`users/{userId}/...`):
+    // - Ảnh đại diện: users/{userId}/avatar.jpg (ghi đè trực tiếp, kèm ?v=timestamp để xóa cache trình duyệt)
+    // - Slide Thánh lễ: users/{userId}/slides/{slideId}/{ten-anh}
+    // - Section cá nhân: users/{userId}/sections/{sectionId}/{ten-anh}
+    // - Kho ảnh dùng chung: users/{userId}/library/{ten-anh}
     const relativePath =
       scope === "avatar"
-        ? `avatar/${user.id}.jpg`
+        ? `users/${user.id}/avatar.jpg`
         : scope === "section"
-          ? `${user.id}/sections/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`
+          ? `users/${user.id}/sections/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`
           : scope === "library"
-            ? `${user.id}/library/${buildDatedImageFileName(compressed.extension)}`
-            : `${user.id}/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`;
-    const objectPath = scope === "avatar" ? `avatar/${user.id}.jpg` : `${STORAGE_BUCKET}/${relativePath}`;
+            ? `users/${user.id}/library/${buildDatedImageFileName(compressed.extension)}`
+            : `users/${user.id}/slides/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`;
+    const objectPath = relativePath;
 
-    if (isBunnyStorageConfigured()) {
-      const uploaded = await uploadToBunnyStorage({
+    if (isR2StorageConfigured()) {
+      const uploaded = await uploadToR2Storage({
         buffer: compressed.buffer,
         objectPath,
         contentType: compressed.contentType,
       });
-      const publicUrl =
+
+      let imageId: string | undefined;
+      let displayName: string | undefined;
+      let resolvedUrl =
         scope === "avatar" ? `${uploaded.publicUrl}?v=${Date.now()}` : uploaded.publicUrl;
+
+      if (scope !== "avatar") {
+        const fallbackFileName = objectPath.split("/").pop() ?? "Hinh-anh.jpg";
+        displayName = sanitizeImageDisplayName(rawDisplayName || entry.name, fallbackFileName);
+        const { data: inserted, error: insertError } = await supabase
+          .from("library_images")
+          .insert({
+            owner_id: user.id,
+            object_path: uploaded.objectPath,
+            display_name: displayName,
+            visibility: requestedVisibility,
+            size_bytes: compressed.compressedBytes,
+            mime_type: compressed.contentType,
+            width: compressed.width,
+            height: compressed.height,
+          })
+          .select("id")
+          .single();
+
+        if (!insertError && inserted?.id) {
+          imageId = inserted.id;
+          resolvedUrl = buildLibraryImageUrl(inserted.id);
+        } else if (insertError && !isMissingTableError(insertError)) {
+          console.error("[api/upload-image] Failed to record library_images metadata:", insertError.code, insertError.message);
+        }
+      }
+
       return NextResponse.json({
-        url: publicUrl,
+        id: imageId,
+        displayName,
+        visibility: scope === "avatar" ? undefined : requestedVisibility,
+        url: resolvedUrl,
         objectPath: uploaded.objectPath,
-        storage: "bunny" as const,
+        storage: "r2" as const,
         width: compressed.width,
         height: compressed.height,
         sizeBytes: compressed.compressedBytes,
@@ -106,7 +158,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Dự phòng sang Supabase Storage nếu chưa cấu hình BUNNY_* (bucket `mass-images`)
+    // Dự phòng sang Supabase Storage nếu chưa cấu hình R2_* (bucket `mass-images`)
     const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET).upload(relativePath, compressed.buffer, {
       contentType: compressed.contentType,
       cacheControl: "3600",
@@ -165,7 +217,7 @@ export async function DELETE(request: NextRequest) {
       if (typeof item !== "string") continue;
       const trimmed = item.trim();
       if (!isObjectPathOwnedByUser(trimmed, user.id)) continue;
-      const ok = await deleteFromBunnyStorage(trimmed).catch(() => false);
+      const ok = await deleteFromR2Storage(trimmed).catch(() => false);
       if (ok) deleted += 1;
     }
 

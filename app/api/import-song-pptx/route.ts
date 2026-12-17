@@ -1,14 +1,15 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getCurrentUser } from "@/lib/auth";
+import { analyzeSongPptxTextWithAi, isCloudflareAiConfigured } from "@/lib/cloudflare-ai";
 import { parseSongFromPptxFile } from "@/lib/pptx-song-parser";
 
 const MAX_PPTX_UPLOAD_BYTES = 40 * 1024 * 1024;
 
 /**
- * POST /api/import-song-pptx — nhận tệp PowerPoint (.pptx) từ biểu mẫu bài hát, đọc lời trên từng trang
- * và trả về tiêu đề, tác giả, các phần lời gợi ý để người dùng soát rồi điền vào biểu mẫu.
- * Không lưu tệp lên kho lưu trữ.
+ * POST /api/import-song-pptx — nhận tệp PowerPoint (.pptx) từ biểu mẫu bài hát, đọc text trên từng slide,
+ * ưu tiên dùng Cloudflare Workers AI chuẩn hóa tiêu đề, tác giả, phân loại và tách sạch từng đoạn lời
+ * (tự động fallback sang bộ tách nội bộ nếu AI chưa cấu hình hoặc lỗi). Không lưu tệp lên kho lưu trữ.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -47,7 +48,30 @@ export async function POST(request: NextRequest) {
 
     const data = await entry.arrayBuffer();
     const parsed = await parseSongFromPptxFile(data);
-    return NextResponse.json(parsed);
+
+    if (isCloudflareAiConfigured() && parsed.parts.length > 0) {
+      try {
+        const aiResult = await analyzeSongPptxTextWithAi({
+          rawBlocks: parsed.parts.map((part) => `${part.label ? `[${part.label}]\n` : ""}${part.lyrics}`),
+          suggestedTitle: parsed.title,
+          suggestedAuthor: parsed.author,
+          fileName: entry.name,
+        });
+        return NextResponse.json({
+          ...parsed,
+          title: aiResult.title ?? parsed.title,
+          author: aiResult.author ?? parsed.author,
+          categories: aiResult.categories,
+          topics: aiResult.topics,
+          parts: aiResult.parts,
+          usedAi: true,
+        });
+      } catch (aiError) {
+        console.warn("[api/import-song-pptx] AI refinement failed, falling back to parser:", aiError);
+      }
+    }
+
+    return NextResponse.json({ ...parsed, usedAi: false });
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (

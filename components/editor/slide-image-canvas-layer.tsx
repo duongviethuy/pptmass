@@ -80,9 +80,29 @@ export function SlideImageCanvasLayer({
         setSelectedImageId(null);
       }
     };
+    const handleWindowKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "SELECT" ||
+          activeEl.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      setSelectedImageId(null);
+      onChange?.((images ?? []).filter((item) => item.id !== selectedImageId));
+    };
     window.addEventListener("pointerdown", handleWindowPointerDown);
-    return () => window.removeEventListener("pointerdown", handleWindowPointerDown);
-  }, [editable, selectedImageId]);
+    window.addEventListener("keydown", handleWindowKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", handleWindowPointerDown);
+      window.removeEventListener("keydown", handleWindowKeyDown);
+    };
+  }, [editable, selectedImageId, images, onChange]);
 
   const recordNaturalRatio = useCallback((imageId: string, img: HTMLImageElement | null) => {
     if (!img || !img.naturalWidth || !img.naturalHeight) return;
@@ -201,6 +221,13 @@ export function SlideImageCanvasLayer({
             }}
             onKeyDown={(event) => {
               if (!editable) return;
+              if (event.key === "Delete" || event.key === "Backspace") {
+                event.preventDefault();
+                event.stopPropagation();
+                setSelectedImageId(null);
+                onChange?.(imageItems.filter((item) => item.id !== image.id));
+                return;
+              }
               const step = event.shiftKey ? 2 : 0.5;
               const delta =
                 event.key === "ArrowLeft" ? { x: -step, y: 0 } :
@@ -237,9 +264,6 @@ export function SlideImageCanvasLayer({
             />
             {selected && (
               <>
-                <span className="pointer-events-none absolute -top-6 left-0 whitespace-nowrap rounded bg-violet-600 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs">
-                  Kéo góc để phóng to/thu nhỏ đúng tỉ lệ · Shift + phím mũi tên để dịch nhanh
-                </span>
                 {RESIZE_CORNERS.map(({ corner, className, label }) => (
                   <button
                     key={corner}

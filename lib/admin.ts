@@ -1,5 +1,5 @@
 import { getCurrentUser, getUserRole, resolveProfileDisplayNames, type UserRole } from "@/lib/auth";
-import { isBunnyStorageConfigured, listBunnyFilesRecursive } from "@/lib/bunny-storage";
+import { isR2StorageConfigured, listR2FilesRecursive } from "@/lib/r2-storage";
 import { formatDateTimeVi } from "@/lib/format";
 import type { Prayer } from "@/lib/pptmass-types";
 import { listPrayers } from "@/lib/prayers";
@@ -126,16 +126,10 @@ type AdminUserRpcRow = {
   prayers_count?: number | string | null;
 };
 
-function extractOwnerIdFromBunnyPath(objectPath: string): string | null {
+function extractOwnerIdFromR2Path(objectPath: string): string | null {
   const segments = objectPath.split("/").filter(Boolean);
-  // avatar/{userId}.jpg
-  if (segments[0] === "avatar" && segments[1]) {
-    return segments[1].replace(/\.[a-z0-9]+$/i, "");
-  }
-  // mass-images/{userId}/...
-  if (segments[0] === "mass-images" && segments[1]) return segments[1];
-  // songs/pdfs/{userId}/...
-  if (segments[0] === "songs" && segments[1] === "pdfs" && segments[2]) return segments[2];
+  // Cấu trúc chuẩn: users/{userId}/...
+  if (segments[0] === "users" && segments[1]) return segments[1];
   return null;
 }
 
@@ -242,11 +236,11 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     };
   }
 
-  const storageConfigured = isBunnyStorageConfigured();
+  const storageConfigured = isR2StorageConfigured();
   const serviceRoleConfigured = isSupabaseAdminKeyConfigured();
 
-  // Tải song song: RPC danh sách tài khoản, toàn bộ bài hát (công khai & riêng tư), nhật ký quản trị, danh sách kinh và thống kê dung lượng Bunny
-  const [usersRpcRes, publicSongsRes, auditLogsRes, prayersRes, allAvatars, allMassImages, allSongPdfs] =
+  // Tải song song: RPC danh sách tài khoản, toàn bộ bài hát (công khai & riêng tư), nhật ký quản trị, danh sách kinh và thống kê dung lượng R2
+  const [usersRpcRes, publicSongsRes, auditLogsRes, prayersRes, allUserFiles] =
     await Promise.all([
       supabase.rpc("admin_list_users"),
       supabase
@@ -260,9 +254,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         .order("created_at", { ascending: false })
         .limit(60),
       listPrayers(200),
-      storageConfigured ? listBunnyFilesRecursive("avatar", 1) : Promise.resolve([]),
-      storageConfigured ? listBunnyFilesRecursive("mass-images", 5) : Promise.resolve([]),
-      storageConfigured ? listBunnyFilesRecursive("songs/pdfs", 3) : Promise.resolve([]),
+      storageConfigured ? listR2FilesRecursive("users", 5) : Promise.resolve([]),
     ]);
 
   const prayers: AdminPrayerItem[] = prayersRes.prayers.map((prayer) => ({
@@ -284,15 +276,15 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     rawUserRows = (fallbackProfiles ?? []) as AdminUserRpcRow[];
   }
 
-  // Tổng hợp dung lượng lưu trữ thực tế theo từng userId từ Bunny Storage
+  // Tổng hợp dung lượng lưu trữ thực tế theo từng userId từ Cloudflare R2
   const storageByUser = new Map<string, { bytes: number; count: number }>();
   let totalStorageBytes = 0;
   let totalStorageFiles = 0;
 
-  for (const file of [...allAvatars, ...allMassImages, ...allSongPdfs]) {
+  for (const file of allUserFiles) {
     totalStorageBytes += file.sizeBytes;
     totalStorageFiles += 1;
-    const ownerId = extractOwnerIdFromBunnyPath(file.objectPath);
+    const ownerId = extractOwnerIdFromR2Path(file.objectPath);
     if (ownerId) {
       const prev = storageByUser.get(ownerId) ?? { bytes: 0, count: 0 };
       prev.bytes += file.sizeBytes;

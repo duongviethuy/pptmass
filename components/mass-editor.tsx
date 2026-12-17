@@ -888,7 +888,7 @@ export default function MassEditor({
     setNotice(null);
 
     try {
-      // Nếu còn ảnh cục bộ (chưa bấm Lưu slide), tự chuyển sang Data URL trong bộ nhớ để xuất .pptx ngay mà không đẩy rác lên Bunny
+      // Nếu còn ảnh cục bộ (chưa bấm Lưu slide), tự chuyển sang Data URL trong bộ nhớ để xuất .pptx ngay mà không đẩy rác lên R2
       const exportableMass = await inlinePendingImagesForExport(mass);
       const payload = buildExportPptxPayload(exportableMass, songLookup);
       const response = await fetch("/api/export-pptx", {
@@ -1003,14 +1003,28 @@ export default function MassEditor({
   }, [selectedSection, mass.sections, readOnly, updateSection]);
 
   return (
-    <main className="min-h-screen w-full overflow-x-clip bg-background text-foreground">
-      {/* Thanh Header */}
-      <header className={cn("sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-xl", focusMode && "focus-topbar-in")}>
+    <main
+      className={cn(
+        "flex w-full flex-col overflow-x-clip bg-background text-foreground",
+        focusMode ? "min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden" : "min-h-screen",
+      )}
+    >
+      {/* Thanh Header cố định 64px */}
+      <header className={cn("sticky top-0 z-30 shrink-0 border-b border-slate-200/90 bg-white/95 backdrop-blur-xl", focusMode && "focus-topbar-in")}>
         {focusMode ? (
-          <div className="mx-auto flex h-16 max-w-[1680px] items-center gap-2 overflow-x-auto scrollbar-none px-3 sm:gap-2.5 sm:px-5 lg:px-7">
+          <div className="flex h-16 w-full items-center gap-2 overflow-x-auto scrollbar-none px-3 sm:gap-2.5 sm:px-4 lg:px-5">
+            <button
+              type="button"
+              onClick={() => setLeftSidebarCollapsed((v) => !v)}
+              title={leftSidebarCollapsed ? "Mở rộng cột Trình tự" : "Thu gọn cột Trình tự"}
+              aria-label={leftSidebarCollapsed ? "Mở rộng cột Trình tự" : "Thu gọn cột Trình tự"}
+              className="hidden size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 lg:inline-flex"
+            >
+              {leftSidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeft className="size-4" />}
+            </button>
             <NavbarBrand />
-            <span className="hidden h-8 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
-            <div className="min-w-[140px] flex-1">
+            <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
+            <div className="min-w-[130px] flex-1">
               <input
                 value={mass.title}
                 disabled={readOnly}
@@ -1027,7 +1041,7 @@ export default function MassEditor({
             <div className="flex shrink-0 items-center gap-1.5">
               <label className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600 transition hover:border-violet-300" title="Ngày trình chiếu">
                 <CalendarDays className="size-3.5 shrink-0 text-violet-600" />
-                <input ref={dateInputRef} type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} aria-label="Ngày trình chiếu" className="w-[108px] bg-transparent outline-none" />
+                <input ref={dateInputRef} type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} aria-label="Ngày trình chiếu" className="w-[106px] bg-transparent outline-none" />
               </label>
               <Link href="/account?tab=presentation" title="Tỷ lệ & lề slide trong cài đặt trình chiếu" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold whitespace-nowrap text-slate-600 transition hover:border-violet-300 hover:text-violet-700">
                 <Monitor className="size-3.5 shrink-0 text-violet-600" /> {mass.aspectRatio}
@@ -1045,6 +1059,20 @@ export default function MassEditor({
             <button type="button" disabled={isExporting} onClick={handleExportPptx} title="Xuất tệp PowerPoint (.pptx)" aria-label="Xuất PowerPoint" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold whitespace-nowrap text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-700 disabled:opacity-50">
               {isExporting ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Download className="size-3.5 shrink-0" />}
               <span>{isExporting ? "Đang xuất..." : "Xuất PPTX"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setHideInspector((v) => !v)}
+              title={hideInspector ? "Mở bảng Tùy chỉnh slide" : "Thu gọn bảng Tùy chỉnh slide"}
+              aria-label={hideInspector ? "Mở bảng Tùy chỉnh slide" : "Thu gọn bảng Tùy chỉnh slide"}
+              className={cn(
+                "hidden size-8 shrink-0 items-center justify-center rounded-lg border transition lg:inline-flex",
+                hideInspector
+                  ? "border-violet-200 bg-violet-50 text-violet-700"
+                  : "border-slate-200 bg-white text-slate-500 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
+              )}
+            >
+              <PanelRight className="size-4" />
             </button>
             <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
             <div className="flex shrink-0 items-center">{userMenu}</div>
@@ -1252,26 +1280,31 @@ export default function MassEditor({
         </div>
       )}
 
-      {/* Bố cục 3 cột: Trái = Trình tự | Giữa = Canvas + status bar | Phải = Tùy chỉnh */}
+      {/* Bố cục Fixed Workspace 100dvh: Trái = Trình tự | Giữa = Canvas + Filmstrip | Phải = Inspector */}
       <div
         className={cn(
-          "grid w-full min-w-0 grid-cols-1 lg:min-h-0 lg:overflow-hidden",
-          focusMode ? "focus-workspace lg:h-[calc(100vh-64px)] lg:grid-cols-[220px_minmax(0,1fr)]" : "lg:h-[calc(100vh-110px)]",
-          !focusMode && (leftSidebarCollapsed ? "lg:grid-cols-[56px_minmax(0,1fr)]" : "lg:grid-cols-[220px_minmax(0,1fr)]"),
+          "grid w-full min-w-0 flex-1 grid-cols-1 lg:min-h-0 lg:overflow-hidden",
+          focusMode
+            ? cn(
+                "focus-workspace",
+                leftSidebarCollapsed
+                  ? "lg:grid-cols-[52px_minmax(0,1fr)]"
+                  : "lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]",
+              )
+            : leftSidebarCollapsed
+              ? "lg:h-[calc(100vh-110px)] lg:grid-cols-[56px_minmax(0,1fr)]"
+              : "lg:h-[calc(100vh-110px)] lg:grid-cols-[220px_minmax(0,1fr)]",
         )}
       >
         <aside
           className={cn(
-            "flex min-w-0 flex-col border-b border-slate-200 bg-white lg:h-full lg:overflow-hidden lg:border-r lg:border-b-0",
-            focusMode && "focus-sequence-nav border-violet-100/80 bg-slate-50/80 p-3 sm:p-3.5",
-            focusMode
-              ? "p-3 sm:p-3.5"
-              : leftSidebarCollapsed
-                ? "hidden items-center px-2 py-3 lg:flex"
-                : "p-3 sm:p-4",
+            "flex min-h-0 min-w-0 flex-col border-b border-slate-200 bg-white lg:h-full lg:overflow-hidden lg:border-r lg:border-b-0",
+            focusMode && !leftSidebarCollapsed && "focus-sequence-nav border-slate-200/90 bg-slate-50/75 p-3",
+            leftSidebarCollapsed && "hidden items-center bg-slate-50/75 px-1.5 py-3 lg:flex",
+            !focusMode && !leftSidebarCollapsed && "p-3 sm:p-4",
           )}
         >
-          {focusMode ? (
+          {focusMode && !leftSidebarCollapsed ? (
             <>
               <div className="mb-3 flex items-center justify-between gap-2 px-1">
                 <div><h2 className="flex items-center gap-2 text-xs font-bold text-slate-800"><LayoutList className="size-3.5 text-violet-600" /> Trình tự</h2><p className="mt-1 text-[10px] text-slate-500">{mass.sections.length} mục · {totalSlides} slide</p></div>

@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
-import { downloadFromBunnyStorage } from "@/lib/bunny-storage";
+import { downloadFromR2Storage } from "@/lib/r2-storage";
 import { buildAttachmentHeaders } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -22,7 +22,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Đường dẫn tệp không hợp lệ hoặc bạn không có quyền truy cập." }, { status: 403 });
     }
 
-    const downloaded = await downloadFromBunnyStorage(objectPath);
+    const downloaded = await downloadFromR2Storage(objectPath);
     if (!downloaded) {
       return NextResponse.json({ error: "Không tìm thấy tệp trên hệ thống lưu trữ." }, { status: 404 });
     }

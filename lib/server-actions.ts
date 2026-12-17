@@ -1,7 +1,7 @@
 import { headers } from "next/headers";
 
 import { getCurrentUser, getUserRole, type CurrentUser, type UserRole } from "@/lib/auth";
-import { deleteFromBunnyStorage, extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
+import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
 
 /** Lấy origin hiện tại từ request headers (dùng làm `redirectTo` cho email xác thực / đặt lại mật khẩu). */
 export async function getRequestOrigin(): Promise<string> {
@@ -21,10 +21,10 @@ export async function requireAuthorizedUser(allowedRoles: readonly UserRole[]): 
   return allowedRoles.includes(role) ? user : null;
 }
 
-/** Xóa tệp PDF tờ nhạc thuộc thư mục `songs/pdfs/` trên Bunny Storage (bỏ qua nếu không thuộc CDN của hệ thống). */
-export async function deleteSongPdfFromBunny(pdfUrl?: string | null): Promise<boolean> {
+/** Xóa tệp PDF tờ nhạc thuộc thư mục `users/{userId}/songs/` trên Cloudflare R2 (bỏ qua nếu không thuộc R2 của hệ thống). */
+export async function deleteSongPdfFromR2(pdfUrl?: string | null): Promise<boolean> {
   if (!pdfUrl) return false;
-  const objectPath = extractBunnyObjectPathFromUrl(pdfUrl);
-  if (!objectPath || !objectPath.startsWith("songs/pdfs/")) return false;
-  return deleteFromBunnyStorage(objectPath).catch(() => false);
+  const objectPath = extractR2ObjectPathFromUrl(pdfUrl);
+  if (!objectPath || !/^users\/[^/]+\/songs\//.test(objectPath)) return false;
+  return deleteFromR2Storage(objectPath).catch(() => false);
 }

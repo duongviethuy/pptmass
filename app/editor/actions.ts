@@ -6,13 +6,13 @@ import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildDatedImageFileName,
-  deleteDirectoryFromBunnyStorage,
-  deleteFromBunnyStorage,
-  downloadFromBunnyStorage,
-  extractBunnyObjectPathFromUrl,
-  isBunnyStorageConfigured,
-  uploadToBunnyStorage,
-} from "@/lib/bunny-storage";
+  deleteDirectoryFromR2Storage,
+  deleteFromR2Storage,
+  downloadFromR2Storage,
+  extractR2ObjectPathFromUrl,
+  isR2StorageConfigured,
+  uploadToR2Storage,
+} from "@/lib/r2-storage";
 import { DATE_ISO_RE, formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio, Song } from "@/lib/pptmass-types";
@@ -25,7 +25,7 @@ import {
   unifyLegacySections,
 } from "@/lib/slide-utils";
 import {
-  extractOwnedBunnyPathsFromSections,
+  extractOwnedR2PathsFromSections,
   mapSlideRowToMass,
   mapSlideRowToSummary,
   type SlideFullRow,
@@ -89,7 +89,7 @@ async function collectPathsReferencedElsewhere(
   const referenced = new Set<string>();
   const addSections = (sections: MassSection[]) => {
     for (const url of collectImageUrlsFromSections(sections)) {
-      const path = extractBunnyObjectPathFromUrl(url);
+      const path = extractR2ObjectPathFromUrl(url);
       if (path) referenced.add(path);
     }
   };
@@ -110,7 +110,7 @@ async function collectPathsReferencedElsewhere(
 
 /**
  * Lưu (tạo mới hoặc cập nhật) một bài trình chiếu Thánh lễ vào bảng `public.slides` trên Supabase.
- * Tự động chuẩn hóa dữ liệu `sections` gọn tối đa và dọn các ảnh cũ trên Bunny Storage
+ * Tự động chuẩn hóa dữ liệu `sections` gọn tối đa và dọn các ảnh cũ trên Cloudflare R2
  * (`{userId}/{slideId}/...`) nếu ảnh đó không còn được dùng trong bài slide nữa.
  */
 export async function saveMassSlide(input: {
@@ -175,10 +175,10 @@ export async function saveMassSlide(input: {
   const coverImageUrl = findCoverImageUrl(normalizedSections);
 
   const supabase = await createClient();
-  // Cấu trúc chính: `mass-images/{userId}/{slideId}/` (kèm tương thích ngược nếu có ảnh cũ ở `{userId}/{slideId}/`)
-  const ownerSlidePrefixes = [`mass-images/${user.id}/${input.id}/`, `${user.id}/${input.id}/`];
+  // Cấu trúc chuẩn trên Cloudflare R2: `users/{userId}/slides/{slideId}/`
+  const ownerSlidePrefixes = [`users/${user.id}/slides/${input.id}/`];
 
-  // Nếu đang cập nhật bài slide đã tồn tại -> đọc danh sách sections cũ để dọn ảnh thừa trên Bunny sau khi lưu
+  // Nếu đang cập nhật bài slide đã tồn tại -> đọc danh sách sections cũ để dọn ảnh thừa trên Cloudflare R2 sau khi lưu
   let previousSections: MassSection[] = [];
   let actuallyExists = false;
   if (input.isExisting) {
@@ -273,17 +273,17 @@ export async function saveMassSlide(input: {
     return { status: "error", message: "Không thể lưu bài trình chiếu. Vui lòng thử lại." };
   }
 
-  // Dọn ảnh rác trên Bunny Storage (những ảnh thuộc đúng `mass-images/{userId}/{slideId}/` đã bị gỡ khỏi bài slide và KHÔNG được tái sử dụng ở slide/section khác)
+  // Dọn ảnh rác trên Cloudflare R2 (những ảnh thuộc đúng `users/{userId}/slides/{slideId}/` đã bị gỡ khỏi bài slide và KHÔNG được tái sử dụng ở slide/section khác)
   let cleanedImagesCount = 0;
   if (previousSections.length > 0) {
-    const oldPaths = extractOwnedBunnyPathsFromSections(previousSections, ownerSlidePrefixes);
-    const newPaths = extractOwnedBunnyPathsFromSections(normalizedSections, ownerSlidePrefixes);
+    const oldPaths = extractOwnedR2PathsFromSections(previousSections, ownerSlidePrefixes);
+    const newPaths = extractOwnedR2PathsFromSections(normalizedSections, ownerSlidePrefixes);
     const candidateRemovals = [...oldPaths].filter((p) => !newPaths.has(p));
     if (candidateRemovals.length > 0) {
       const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, input.id);
       for (const oldPath of candidateRemovals) {
         if (usedElsewhere.has(oldPath)) continue;
-        const deleted = await deleteFromBunnyStorage(oldPath).catch(() => false);
+        const deleted = await deleteFromR2Storage(oldPath).catch(() => false);
         if (deleted) cleanedImagesCount += 1;
       }
     }
@@ -304,7 +304,7 @@ export async function saveMassSlide(input: {
   };
 }
 
-/** Xóa một bài trình chiếu đã lưu của người dùng và BẮT BUỘC xóa toàn bộ hình ảnh & thư mục slide đó trên Bunny Storage. */
+/** Xóa một bài trình chiếu đã lưu của người dùng và BẮT BUỘC xóa toàn bộ hình ảnh & thư mục slide đó trên Cloudflare R2. */
 export async function deleteMassSlide(slideId: string): Promise<SlideActionResult> {
   if (!isValidUuid(slideId)) {
     return { status: "error", message: "Mã bài trình chiếu không hợp lệ." };
@@ -334,23 +334,21 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
     return { status: "error", message: "Không thể xóa bài trình chiếu. Vui lòng thử lại." };
   }
 
-  // Bước 1: Xóa các hình ảnh của slide này trên Bunny Storage TRƯỚC khi xóa bản ghi Supabase
+  // Bước 1: Xóa các hình ảnh của slide này trên Cloudflare R2 TRƯỚC khi xóa bản ghi Supabase
   // (bảo vệ an toàn: giữ lại những ảnh đang được dùng chung từ thư viện ở các slide/section khác)
-  const mainSlideDir = `mass-images/${user.id}/${slideId}`;
-  const legacySlideDir = `${user.id}/${slideId}`;
+  const mainSlideDir = `users/${user.id}/slides/${slideId}`;
   const sections = existingRow && Array.isArray(existingRow.sections) ? (existingRow.sections as MassSection[]) : [];
-  const bunnyPaths = extractOwnedBunnyPathsFromSections(sections, [`${mainSlideDir}/`, `${legacySlideDir}/`]);
+  const r2Paths = extractOwnedR2PathsFromSections(sections, [`${mainSlideDir}/`]);
 
   let cleanedImagesCount = 0;
-  if (isBunnyStorageConfigured()) {
+  if (isR2StorageConfigured()) {
     const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
     const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
-    const hasSharedInLegacyDir = [...usedElsewhere].some((p) => p.startsWith(`${legacySlideDir}/`));
 
     const failedDeletes: string[] = [];
-    for (const objectPath of bunnyPaths) {
+    for (const objectPath of r2Paths) {
       if (usedElsewhere.has(objectPath)) continue;
-      const ok = await deleteFromBunnyStorage(objectPath).catch(() => false);
+      const ok = await deleteFromR2Storage(objectPath).catch(() => false);
       if (ok) {
         cleanedImagesCount += 1;
       } else {
@@ -358,17 +356,13 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
       }
     }
 
-    // Chỉ xóa cả thư mục chứa ảnh của slide trên Bunny nếu không còn ảnh nào đang được dùng chung ở slide/section khác
+    // Chỉ xóa cả thư mục chứa ảnh của slide trên Cloudflare R2 nếu không còn ảnh nào đang được dùng chung ở slide/section khác
     const mainDirDeleted = hasSharedInMainDir
       ? true
-      : await deleteDirectoryFromBunnyStorage(mainSlideDir).catch(() => false);
-    const hasLegacyPaths = [...bunnyPaths].some((p) => p.startsWith(`${legacySlideDir}/`));
-    if (hasLegacyPaths && !hasSharedInLegacyDir) {
-      await deleteDirectoryFromBunnyStorage(legacySlideDir).catch(() => false);
-    }
+      : await deleteDirectoryFromR2Storage(mainSlideDir).catch(() => false);
 
     if (failedDeletes.length > 0 && !mainDirDeleted) {
-      console.error("[slides] Failed to delete Bunny images before slide removal:", failedDeletes);
+      console.error("[slides] Failed to delete R2 images before slide removal:", failedDeletes);
       return {
         status: "error",
         message: "Không thể xóa hình ảnh đính kèm nên bài trình chiếu chưa bị xóa. Vui lòng thử lại.",
@@ -446,7 +440,7 @@ function buildDuplicateSlideTitle(originalTitle: string): string {
 
 /**
  * Nhân đôi một bài trình chiếu đã lưu thành bản sao hoàn toàn độc lập:
- * - Tự động sao chép các hình ảnh thuộc slide gốc sang thư mục mới `mass-images/{userId}/{newSlideId}/...`
+ * - Tự động sao chép các hình ảnh thuộc slide gốc sang thư mục mới `users/{userId}/slides/{newSlideId}/...`
  *   để việc sửa hoặc xóa slide gốc sau này không bao giờ làm hỏng ảnh của bản sao (và ngược lại).
  */
 export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideActionResult> {
@@ -484,12 +478,12 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
   const newSlideId = crypto.randomUUID();
 
   // Gom các URL ảnh thuộc sở hữu của slide gốc để nhân bản sang thư mục riêng của slide mới
-  const sourcePrefixes = [`mass-images/${user.id}/${sourceSlideId}/`, `${user.id}/${sourceSlideId}/`];
+  const sourcePrefixes = [`users/${user.id}/slides/${sourceSlideId}/`];
   const urlToSourcePath = new Map<string, string>();
   for (const rawUrl of collectImageUrlsFromSections(sourceSections)) {
     const trimmed = rawUrl.trim();
     if (!trimmed || urlToSourcePath.has(trimmed)) continue;
-    const objectPath = extractBunnyObjectPathFromUrl(trimmed);
+    const objectPath = extractR2ObjectPathFromUrl(trimmed);
     if (objectPath && sourcePrefixes.some((prefix) => objectPath.startsWith(prefix))) {
       urlToSourcePath.set(trimmed, objectPath);
     }
@@ -497,20 +491,20 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
 
   const urlReplacements = new Map<string, string>();
   const createdObjectPaths: string[] = [];
-  const newSlideDir = `mass-images/${user.id}/${newSlideId}`;
+  const newSlideDir = `users/${user.id}/slides/${newSlideId}`;
   const cleanupClonedImages = async () => {
     for (const path of createdObjectPaths) {
-      await deleteFromBunnyStorage(path).catch(() => false);
+      await deleteFromR2Storage(path).catch(() => false);
     }
     if (createdObjectPaths.length > 0) {
-      await deleteDirectoryFromBunnyStorage(newSlideDir).catch(() => false);
+      await deleteDirectoryFromR2Storage(newSlideDir).catch(() => false);
     }
   };
 
-  if (isBunnyStorageConfigured() && urlToSourcePath.size > 0) {
+  if (isR2StorageConfigured() && urlToSourcePath.size > 0) {
     try {
       for (const [oldUrl, oldObjectPath] of urlToSourcePath.entries()) {
-        const downloaded = await downloadFromBunnyStorage(oldObjectPath);
+        const downloaded = await downloadFromR2Storage(oldObjectPath);
         if (!downloaded) {
           throw new Error("Không thể sao chép hình ảnh đính kèm của bài trình chiếu.");
         }
@@ -520,7 +514,7 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
         const newFileName = buildDatedImageFileName(ext);
         const newObjectPath = `${newSlideDir}/${newFileName}`;
 
-        const uploaded = await uploadToBunnyStorage({
+        const uploaded = await uploadToR2Storage({
           buffer: downloaded.buffer,
           objectPath: newObjectPath,
           contentType: downloaded.contentType,
@@ -530,7 +524,7 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
       }
     } catch (error) {
       await cleanupClonedImages();
-      console.error("[slides] Failed to clone Bunny images during slide duplication:", error);
+      console.error("[slides] Failed to clone R2 images during slide duplication:", error);
       return { status: "error", message: "Không thể sao chép hình ảnh cho bản sao. Vui lòng thử lại." };
     }
   }

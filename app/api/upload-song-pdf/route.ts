@@ -4,12 +4,12 @@ import { isObjectPathOwnedByUser } from "@/lib/account";
 import { getCurrentUser } from "@/lib/auth";
 import {
   buildSafeStorageSlug,
-  bunnyFileExists,
-  deleteFromBunnyStorage,
-  isBunnyStorageConfigured,
+  deleteFromR2Storage,
+  isR2StorageConfigured,
+  r2FileExists,
   sanitizePreservedPdfFileName,
-  uploadToBunnyStorage,
-} from "@/lib/bunny-storage";
+  uploadToR2Storage,
+} from "@/lib/r2-storage";
 import { MAX_PDF_UPLOAD_BYTES, compressPdfForStorage } from "@/lib/pdf-processor";
 
 export async function POST(request: NextRequest) {
@@ -22,7 +22,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (!isBunnyStorageConfigured()) {
+    if (!isR2StorageConfigured()) {
       return NextResponse.json(
         {
           error:
@@ -68,16 +68,16 @@ export async function POST(request: NextRequest) {
     const preservedName = sanitizePreservedPdfFileName(entry.name, fallbackSlug);
     const baseWithoutExt = preservedName.replace(/\.pdf$/i, "");
     let finalFileName = preservedName;
-    let objectPath = `songs/pdfs/${user.id}/${finalFileName}`;
+    let objectPath = `users/${user.id}/songs/${finalFileName}`;
 
     for (let suffix = 2; suffix <= 20; suffix += 1) {
-      const exists = await bunnyFileExists(objectPath);
+      const exists = await r2FileExists(objectPath);
       if (!exists) break;
       finalFileName = `${baseWithoutExt} (${suffix}).pdf`;
-      objectPath = `songs/pdfs/${user.id}/${finalFileName}`;
+      objectPath = `users/${user.id}/songs/${finalFileName}`;
     }
 
-    const uploaded = await uploadToBunnyStorage({
+    const uploaded = await uploadToR2Storage({
       buffer: compressed.buffer,
       objectPath,
       contentType: "application/pdf",
@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       url: uploaded.publicUrl,
       objectPath: uploaded.objectPath,
-      storage: "bunny" as const,
+      storage: "r2" as const,
       pageCount: compressed.pageCount,
       originalBytes: compressed.originalBytes,
       compressedBytes: compressed.compressedBytes,
@@ -117,11 +117,11 @@ export async function DELETE(request: NextRequest) {
     const body = (await request.json().catch(() => null)) as { objectPath?: string } | null;
     const objectPath = typeof body?.objectPath === "string" ? body.objectPath.trim() : "";
 
-    if (!objectPath.startsWith(`songs/pdfs/${user.id}/`) || !isObjectPathOwnedByUser(objectPath, user.id)) {
+    if (!objectPath.startsWith(`users/${user.id}/songs/`) || !isObjectPathOwnedByUser(objectPath, user.id)) {
       return NextResponse.json({ error: "Đường dẫn tệp không hợp lệ." }, { status: 400 });
     }
 
-    await deleteFromBunnyStorage(objectPath);
+    await deleteFromR2Storage(objectPath);
     return NextResponse.json({ deleted: true });
   } catch (error) {
     console.error("[api/upload-song-pdf] Failed to delete PDF:", error);

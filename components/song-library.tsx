@@ -508,7 +508,7 @@ export default function SongLibrary({
                       </span>
                       <div className="flex items-center gap-1.5">
                         <a
-                          href={selectedSong.pdfUrl}
+                          href={`/api/download-song-pdf?id=${encodeURIComponent(selectedSong.id)}&inline=1`}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
@@ -524,8 +524,8 @@ export default function SongLibrary({
                       </div>
                     </div>
                     <iframe
-                      key={selectedSong.pdfUrl}
-                      src={`${selectedSong.pdfUrl}#toolbar=0&navpanes=0&view=FitH`}
+                      key={`${selectedSong.id}:${selectedSong.pdfUrl}`}
+                      src={`/api/download-song-pdf?id=${encodeURIComponent(selectedSong.id)}&inline=1#toolbar=0&navpanes=0&view=FitH`}
                       title={`Bản nhạc PDF - ${selectedSong.title}`}
                       className="h-[460px] w-full bg-slate-100"
                     />

@@ -2,10 +2,10 @@ import { cookies } from "next/headers";
 
 import type { UserRole } from "@/lib/auth";
 import {
-  extractBunnyObjectPathFromUrl,
-  isBunnyStorageConfigured,
-  listBunnyFilesRecursive,
-} from "@/lib/bunny-storage";
+  extractR2ObjectPathFromUrl,
+  isR2StorageConfigured,
+  listR2FilesRecursive,
+} from "@/lib/r2-storage";
 import { formatDateTimeVi } from "@/lib/format";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections } from "@/lib/section-media";
@@ -123,42 +123,32 @@ function getFileExtension(fileName: string): string {
 
 function detectFileKind(fileName: string, contentType: string, objectPath: string): "image" | "pdf" {
   const lower = fileName.toLowerCase();
-  if (lower.endsWith(".pdf") || contentType.includes("pdf") || objectPath.startsWith("songs/pdfs/")) {
+  if (lower.endsWith(".pdf") || contentType.includes("pdf") || /\/songs\//.test(objectPath)) {
     return "pdf";
   }
   return "image";
 }
 
 function detectFileCategory(objectPath: string, userId: string): UploadedFileCategory {
-  if (objectPath.startsWith(`songs/pdfs/${userId}/`)) return "song-pdf";
-  if (
-    objectPath === `avatar/${userId}.jpg` ||
-    objectPath.startsWith(`avatar/${userId}.`) ||
-    objectPath.startsWith(`mass-images/${userId}/avatar/`)
-  ) {
+  if (objectPath.startsWith(`users/${userId}/songs/`)) return "song-pdf";
+  if (objectPath === `users/${userId}/avatar.jpg` || objectPath.startsWith(`users/${userId}/avatar.`)) {
     return "avatar-image";
   }
-  if (objectPath.startsWith(`mass-images/${userId}/sections/`)) return "section-image";
+  if (objectPath.startsWith(`users/${userId}/sections/`)) return "section-image";
   return "slide-image";
 }
 
-/** Kiểm tra một objectPath có thuộc quyền sở hữu hợp lệ của `userId` hay không. */
+/** Kiểm tra một objectPath có thuộc quyền sở hữu hợp lệ của `userId` (`users/{userId}/...`) hay không. */
 export function isObjectPathOwnedByUser(objectPath: string, userId: string): boolean {
   const trimmed = objectPath.trim();
   if (!trimmed || trimmed.includes("..") || trimmed.startsWith("/")) return false;
-  return (
-    trimmed === `avatar/${userId}.jpg` ||
-    trimmed.startsWith(`avatar/${userId}.`) ||
-    trimmed.startsWith(`mass-images/${userId}/`) ||
-    trimmed.startsWith(`songs/pdfs/${userId}/`) ||
-    trimmed.startsWith(`${userId}/`)
-  );
+  return trimmed.startsWith(`users/${userId}/`);
 }
 
-function collectSectionBunnyPaths(sections: MassSection[]): Set<string> {
+function collectSectionR2Paths(sections: MassSection[]): Set<string> {
   const paths = new Set<string>();
   for (const url of collectImageUrlsFromSections(sections)) {
-    const objectPath = extractBunnyObjectPathFromUrl(url);
+    const objectPath = extractR2ObjectPathFromUrl(url);
     if (objectPath) paths.add(objectPath);
   }
   return paths;
@@ -194,7 +184,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       profile: null,
       stats: emptyStats,
       files: [],
-      storageConfigured: isBunnyStorageConfigured(),
+      storageConfigured: isR2StorageConfigured(),
       profileTableMissing: false,
     };
   }
@@ -206,24 +196,17 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     typeof user.app_metadata?.provider === "string" ? user.app_metadata.provider : "email";
   const providerLabel = providerRaw === "email" ? "Email & Mật khẩu" : providerRaw.toUpperCase();
 
-  const storageConfigured = isBunnyStorageConfigured();
+  const storageConfigured = isR2StorageConfigured();
 
-  // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát của user, và tệp trên kho lưu trữ
-  const [profileRes, slidesRes, sectionsRes, songsRes, massImages, songPdfs, avatarDirFiles, cookieStore] =
-    await Promise.all([
-      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-      supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
-      supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
-      supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
-      storageConfigured ? listBunnyFilesRecursive(`mass-images/${user.id}`) : Promise.resolve([]),
-      storageConfigured ? listBunnyFilesRecursive(`songs/pdfs/${user.id}`) : Promise.resolve([]),
-      storageConfigured ? listBunnyFilesRecursive("avatar", 1) : Promise.resolve([]),
-      cookies(),
-    ]);
-
-  const userAvatarFiles = avatarDirFiles.filter(
-    (item) => item.objectPath === `avatar/${user.id}.jpg` || item.objectPath.startsWith(`avatar/${user.id}.`),
-  );
+  // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát của user, và toàn bộ tệp dưới `users/{userId}/`
+  const [profileRes, slidesRes, sectionsRes, songsRes, allRawFiles, cookieStore] = await Promise.all([
+    supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+    supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
+    supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
+    supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
+    storageConfigured ? listR2FilesRecursive(`users/${user.id}`, 4) : Promise.resolve([]),
+    cookies(),
+  ]);
   const cookieColor = parseFavoriteColorCookie(
     cookieStore.get(FAVORITE_COLOR_COOKIE_NAME)?.value,
     user.id,
@@ -256,7 +239,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
 
   for (const row of slideRows) {
     const sections = Array.isArray(row.sections) ? row.sections : [];
-    for (const objectPath of collectSectionBunnyPaths(sections)) {
+    for (const objectPath of collectSectionR2Paths(sections)) {
       registerUsage(objectPath, {
         kind: "slide",
         id: row.id,
@@ -268,7 +251,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
 
   for (const row of sectionRows) {
     if (!row.section_data) continue;
-    for (const objectPath of collectSectionBunnyPaths([row.section_data])) {
+    for (const objectPath of collectSectionR2Paths([row.section_data])) {
       registerUsage(objectPath, {
         kind: "section",
         id: row.id,
@@ -280,7 +263,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
 
   for (const row of songRows) {
     if (!row.pdf_url) continue;
-    const objectPath = extractBunnyObjectPathFromUrl(row.pdf_url);
+    const objectPath = extractR2ObjectPathFromUrl(row.pdf_url);
     if (objectPath) {
       registerUsage(objectPath, {
         kind: "song",
@@ -296,7 +279,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       ? (profileRow.avatar_url ?? "")
       : readStringMeta(meta, ["avatar_url"]);
   if (resolvedAvatarUrl) {
-    const avatarObjectPath = extractBunnyObjectPathFromUrl(resolvedAvatarUrl);
+    const avatarObjectPath = extractR2ObjectPathFromUrl(resolvedAvatarUrl);
     if (avatarObjectPath) {
       registerUsage(avatarObjectPath, {
         kind: "avatar",
@@ -307,7 +290,6 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     }
   }
 
-  const allRawFiles = [...userAvatarFiles, ...massImages, ...songPdfs];
   const seenPaths = new Set<string>();
   const files: ManagedUploadedFile[] = [];
 

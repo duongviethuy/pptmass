@@ -11,13 +11,10 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { CSS } from "@dnd-kit/utilities";
 import {
   SortableContext,
   horizontalListSortingStrategy,
   sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import {
   AlertTriangle,
@@ -27,7 +24,6 @@ import {
   Copy,
   Film,
   GripVertical,
-  Image as FocusImageIcon,
   Image as ImageIcon,
   Maximize2,
   Music2,
@@ -179,7 +175,7 @@ type SectionStudioEditorProps = {
 /**
  * Trình chỉnh sửa Section trực tiếp phong cách PowerPoint/Canva (1:1 với bản xuất .pptx):
  * - Bố cục thường: canvas WYSIWYG, filmstrip tùy chọn và inspector giao cho `SlideInspectorPanel`.
- * - Focus Mode: cột Slide View dọc đảm nhiệm toàn bộ tính năng của dải slide (xem trước thu nhỏ, kéo thả, chọn nhiều, chèn nội dung/lời hát, xóa tiêu đề/xóa tất cả) và thanh tab công cụ đặt ở header sidebar phải.
+ * - Focus Mode: dải slide ngang đặt ngay phía dưới viewport (hỗ trợ xem trước thu nhỏ, quét chọn nhiều, kéo thả, Ctrl+C/Ctrl+V, chèn nội dung/lời hát) và thanh tab công cụ đặt ở header sidebar phải.
  * - Chảy chữ 2 chiều (bidirectional reflow) + giữ nguyên căn đều justify & tiền tố câu hát bất biến.
  */
 function SectionStudioEditorInner({
@@ -209,6 +205,7 @@ function SectionStudioEditorInner({
   onActiveSlideIndexChange,
 }: SectionStudioEditorProps) {
   const thumbTrackRef = useRef<HTMLDivElement>(null);
+  const canvasStageRef = useRef<HTMLDivElement>(null);
   const thumbCardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const bodyMirrorRef = useRef<HTMLDivElement>(null);
   const bodyEditableRef = useRef<HTMLDivElement>(null);
@@ -244,8 +241,10 @@ function SectionStudioEditorInner({
   const [isBodyOverflowing, setIsBodyOverflowing] = useState(false);
   const [canScrollThumbLeft, setCanScrollThumbLeft] = useState(false);
   const [canScrollThumbRight, setCanScrollThumbRight] = useState(false);
-  const [showFilmstrip, setShowFilmstrip] = useState(false);
+  const [showFilmstrip, setShowFilmstrip] = useState(() => focusMode);
   const [canvasZoom, setCanvasZoom] = useState(100);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
+  const [isDraggingImageOnCanvas, setIsDraggingImageOnCanvas] = useState(false);
   const [focusTool, setFocusTool] = useState<"content" | "design" | "images">(
     section.kind === "image" ? "images" : "content",
   );
@@ -254,6 +253,7 @@ function SectionStudioEditorInner({
   const [showClearAllSlidesConfirm, setShowClearAllSlidesConfirm] = useState(false);
   const [showInsertPrayerModal, setShowInsertPrayerModal] = useState(false);
   const [showInsertSongModal, setShowInsertSongModal] = useState(false);
+  const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{ left: number; top: number; width: number; height: number } | null>(
     null,
   );
@@ -1685,13 +1685,191 @@ function SectionStudioEditorInner({
     );
   }
 
+  useEffect(() => {
+    if (!clipboardFeedback) return;
+    const timer = window.setTimeout(() => setClipboardFeedback(null), 2400);
+    return () => window.clearTimeout(timer);
+  }, [clipboardFeedback]);
+
+  useEffect(() => {
+    if (section.kind === "image") return;
+    const CLIPBOARD_KEY = "pptmass:slide-clipboard";
+
+    const isTextInputFocused = (target: EventTarget | null) => {
+      const el = (target instanceof HTMLElement ? target : document.activeElement) as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+      if (el.isContentEditable) return true;
+      return Boolean(el.closest('[contenteditable="true"]'));
+    };
+
+    const handleSlideCopyPaste = (event: globalThis.KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== "c" && key !== "v") return;
+      if (isEditingBody || isEditingTitle || isEditingSubheading || isTextInputFocused(event.target)) {
+        return;
+      }
+
+      if (key === "c") {
+        const selectionText = window.getSelection()?.toString().trim();
+        if (selectionText) return;
+        const selectedSlides = editableSlides.filter((s) => selectedIdSet.has(s.id));
+        const toCopy = selectedSlides.length > 0 ? selectedSlides : activeEditableSlide ? [activeEditableSlide] : [];
+        if (toCopy.length === 0) return;
+
+        event.preventDefault();
+        try {
+          const payload = toCopy.map((slide) => ({
+            ...slide,
+            backgroundImage: slide.backgroundImage ? { ...slide.backgroundImage } : undefined,
+            images: slide.images ? slide.images.map((img) => ({ ...img, position: img.position ? { ...img.position } : undefined })) : undefined,
+          }));
+          window.sessionStorage.setItem(CLIPBOARD_KEY, JSON.stringify(payload));
+          setClipboardFeedback(`Đã sao chép ${payload.length} slide · Ctrl+V để dán`);
+        } catch {
+          setClipboardFeedback("Không thể sao chép slide vào bộ nhớ tạm.");
+        }
+        return;
+      }
+
+      if (key === "v") {
+        if (readOnly) return;
+        let raw: string | null = null;
+        try {
+          raw = window.sessionStorage.getItem(CLIPBOARD_KEY);
+        } catch {
+          raw = null;
+        }
+        if (!raw) return;
+
+        let parsed: EditableSlideItem[] = [];
+        try {
+          const data = JSON.parse(raw) as unknown;
+          if (Array.isArray(data)) {
+            parsed = data.filter((item): item is EditableSlideItem => Boolean(item && typeof item === "object"));
+          }
+        } catch {
+          return;
+        }
+        if (parsed.length === 0) return;
+
+        event.preventDefault();
+        const insertAt = editableSlides.length === 0 ? 0 : Math.min(editableSlides.length, safeSlideIdx + 1);
+        const cloned: EditableSlideItem[] = parsed.map((item) => ({
+          ...item,
+          id: `slide-${generateUuid()}`,
+          flowWithPrev: false,
+          backgroundImage: item.backgroundImage ? { ...item.backgroundImage } : undefined,
+          images: item.images
+            ? item.images.map((img) => ({
+                ...img,
+                id: `img-${generateUuid().slice(0, 8)}`,
+                position: img.position ? { ...img.position } : undefined,
+              }))
+            : undefined,
+        }));
+
+        const nextSlides = [
+          ...editableSlides.slice(0, insertAt),
+          ...cloned,
+          ...editableSlides.slice(insertAt),
+        ];
+        if (section.kind === "text") {
+          onChange({ ...section, slides: nextSlides, content: nextSlides[0]?.body ?? section.content });
+        } else {
+          onChange({ ...section, slides: nextSlides });
+        }
+        setActiveSlideIdx(insertAt);
+        setSlideSelection({
+          sectionId: section.id,
+          ids: cloned.map((s) => s.id),
+          anchorId: cloned[0].id,
+        });
+        setClipboardFeedback(`Đã dán ${cloned.length} slide`);
+      }
+    };
+
+    window.addEventListener("keydown", handleSlideCopyPaste);
+    return () => window.removeEventListener("keydown", handleSlideCopyPaste);
+  }, [
+    section,
+    readOnly,
+    editableSlides,
+    selectedIdSet,
+    activeEditableSlide,
+    safeSlideIdx,
+    isEditingBody,
+    isEditingTitle,
+    isEditingSubheading,
+    onChange,
+  ]);
+
+  useEffect(() => {
+    if (readOnly) return;
+    const handleWindowPasteImage = (event: globalThis.ClipboardEvent) => {
+      const items = event.clipboardData?.items;
+      if (!items || items.length === 0) return;
+      let imageFile: File | null = null;
+      for (const item of Array.from(items)) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          imageFile = item.getAsFile();
+          if (imageFile) break;
+        }
+      }
+      if (!imageFile) return;
+
+      event.preventDefault();
+      if (section.kind === "image") {
+        handleMainImageUpload(imageFile);
+      } else {
+        handleInlineImageUpload(imageFile);
+      }
+    };
+
+    window.addEventListener("paste", handleWindowPasteImage);
+    return () => window.removeEventListener("paste", handleWindowPasteImage);
+  });
+
+  useEffect(() => {
+    if (!workspaceMode) return;
+    const el = canvasStageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const nextW = Math.round(rect.width);
+        const nextH = Math.round(rect.height);
+        setStageSize((prev) =>
+          prev && Math.abs(prev.width - nextW) <= 2 && Math.abs(prev.height - nextH) <= 2
+            ? prev
+            : { width: nextW, height: nextH },
+        );
+      }
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [workspaceMode, showFilmstrip, hideInspector]);
+
   const draggingSlideIdx = draggingSlideId ? editableSlides.findIndex((s) => s.id === draggingSlideId) : -1;
   const draggingSlide = draggingSlideIdx >= 0 ? editableSlides[draggingSlideIdx] : undefined;
   const defaultSectionMeta = SECTION_META[section.kind];
   const DefaultSectionIcon = defaultSectionMeta.icon;
   const fallbackSlideCount = section.kind === "image" ? 1 : editableSlides.length;
   const canvasBaseWidth = aspectRatio === "4:3" ? 500 : 680;
-  const canvasMaxWidth = Math.round((canvasBaseWidth * canvasZoom) / 100);
+  const computedFitWidth = useMemo(() => {
+    if (!workspaceMode || !stageSize) return canvasBaseWidth;
+    const slideRatio = aspectRatio === "4:3" ? 4 / 3 : 16 / 9;
+    const navReserve = section.kind !== "image" && editableSlides.length > 1 ? 104 : 0;
+    const availW = Math.max(220, stageSize.width - navReserve - 40);
+    const availH = Math.max(150, stageSize.height - 28);
+    return Math.min(availW, availH * slideRatio);
+  }, [workspaceMode, stageSize, canvasBaseWidth, aspectRatio, section.kind, editableSlides.length]);
+  const canvasMaxWidth = Math.max(200, Math.round((computedFitWidth * canvasZoom) / 100));
 
   return (
       <div
@@ -1700,248 +1878,172 @@ function SectionStudioEditorInner({
           workspaceMode
             ? cn(
               "min-h-0 lg:h-full lg:overflow-hidden",
-              focusMode
-                ? "lg:grid-cols-[184px_minmax(0,1fr)_330px]"
-                : hideInspector
-                  ? "lg:grid-cols-1"
+              hideInspector
+                ? "lg:grid-cols-1"
+                : focusMode
+                  ? "lg:grid-cols-[minmax(0,1fr)_336px] xl:grid-cols-[minmax(0,1fr)_360px]"
                   : "lg:grid-cols-[minmax(0,1fr)_290px]",
             )
           : "items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px] xl:grid-cols-[minmax(0,1fr)_340px]",
       )}
     >
-      {focusMode && (
-        <aside className="focus-slide-nav flex max-h-72 min-h-0 flex-col border-b border-violet-100/80 bg-white/90 p-2 lg:h-full lg:max-h-none lg:border-r lg:border-b-0">
-          <div className="mb-1.5 flex shrink-0 items-center justify-between gap-1 px-0.5">
-            <div className="min-w-0">
-              <h2 className="text-[11px] font-bold text-slate-800">Slide</h2>
-              <p className="text-[10px] leading-tight text-slate-500">
-                {section.kind === "image"
-                  ? "Ảnh toàn màn"
-                  : editableSlides.length === 0
-                    ? "0 slide"
-                    : `${safeSlideIdx + 1} / ${editableSlides.length}`}
-              </p>
-            </div>
-            {section.kind !== "image" && !readOnly && (
-              <div className="flex items-center gap-0.5">
-                <button type="button" onClick={addBlankSlideAfterCurrent} title="Thêm slide" aria-label="Thêm slide" className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"><Plus className="size-3.5" /></button>
-                <button type="button" onClick={() => duplicateSlideAt(safeSlideIdx)} disabled={editableSlides.length === 0} title="Nhân bản slide" aria-label="Nhân bản slide" className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-40"><Copy className="size-3.5" /></button>
-                <button type="button" onClick={() => removeSlideAt(safeSlideIdx)} disabled={editableSlides.length === 0} title="Xóa slide" aria-label="Xóa slide" className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40"><Trash2 className="size-3.5" /></button>
-              </div>
-            )}
-          </div>
-          {section.kind === "image" ? (
-            <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-2.5 text-center">
-              <FocusImageIcon className="mx-auto mb-1.5 size-4 text-violet-600" />
-              <p className="text-[11px] font-semibold text-slate-700">Ảnh toàn màn</p>
-              <p className="mt-0.5 text-[10px] leading-4 text-slate-500">Mục ảnh không tính vào số slide.</p>
-            </div>
-          ) : editableSlides.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/60 p-2.5 text-center text-[10px] leading-4 text-slate-500">
-              {section.kind === "song"
-                ? "Chưa có slide — chọn phần lời bên dưới hoặc bấm +."
-                : "Chưa có slide. Bấm + để thêm slide đầu tiên."}
-            </div>
-          ) : (
-            <div className="relative min-h-0 flex-1 overflow-hidden">
-              <DndContext id={`focus-slides-${section.id}`} sensors={thumbSensors} collisionDetection={closestCenter} onDragStart={handleThumbDragStart} onDragEnd={handleThumbDragEnd} onDragCancel={() => { setDraggingSlideId(null); setDraggingClusterIds([]); }}>
-                <SortableContext items={editableSlides.map((slide) => slide.id)} strategy={verticalListSortingStrategy}>
-                  <div
-                    ref={thumbTrackRef}
-                    onPointerDown={handleThumbTrackPointerDown}
-                    className="h-full space-y-1.5 overflow-y-auto pr-0.5 pb-1 select-none"
-                  >
-                    {editableSlides.map((slide, index) => {
-                      const isActive = index === safeSlideIdx;
-                      return (
-                        <FocusSlideNavigatorItem
-                          key={slide.id}
-                          id={slide.id}
-                          index={index}
-                          active={isActive}
-                          selected={selectedIdSet.has(slide.id)}
-                          multiSelected={hasMultiSelection && selectedIdSet.has(slide.id)}
-                          dragging={draggingClusterSet.has(slide.id)}
-                          disabled={readOnly}
-                          onRegisterEl={registerThumbEl}
-                          onSelect={(event) => handleThumbnailClick(index, event)}
-                          onDuplicate={() => duplicateSlideAt(index)}
-                          onRemove={() => removeSlideAt(index)}
-                          canRemove={true}
-                        >
-                          <SlideScaledFrame
-                            aspectRatio={aspectRatio}
-                            dims={dims}
-                            resolvedTheme={resolvedTheme}
-                            backgroundImage={slide.backgroundImage}
-                            initialWidthPx={142}
-                            className="rounded-[4px] border border-slate-200/80"
-                          >
-                            {renderStaticSlideContent(slide, index)}
-                          </SlideScaledFrame>
-                        </FocusSlideNavigatorItem>
-                      );
-                    })}
-                  </div>
-                </SortableContext>
-
-                {marqueeBox && (
-                  <div
-                    aria-hidden
-                    style={{
-                      left: marqueeBox.left,
-                      top: marqueeBox.top,
-                      width: marqueeBox.width,
-                      height: marqueeBox.height,
-                    }}
-                    className="pointer-events-none absolute z-30 rounded-[4px] border border-violet-500 bg-violet-500/15"
-                  />
-                )}
-
-                {typeof document !== "undefined" &&
-                  createPortal(
-                    <DragOverlay dropAnimation={null}>
-                      {draggingSlide && draggingSlideIdx >= 0 ? (
-                        <div className="w-[156px] rounded-lg border-2 border-violet-500 bg-white p-1 shadow-xl">
-                          <div className="mb-1 flex items-center justify-between gap-1 px-0.5">
-                            <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-[4px] bg-violet-600 px-1 text-[10px] font-extrabold text-white">
-                              {draggingSlideIdx + 1}
-                            </span>
-                            {draggingClusterIds.length > 1 && (
-                              <span className="inline-flex h-4 items-center rounded-full bg-violet-600 px-1.5 text-[9px] font-extrabold text-white">
-                                {draggingClusterIds.length} slide
-                              </span>
-                            )}
-                          </div>
-                          <SlideScaledFrame
-                            aspectRatio={aspectRatio}
-                            dims={dims}
-                            resolvedTheme={resolvedTheme}
-                            backgroundImage={draggingSlide.backgroundImage}
-                            initialWidthPx={144}
-                            className="rounded-[4px] border border-slate-200/80"
-                          >
-                            {renderStaticSlideContent(draggingSlide, draggingSlideIdx)}
-                          </SlideScaledFrame>
-                        </div>
-                      ) : null}
-                    </DragOverlay>,
-                    document.body,
-                  )}
-              </DndContext>
-            </div>
-          )}
-          {hasMultiSelection && (
-            <div className="mt-1.5 shrink-0 space-y-1 border-t border-slate-100 pt-1.5">
-              <p className="text-center text-[10px] font-semibold text-violet-700">Đang chọn {selectedOrderedIds.length} slide</p>
-              <div className="grid grid-cols-2 gap-1">
-                <button type="button" onClick={duplicateSelectedSlides} className="rounded-md border border-violet-200 px-1.5 py-1 text-[10px] font-bold text-violet-700 hover:bg-violet-50">Nhân đôi</button>
-                <button type="button" onClick={removeSelectedSlides} className="rounded-md border border-rose-200 px-1.5 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Xóa ({selectedOrderedIds.length})</button>
-              </div>
-              <button type="button" onClick={clearMultiSelection} className="w-full rounded-md border border-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Bỏ chọn</button>
-            </div>
-          )}
-          {!readOnly && section.kind === "song" && linkedSong && (
-            <div className="mt-1.5 shrink-0 space-y-1 border-t border-slate-100 pt-1.5">
-              <div className="flex flex-wrap gap-1">
-                {linkedSong.parts.map((part) => (
-                  <button
-                    key={part.id}
-                    type="button"
-                    onClick={() => appendSongPartSlides(part.id)}
-                    className={cn(
-                      "inline-flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition",
-                      part.kind === "chorus"
-                        ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
-                        : "border-slate-200 bg-slate-50 text-slate-700 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
-                    )}
-                  >
-                    <Plus className="size-2.5" /> {part.label}
-                  </button>
-                ))}
-              </div>
-              {linkedSong.parts.length > 1 && (
-                <button
-                  type="button"
-                  onClick={applyRepeatChorusSlides}
-                  title="Tự động chèn Điệp khúc xen kẽ sau mỗi Phiên khúc"
-                  className="inline-flex w-full items-center justify-center gap-1 rounded-md border border-violet-200 bg-violet-50 px-2 py-1 text-[10px] font-bold text-violet-700 transition hover:bg-violet-100"
-                >
-                  <Sparkles className="size-3" /> Lặp Điệp khúc
-                </button>
-              )}
-            </div>
-          )}
-          {!readOnly && (section.kind === "text" || section.kind === "prayer") && (
-            <div className="mt-1.5 grid shrink-0 grid-cols-2 gap-1 border-t border-slate-100 pt-1.5">
-              <button
-                type="button"
-                onClick={() => setShowInsertPrayerModal(true)}
-                title="Chèn Kinh có sẵn từ thư viện"
-                className="inline-flex items-center justify-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-1.5 py-1 text-[10px] font-bold text-teal-700 transition hover:bg-teal-100"
-              >
-                <BookHeart className="size-3 shrink-0" /> Kinh
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowInsertSongModal(true)}
-                title="Chèn lời Bài hát từ thư viện"
-                className="inline-flex items-center justify-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-1 text-[10px] font-bold text-rose-700 transition hover:bg-rose-100"
-              >
-                <Music2 className="size-3 shrink-0" /> Bài hát
-              </button>
-            </div>
-          )}
-          {!readOnly && section.kind !== "image" && editableSlides.length > 0 && (
-            <div className="mt-1.5 shrink-0 border-t border-slate-100 pt-1.5">
-              <button type="button" onClick={() => setShowClearAllSlidesConfirm(true)} className="w-full rounded-md border border-rose-200 px-2 py-1 text-[10px] font-semibold text-rose-600 transition hover:bg-rose-50">Xóa tất cả slide</button>
-            </div>
-          )}
-          {!hasMultiSelection && <div className="mt-1 shrink-0 text-center text-[9px] text-slate-400">Quét chuột chọn nhiều · Kéo ⠿ đổi vị trí</div>}
-        </aside>
-      )}
-
-      {/* Cột chính (Giữa): 1 Slide duy nhất WYSIWYG + Dải hình thu nhỏ kéo thả */}
+      {/* Cột chính (Giữa): Fixed Center Workspace gồm Header bar + Canvas auto-fit + Filmstrip ngang */}
       <div
         className={cn(
           "flex min-w-0 flex-col",
           workspaceMode
-            ? "min-h-0 overflow-y-auto border-b border-slate-200 p-4 sm:p-5 lg:border-b-0 lg:p-5"
+            ? "min-h-0 border-b border-slate-200 bg-slate-100/75 lg:h-full lg:overflow-hidden lg:border-b-0"
             : "",
         )}
       >
-        <div className="mx-auto flex w-full min-w-0 max-w-[880px] flex-1 flex-col gap-3">
-          {/* Thanh trên cùng: tiêu đề slide và chế độ tiêu đề */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div
+          className={cn(
+            "flex w-full min-w-0 flex-1 flex-col",
+            workspaceMode ? "min-h-0 overflow-hidden" : "mx-auto max-w-[880px] gap-3",
+          )}
+        >
+          {/* Thanh trên cùng của vùng giữa: tiêu đề mục + zoom/Fit + bật/tắt dải slide */}
+          <div
+            className={cn(
+              "flex shrink-0 flex-wrap items-center justify-between gap-2",
+              workspaceMode
+                ? "border-b border-slate-200/80 bg-white/90 px-3.5 py-2 backdrop-blur-xs"
+                : "gap-2.5",
+            )}
+          >
             {headerSlot ? (
               <div className="min-w-0 flex-1">{headerSlot}</div>
             ) : (
-              <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2.5">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <span
-                    className={cn(
-                      "inline-flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold",
-                      defaultSectionMeta.color,
-                    )}
-                  >
-                    <DefaultSectionIcon className="size-3.5" /> {defaultSectionMeta.label}
-                  </span>
-                  <h2 className="truncate text-base font-bold text-slate-900">
-                    {section.title || "Chưa đặt tiêu đề"}
-                  </h2>
-                </div>
-                <span className="shrink-0 rounded-full bg-slate-200/70 px-2.5 py-1 text-xs font-bold text-slate-600">
-                  {fallbackSlideCount} slide
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold",
+                    defaultSectionMeta.color,
+                  )}
+                >
+                  <DefaultSectionIcon className="size-3.5" /> {defaultSectionMeta.label}
+                </span>
+                <h2 className="truncate text-sm font-bold text-slate-900">
+                  {section.title || "Chưa đặt tiêu đề"}
+                </h2>
+                <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
+                  {section.kind === "image"
+                    ? "Ảnh toàn màn"
+                    : editableSlides.length === 0
+                      ? "0 slide"
+                      : `Slide ${safeSlideIdx + 1}/${fallbackSlideCount}`}
                 </span>
               </div>
             )}
 
+            {workspaceMode && (
+              <div className="flex shrink-0 items-center gap-1 text-[11px] font-semibold text-slate-600">
+                <button
+                  type="button"
+                  onClick={() => setCanvasZoom((z) => Math.max(60, z - 10))}
+                  aria-label="Thu nhỏ canvas"
+                  title="Thu nhỏ"
+                  className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
+                >
+                  <ZoomOut className="size-3.5" />
+                </button>
+                <span className="w-9 text-center tabular-nums">{canvasZoom}%</span>
+                <button
+                  type="button"
+                  onClick={() => setCanvasZoom((z) => Math.min(140, z + 10))}
+                  aria-label="Phóng to canvas"
+                  title="Phóng to"
+                  className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
+                >
+                  <ZoomIn className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCanvasZoom(100)}
+                  title="Vừa khung làm việc (Fit)"
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-lg px-2 transition",
+                    canvasZoom === 100
+                      ? "bg-violet-50 text-violet-700"
+                      : "text-slate-600 hover:bg-violet-50 hover:text-violet-700",
+                  )}
+                >
+                  <Maximize2 className="size-3" /> Fit
+                </button>
+                {section.kind !== "image" && (
+                  <button
+                    type="button"
+                    onClick={() => setShowFilmstrip((v) => !v)}
+                    title={showFilmstrip ? "Thu gọn dải slide để mở rộng canvas" : "Hiện dải slide bên dưới"}
+                    className={cn(
+                      "ml-1 inline-flex h-7 items-center gap-1 rounded-lg border px-2 transition",
+                      showFilmstrip
+                        ? "border-violet-200 bg-violet-50 text-violet-700"
+                        : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:text-violet-700",
+                    )}
+                  >
+                    <Film className="size-3.5" />
+                    <span className="hidden sm:inline">{showFilmstrip ? "Ẩn dải slide" : "Hiện dải slide"}</span>
+                  </button>
+                )}
+                {!focusMode && onToggleInspector && (
+                  <button
+                    type="button"
+                    onClick={onToggleInspector}
+                    title={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-slate-600 transition hover:bg-violet-50 hover:text-violet-700"
+                  >
+                    <PanelRight className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
-          {/* Viewport chính: luôn hiển thị DUY NHẤT 1 slide lớn sắc nét */}
-          <div className="relative rounded-2xl border border-slate-200/80 bg-slate-100/90 p-3.5 sm:p-5">
+          {/* Viewport chính: tự động Fit cả 2 chiều trong vùng trống còn lại, căn giữa tuyệt đối, hỗ trợ kéo thả ảnh */}
+          <div
+            ref={canvasStageRef}
+            onDragOver={(event) => {
+              if (readOnly) return;
+              if (Array.from(event.dataTransfer.types).includes("Files")) {
+                event.preventDefault();
+                if (!isDraggingImageOnCanvas) setIsDraggingImageOnCanvas(true);
+              }
+            }}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setIsDraggingImageOnCanvas(false);
+              }
+            }}
+            onDrop={(event) => {
+              setIsDraggingImageOnCanvas(false);
+              if (readOnly) return;
+              const droppedFiles = Array.from(event.dataTransfer.files ?? []).filter((f) =>
+                f.type.startsWith("image/"),
+              );
+              if (droppedFiles.length === 0) return;
+              event.preventDefault();
+              if (section.kind === "image") {
+                handleMainImageUpload(droppedFiles[0]);
+              } else {
+                for (const file of droppedFiles) {
+                  handleInlineImageUpload(file);
+                }
+              }
+            }}
+            className={cn(
+              "relative flex flex-col items-center justify-center transition-colors",
+              workspaceMode
+                ? cn(
+                    "min-h-[260px] flex-1 p-3 sm:p-4 lg:min-h-0",
+                    canvasZoom > 100 ? "overflow-auto" : "overflow-hidden",
+                  )
+                : "rounded-2xl border border-slate-200/80 bg-slate-100/90 p-3.5 sm:p-5",
+              isDraggingImageOnCanvas && "bg-violet-50/70 ring-2 ring-inset ring-violet-400",
+            )}
+          >
             {section.kind === "image" ? (
-              <div className="mx-auto w-full" style={{ maxWidth: canvasMaxWidth }}>
+              <div className="mx-auto shrink-0" style={{ width: canvasMaxWidth, maxWidth: canvasZoom > 100 ? undefined : "100%" }}>
                 <SlideScaledFrame
                   aspectRatio={aspectRatio}
                   dims={dims}
@@ -1984,7 +2086,7 @@ function SectionStudioEditorInner({
                 </SlideScaledFrame>
               </div>
             ) : (
-              <div className="relative flex items-center justify-center gap-2 sm:gap-3">
+              <div className="relative flex w-full items-center justify-center gap-2 sm:gap-3">
                 {editableSlides.length > 1 && (
                   <button
                     type="button"
@@ -1998,7 +2100,7 @@ function SectionStudioEditorInner({
                   </button>
                 )}
 
-                <div className="w-full min-w-0" style={{ maxWidth: canvasMaxWidth }}>
+                <div className="shrink-0" style={{ width: canvasMaxWidth, maxWidth: canvasZoom > 100 ? undefined : "100%" }}>
                   <SlideScaledFrame
                     aspectRatio={aspectRatio}
                     dims={dims}
@@ -2329,88 +2431,35 @@ function SectionStudioEditorInner({
             )}
 
             {section.kind !== "image" && isBodyOverflowing && (
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              <div className="mt-2.5 flex shrink-0 items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900">
                 <AlertTriangle className="size-4 shrink-0 text-amber-600" />
                 <span>Có từ quá dài vượt khỏi khung slide — hãy giảm nhẹ cỡ chữ để chữ nằm gọn trong khung.</span>
               </div>
             )}
           </div>
 
-          {workspaceMode && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 shadow-2xs">
-              <span className="text-slate-800">
-                {section.kind === "image"
-                  ? "Ảnh toàn màn"
-                  : editableSlides.length === 0
-                    ? "Chưa có slide"
-                    : `Slide ${safeSlideIdx + 1}/${editableSlides.length}`}
-              </span>
-              <div className="ml-auto flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => setCanvasZoom((z) => Math.max(60, z - 10))}
-                  aria-label="Thu nhỏ canvas"
-                  title="Thu nhỏ"
-                  className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
-                >
-                  <ZoomOut className="size-3.5" />
-                </button>
-                <span className="w-10 text-center tabular-nums">{canvasZoom}%</span>
-                <button
-                  type="button"
-                  onClick={() => setCanvasZoom((z) => Math.min(140, z + 10))}
-                  aria-label="Phóng to canvas"
-                  title="Phóng to"
-                  className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
-                >
-                  <ZoomIn className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCanvasZoom(100)}
-                  title="Vừa khung làm việc"
-                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-slate-600 transition hover:bg-violet-50 hover:text-violet-700"
-                >
-                  <Maximize2 className="size-3" /> Fit
-                </button>
-              </div>
-              {!focusMode && section.kind !== "image" && (
-                <button
-                  type="button"
-                  onClick={() => setShowFilmstrip((v) => !v)}
-                  className={cn(
-                    "inline-flex h-7 items-center gap-1 rounded-lg px-2 transition",
-                    showFilmstrip
-                      ? "bg-violet-50 text-violet-700"
-                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
-                  )}
-                >
-                    <Film className="size-3.5" /> {showFilmstrip ? "Ẩn dải slide" : "Dải slide"}
-                </button>
+          {/* Dải hình thu nhỏ (Thumbnail Filmstrip) gắn cố định ở đáy Center Workspace, không bị đẩy khỏi viewport */}
+          {section.kind !== "image" && showFilmstrip && (
+            <div
+              className={cn(
+                "min-w-0 shrink-0 bg-white",
+                workspaceMode
+                  ? "border-t border-slate-200/90 px-3 py-2"
+                  : "rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs",
               )}
-              {!focusMode && onToggleInspector && (
-                <button
-                  type="button"
-                  onClick={onToggleInspector}
-                  title={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-slate-600 transition hover:bg-violet-50 hover:text-violet-700"
-                >
-                  <PanelRight className="size-3.5" /> {hideInspector ? "Hiện tùy chỉnh" : "Ẩn tùy chỉnh"}
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Dải hình thu nhỏ (Thumbnail Filmstrip) — chỉ dùng ngoài Focus Mode (chỉnh sửa mẫu) */}
-          {!focusMode && section.kind !== "image" && showFilmstrip && (
-            <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
-              <div className="mb-2.5 flex flex-col gap-2 px-0.5">
+            >
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-bold text-slate-800">
                     {editableSlides.length === 0
                       ? "Chưa có slide nào"
                       : `Slide ${safeSlideIdx + 1} / ${editableSlides.length}`}
                   </span>
+                  {clipboardFeedback && (
+                    <span className="inline-flex items-center rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-700">
+                      {clipboardFeedback}
+                    </span>
+                  )}
                   {!readOnly && hasMultiSelection ? (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="inline-flex items-center rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-bold text-violet-700">
@@ -2441,36 +2490,15 @@ function SectionStudioEditorInner({
                         <X className="size-3" /> Bỏ chọn
                       </button>
                     </div>
-                  ) : !readOnly && editableSlides.length > 1 ? (
+                  ) : !readOnly && editableSlides.length > 0 && !clipboardFeedback ? (
                     <span className="hidden text-[11px] text-slate-400 sm:inline">
-                      Kéo chuột qua nhiều slide để chọn cùng lúc · Kéo biểu tượng ⠿ để đổi vị trí
+                      Quét chuột chọn nhiều · Kéo ⠿ đổi vị trí · Ctrl+C / Ctrl+V sao chép &amp; dán
                     </span>
                   ) : null}
                 </div>
 
                 {!readOnly && (
-                  <div className="flex min-h-8 items-center justify-end gap-1.5">
-                    <div className="flex w-[116px] shrink-0 justify-start">
-                      {editableSlides.length > 0 && showBodyOnActiveSlide && (
-                        showHeadingOnActiveSlide ? (
-                          <button
-                            type="button"
-                            onClick={removeHeadingFromActiveSlide}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
-                          >
-                            <X aria-hidden="true" className="size-3" /> Xóa tiêu đề
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={addHeadingToActiveSlide}
-                            className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
-                          >
-                            <Plus aria-hidden="true" className="size-3" /> Thêm tiêu đề
-                          </button>
-                        )
-                      )}
-                    </div>
+                  <div className="flex items-center gap-1.5">
                     {editableSlides.length > 0 && (
                       <button
                         type="button"
@@ -2793,8 +2821,8 @@ function SectionStudioEditorInner({
         </div>
       </div>
 
-      {/* Cột phải (Inspector) với thanh công cụ chuyển lên header sidebar để tiết kiệm diện tích */}
-      {(focusMode || !(workspaceMode && hideInspector)) && (
+      {/* Cột phải (Inspector) với thanh công cụ chuyển lên header sidebar, cuộn độc lập */}
+      {!(workspaceMode && hideInspector) && (
       <div className={cn(focusMode ? "flex min-h-0 flex-col bg-white lg:h-full lg:overflow-hidden lg:border-l lg:border-slate-200" : "")}>
       {focusMode && (
         <nav aria-label="Công cụ tùy chỉnh slide" className="shrink-0 border-b border-slate-200/80 bg-slate-50/80 p-2">
@@ -2904,123 +2932,3 @@ function SectionStudioEditorInner({
 
 const SectionStudioEditor = memo(SectionStudioEditorInner);
 export default SectionStudioEditor;
-
-/** Mục slide trong cột Slide View dọc: hiển thị ảnh thu nhỏ gọn gàng, hỗ trợ quét chọn nhiều, kéo-thả sắp xếp và nhân bản/xóa trực tiếp. */
-function FocusSlideNavigatorItem({
-  id,
-  index,
-  active,
-  selected,
-  multiSelected,
-  dragging,
-  disabled,
-  canRemove,
-  children,
-  onRegisterEl,
-  onSelect,
-  onDuplicate,
-  onRemove,
-}: {
-  id: string;
-  index: number;
-  active: boolean;
-  selected: boolean;
-  multiSelected: boolean;
-  dragging: boolean;
-  disabled: boolean;
-  canRemove: boolean;
-  children?: ReactNode;
-  onRegisterEl: (id: string, el: HTMLDivElement | null) => void;
-  onSelect: (event: MouseEvent<HTMLElement>) => void;
-  onDuplicate: () => void;
-  onRemove: () => void;
-}) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
-
-  return (
-    <div
-      ref={(node) => {
-        setNodeRef(node);
-        onRegisterEl(id, node);
-      }}
-      style={{ transform: CSS.Translate.toString(transform), transition: isDragging ? "none" : transition }}
-      onClick={onSelect}
-      role="button"
-      tabIndex={0}
-      aria-label={`Slide ${index + 1}`}
-      aria-current={active ? "true" : undefined}
-      aria-pressed={multiSelected}
-      onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") {
-          event.preventDefault();
-          onSelect(event as unknown as MouseEvent<HTMLElement>);
-        }
-      }}
-      className={cn(
-        "group relative flex cursor-pointer flex-col gap-1 rounded-lg border p-1 transition-all duration-150",
-        active
-          ? "border-violet-400 bg-violet-50/80 shadow-xs ring-1 ring-violet-200/80"
-          : selected
-            ? "border-violet-300 bg-violet-50/50"
-            : "border-slate-200/80 bg-white hover:border-violet-200",
-        (dragging || isDragging) && "opacity-40",
-      )}
-    >
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1">
-          {!disabled && (
-            <button
-              type="button"
-              data-thumb-drag-handle="true"
-              {...attributes}
-              {...listeners}
-              onClick={(event) => event.stopPropagation()}
-              aria-label={`Kéo slide ${index + 1}`}
-              className="flex size-5 shrink-0 touch-none items-center justify-center rounded text-slate-300 transition hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing"
-            >
-              <GripVertical className="size-3" />
-            </button>
-          )}
-          <span
-            className={cn(
-              "flex h-4 min-w-4 items-center justify-center rounded px-1 text-[10px] font-extrabold",
-              active ? "bg-violet-700 text-white" : selected ? "bg-violet-200 text-violet-800" : "bg-slate-100 text-slate-600",
-            )}
-          >
-            {index + 1}
-          </span>
-        </div>
-        {!disabled && (
-          <div
-            data-thumb-action="true"
-            onClick={(event) => event.stopPropagation()}
-            className="flex shrink-0 items-center opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100"
-          >
-            <button
-              type="button"
-              data-thumb-action="true"
-              onClick={onDuplicate}
-              title={`Nhân bản slide ${index + 1}`}
-              aria-label={`Nhân bản slide ${index + 1}`}
-              className="rounded p-0.5 text-slate-400 hover:bg-violet-50 hover:text-violet-700"
-            >
-              <Copy className="size-3" />
-            </button>
-            <button
-              type="button"
-              data-thumb-action="true"
-              onClick={onRemove}
-              disabled={!canRemove}
-              title={`Xóa slide ${index + 1}`}
-              aria-label={`Xóa slide ${index + 1}`}
-              className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
-            >
-              <Trash2 className="size-3" />
-            </button>
-          </div>
-        )}
-      </div>
-      {children && <div className="w-full overflow-hidden rounded-[4px]">{children}</div>}
-    </div>
-  );
-}

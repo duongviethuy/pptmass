@@ -13,7 +13,7 @@ export type Song = {
   title: string;
   author?: string;
   notes?: string;
-  /** Đường dẫn tệp PDF tờ nhạc lưu trên Bunny CDN (nếu có). */
+  /** Đường dẫn tệp PDF tờ nhạc lưu trên Cloudflare R2 (nếu có). */
   pdfUrl?: string;
   isPublic?: boolean;
   categories?: string[];

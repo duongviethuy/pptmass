@@ -9,6 +9,7 @@ import {
   Circle,
   ExternalLink,
   FileText,
+  FileUp,
   Globe,
   ListChecks,
   Loader2,
@@ -17,16 +18,15 @@ import {
   Music2,
   Plus,
   Save,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { createSong, updateSong } from "@/app/songs/actions";
 import { SongPdfUploader, formatPdfBytes } from "@/components/song-pdf-uploader";
-import { SongPptxImporter } from "@/components/song-pptx-import";
+import type { AiExtractedSong } from "@/lib/cloudflare-ai";
 import { getFileNameFromUrl } from "@/lib/format";
 import { normalizeSongLyrics, normalizeSongPayload } from "@/lib/payload-normalizer";
 import type { ParsedSongFromPptx } from "@/lib/pptx-song-parser";
@@ -95,6 +95,11 @@ export default function SongForm({
   const [selectedPdfFile, setSelectedPdfFile] = useState<File | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfUploadStatus, setPdfUploadStatus] = useState<string | null>(null);
+  const [isAnalyzingPdf, setIsAnalyzingPdf] = useState(false);
+  const [aiAnalyzeMessage, setAiAnalyzeMessage] = useState<string | null>(null);
+  const [isImportingPptx, setIsImportingPptx] = useState(false);
+  const [pptxImportNotice, setPptxImportNotice] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const pptxInputRef = useRef<HTMLInputElement>(null);
   const [isPublic, setIsPublic] = useState(() => (initialSong ? initialSong.isPublic !== false : true));
   const [categories, setCategories] = useState<string[]>(() =>
     initialSong ? (initialSong.categories ?? []) : ["Nhập lễ"],
@@ -244,35 +249,130 @@ export default function SongForm({
     setParts((current) => current.filter((part) => part.id !== id));
   }
 
-  function fillSampleSong() {
-    setTitle("Đi Về Nhà Chúa");
-    setAuthor("Lm. Thái Nguyên");
-    setNotes("Thường hát Phiên khúc 1, 2 và Điệp khúc");
-    setIsPublic(true);
-    setCategories(["Nhập lễ"]);
-    setTopics(["Thường Niên"]);
-    setParts([
-      {
-        id: "part-1",
-        kind: "verse",
-        label: "Phiên khúc 1",
-        lyrics: "Đi về nhà Chúa bao năm cách xa nhan Ngài.\nĐi về nhà Chúa tâm tư sướng vui ngợp trời.\nĐi về nhà Chúa bao nhiêu mến thương đầy vơi.",
-      },
-      {
-        id: "part-2",
-        kind: "chorus",
-        label: "Điệp khúc",
-        lyrics: "Hân hoan, hân hoan vào thánh điện Ngài.\nDâng lên, dâng lên một bài ca mới.\nTôn vinh Thiên Chúa đất trời, tạo hóa muôn loài.",
-      },
-      {
-        id: "part-3",
-        kind: "verse",
-        label: "Phiên khúc 2",
-        lyrics: "Bao ngày trông ngóng hôm nay bước chân trở về.\nTrong tình yêu Chúa chan hòa suối nguồn bình an.",
-      },
-    ]);
-    setErrors({});
+  /** Nhập nhanh lời bài hát từ tệp PowerPoint (.pptx) thay thế cho nút điền bài mẫu. */
+  async function handleQuickPptxImport(file: File) {
+    if (isPending || isImportingPptx) return;
+    if (!file.name.toLowerCase().endsWith(".pptx")) {
+      setPptxImportNotice({
+        type: "error",
+        message: "Vui lòng chọn tệp PowerPoint định dạng .pptx.",
+      });
+      return;
+    }
+    if (file.size === 0 || file.size > 40 * 1024 * 1024) {
+      setPptxImportNotice({
+        type: "error",
+        message: file.size === 0 ? "Tệp PowerPoint rỗng." : "Tệp PowerPoint vượt quá 40MB.",
+      });
+      return;
+    }
+
+    setIsImportingPptx(true);
+    setPptxImportNotice(null);
     setFeedback(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const response = await fetch("/api/import-song-pptx", { method: "POST", body: formData });
+      const data = (await response.json().catch(() => null)) as
+        | (ParsedSongFromPptx & {
+            categories?: string[];
+            topics?: string[];
+            usedAi?: boolean;
+            error?: string;
+          })
+        | null;
+      if (!response.ok || !data || !Array.isArray(data.parts)) {
+        setPptxImportNotice({
+          type: "error",
+          message: data?.error || "Không thể đọc tệp PowerPoint. Vui lòng thử lại.",
+        });
+        return;
+      }
+      applyPptxImport(data, file.name);
+      if (Array.isArray(data.categories) && data.categories.length > 0) {
+        setCategories(data.categories);
+      }
+      if (Array.isArray(data.topics) && data.topics.length > 0) {
+        setTopics(data.topics);
+      }
+      setPptxImportNotice({
+        type: "success",
+        message: data.usedAi
+          ? `AI đã phân tích ${data.parts.length} phần lời từ "${file.name}". Hãy soát lại trước khi lưu.`
+          : `Đã nhập ${data.parts.length} phần lời từ "${file.name}". Hãy soát lại trước khi lưu.`,
+      });
+    } catch {
+      setPptxImportNotice({
+        type: "error",
+        message: "Không thể kết nối máy chủ để đọc tệp PowerPoint.",
+      });
+    } finally {
+      setIsImportingPptx(false);
+      if (pptxInputRef.current) pptxInputRef.current.value = "";
+    }
+  }
+
+  /** Gọi Cloudflare Workers AI Vision phân tích bản nhạc PDF đang chọn và tự điền vào các trường biểu mẫu. */
+  async function handleAnalyzePdfWithAi() {
+    if (isPending || isAnalyzingPdf) return;
+    const savedUrl = !removeExistingPdf ? existingPdfUrl : null;
+    if (!selectedPdfFile && !savedUrl) {
+      setPdfError("Vui lòng chọn bản nhạc PDF trước khi phân tích.");
+      return;
+    }
+
+    setIsAnalyzingPdf(true);
+    setPdfError(null);
+    setAiAnalyzeMessage(null);
+    setFeedback(null);
+
+    try {
+      const formData = new FormData();
+      if (selectedPdfFile) {
+        formData.append("file", selectedPdfFile);
+      } else if (savedUrl) {
+        formData.append("pdfUrl", savedUrl);
+      }
+
+      const response = await fetch("/api/analyze-song-pdf", {
+        method: "POST",
+        body: formData,
+      });
+      const data = (await response.json().catch(() => null)) as
+        | (AiExtractedSong & { pageCount?: number; analyzedPages?: number; error?: string })
+        | null;
+
+      if (!response.ok || !data || !Array.isArray(data.parts) || data.parts.length === 0) {
+        setPdfError(data?.error || "AI chưa thể phân tích bản nhạc này. Vui lòng thử lại.");
+        return;
+      }
+
+      if (data.title) setTitle(data.title);
+      if (data.author) setAuthor(data.author);
+      if (Array.isArray(data.categories) && data.categories.length > 0) {
+        setCategories(data.categories);
+      }
+      if (Array.isArray(data.topics) && data.topics.length > 0) {
+        setTopics(data.topics);
+      }
+      setParts(
+        data.parts.map((part) => ({
+          id: `part-${generateUuid()}`,
+          kind: part.kind,
+          label: part.label || SONG_PART_KIND_META[part.kind].label,
+          lyrics: normalizeSongLyrics(part.lyrics),
+        })),
+      );
+      setErrors({});
+      setAiAnalyzeMessage(
+        `Đã đọc ${data.analyzedPages ?? 1} trang · điền ${data.parts.length} phần lời`,
+      );
+    } catch {
+      setPdfError("Không thể kết nối dịch vụ AI để phân tích bản nhạc.");
+    } finally {
+      setIsAnalyzingPdf(false);
+    }
   }
 
   /** Đưa kết quả đọc PPTX vào các trường bài hát mà không tự lưu xuống database. */
@@ -333,7 +433,7 @@ export default function SongForm({
       let uploadedObjectPath: string | undefined;
       let pdfSummary: PdfCompressionSummary | undefined;
 
-      // Chỉ kiểm tra, nén và tải tệp PDF mới lên Bunny Storage khi người dùng bấm Lưu
+      // Chỉ kiểm tra, nén và tải tệp PDF mới lên Cloudflare R2 khi người dùng bấm Lưu
       if (selectedPdfFile) {
         setPdfUploadStatus("Đang lưu bản nhạc PDF...");
         try {
@@ -415,7 +515,7 @@ export default function SongForm({
         return;
       }
 
-      // Rollback tự động: nếu lưu lên Supabase thất bại -> xóa ngay tệp PDF mới vừa đẩy lên Bunny để tránh rác!
+      // Rollback tự động: nếu lưu lên Supabase thất bại -> xóa ngay tệp PDF mới vừa đẩy lên R2 để tránh rác!
       if (uploadedObjectPath) {
         void fetch("/api/upload-song-pdf", {
           method: "DELETE",
@@ -459,16 +559,31 @@ export default function SongForm({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {!isEditMode && (
-            <button
-              type="button"
-              onClick={fillSampleSong}
-              disabled={isPending}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-xs transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700 disabled:opacity-60"
-            >
-              <Sparkles className="size-3.5 text-violet-600" /> Điền bài mẫu
-            </button>
-          )}
+          <input
+            ref={pptxInputRef}
+            type="file"
+            accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            disabled={isPending || isImportingPptx}
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void handleQuickPptxImport(file);
+            }}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => pptxInputRef.current?.click()}
+            disabled={isPending || isImportingPptx}
+            title="Chọn tệp .pptx để đọc nhanh tiêu đề, tác giả và lời bài hát"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-xs transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700 disabled:opacity-60"
+          >
+            {isImportingPptx ? (
+              <Loader2 className="size-3.5 animate-spin text-violet-600" />
+            ) : (
+              <FileUp className="size-3.5 text-violet-600" />
+            )}
+            {isImportingPptx ? "Đang đọc PPTX..." : "Nhập từ PowerPoint"}
+          </button>
           <button
             type="button"
             onClick={handleSave}
@@ -490,6 +605,35 @@ export default function SongForm({
         )}
       >
         <div className="space-y-5">
+
+          {pptxImportNotice && (
+            <div
+              role={pptxImportNotice.type === "error" ? "alert" : "status"}
+              className={cn(
+                "flex items-center justify-between gap-2.5 rounded-2xl border px-4 py-3 text-xs font-semibold",
+                pptxImportNotice.type === "error"
+                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800",
+              )}
+            >
+              <span className="flex items-center gap-2">
+                {pptxImportNotice.type === "error" ? (
+                  <AlertCircle className="size-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="size-4 shrink-0" />
+                )}
+                <span>{pptxImportNotice.message}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPptxImportNotice(null)}
+                aria-label="Đóng thông báo nhập PowerPoint"
+                className="rounded-lg p-1 opacity-70 transition hover:bg-black/5 hover:opacity-100"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
 
           {feedback?.status === "success" && (
             <div role="status" className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
@@ -684,6 +828,7 @@ export default function SongForm({
                 error={pdfError}
                 onChange={(nextFile) => {
                   setSelectedPdfFile(nextFile);
+                  setAiAnalyzeMessage(null);
                   setFeedback(null);
                   if (nextFile) {
                     setRightPanelTab("pdf");
@@ -691,6 +836,7 @@ export default function SongForm({
                 }}
                 onToggleRemoveExisting={(remove) => {
                   setRemoveExistingPdf(remove);
+                  setAiAnalyzeMessage(null);
                   setFeedback(null);
                   if (remove) {
                     setIsPdfExpanded(false);
@@ -699,6 +845,9 @@ export default function SongForm({
                   }
                 }}
                 onError={setPdfError}
+                onAnalyzeWithAi={() => void handleAnalyzePdfWithAi()}
+                isAnalyzingWithAi={isAnalyzingPdf}
+                aiAnalyzeMessage={aiAnalyzeMessage}
               />
 
               <ChipGroup
@@ -717,13 +866,6 @@ export default function SongForm({
               />
             </div>
           </section>
-
-          {/* Khối 1.5: Nhập nhanh từ tệp PowerPoint */}
-          <SongPptxImporter
-            disabled={isPending}
-            hasExistingLyrics={parts.some((part) => part.lyrics.trim().length > 0)}
-            onApply={applyPptxImport}
-          />
 
           {/* Khối 2: Nội dung lời bài hát */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
@@ -1085,22 +1227,50 @@ export default function SongForm({
                         <strong className="font-semibold text-slate-700">Bản nhạc PDF</strong> để vừa xem bản nhạc vừa
                         nhập lời.
                       </p>
-                      {!isEditMode && (
-                        <button
-                          type="button"
-                          onClick={fillSampleSong}
-                          disabled={isPending}
-                          className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-50 disabled:opacity-50"
-                        >
-                          <Sparkles className="size-3" /> Thử điền bài mẫu
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => pptxInputRef.current?.click()}
+                        disabled={isPending || isImportingPptx}
+                        className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-violet-200 bg-white px-3 py-1.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-50 disabled:opacity-50"
+                      >
+                        {isImportingPptx ? <Loader2 className="size-3 animate-spin" /> : <FileUp className="size-3" />}
+                        Nhập nhanh từ PowerPoint
+                      </button>
                     </div>
                   )}
                 </div>
               </div>
             )}
           </div>
+
+          {pptxImportNotice && (
+            <div
+              role={pptxImportNotice.type === "error" ? "alert" : "status"}
+              className={cn(
+                "flex items-center justify-between gap-2.5 rounded-2xl border px-4 py-3 text-xs font-semibold",
+                pptxImportNotice.type === "error"
+                  ? "border-rose-200 bg-rose-50 text-rose-700"
+                  : "border-emerald-200 bg-emerald-50 text-emerald-800",
+              )}
+            >
+              <span className="flex items-center gap-2">
+                {pptxImportNotice.type === "error" ? (
+                  <AlertCircle className="size-4 shrink-0" />
+                ) : (
+                  <CheckCircle2 className="size-4 shrink-0" />
+                )}
+                <span>{pptxImportNotice.message}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setPptxImportNotice(null)}
+                aria-label="Đóng thông báo nhập PowerPoint"
+                className="rounded-lg p-1 opacity-70 transition hover:bg-black/5 hover:opacity-100"
+              >
+                <X className="size-3.5" />
+              </button>
+            </div>
+          )}
 
           {feedback?.status === "success" && (
             <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">

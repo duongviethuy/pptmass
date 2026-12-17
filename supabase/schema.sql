@@ -880,5 +880,92 @@ $$;
 revoke all on function public.admin_moderate_song(uuid, text) from public;
 grant execute on function public.admin_moderate_song(uuid, text) to authenticated;
 
+-- =====================================================================
+-- 9. Kho lưu trữ hình ảnh (public.library_images) — Đổi tên & Phân quyền Private/Public
+-- =====================================================================
+create table if not exists public.library_images (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references auth.users (id) on delete cascade,
+  object_path text not null unique,
+  display_name text not null,
+  visibility text not null default 'private' check (visibility in ('private', 'public')),
+  size_bytes bigint not null default 0 check (size_bytes >= 0),
+  mime_type text not null default 'image/jpeg',
+  width integer,
+  height integer,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_library_images_owner_created
+  on public.library_images (owner_id, created_at desc);
+
+create index if not exists idx_library_images_public_created
+  on public.library_images (created_at desc)
+  where visibility = 'public';
+
+drop trigger if exists set_library_images_updated_at on public.library_images;
+create trigger set_library_images_updated_at
+  before update on public.library_images
+  for each row
+  execute function public.handle_updated_at();
+
+alter table public.library_images enable row level security;
+
+drop policy if exists "Users can read public or own library images" on public.library_images;
+create policy "Users can read public or own library images"
+  on public.library_images
+  for select
+  using (
+    visibility = 'public'
+    or owner_id = (select auth.uid())
+    or public.is_admin()
+  );
+
+drop policy if exists "Users can insert library images with visibility check" on public.library_images;
+create policy "Users can insert library images with visibility check"
+  on public.library_images
+  for insert
+  to authenticated
+  with check (
+    owner_id = (select auth.uid())
+    and (
+      visibility = 'private'
+      or public.is_moderator_or_admin()
+    )
+  );
+
+drop policy if exists "Owners and moderators can update library images" on public.library_images;
+create policy "Owners and moderators can update library images"
+  on public.library_images
+  for update
+  to authenticated
+  using (
+    owner_id = (select auth.uid())
+    or (visibility = 'public' and public.is_moderator_or_admin())
+    or public.is_admin()
+  )
+  with check (
+    (
+      owner_id = (select auth.uid())
+      or public.is_moderator_or_admin()
+    )
+    and (
+      visibility = 'private'
+      or public.is_moderator_or_admin()
+    )
+  );
+
+drop policy if exists "Owners and moderators can delete library images" on public.library_images;
+create policy "Owners and moderators can delete library images"
+  on public.library_images
+  for delete
+  to authenticated
+  using (
+    owner_id = (select auth.uid())
+    or (visibility = 'public' and public.is_moderator_or_admin())
+    or public.is_admin()
+  );
+
 -- Buộc PostgREST tải lại schema cache ngay lập tức sau khi thay đổi cột / hàm
 notify pgrst, 'reload schema';

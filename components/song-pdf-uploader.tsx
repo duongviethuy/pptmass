@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, CheckCircle2, ExternalLink, FileText, Loader2, RotateCcw, Trash2, Upload } from "lucide-react";
+import { AlertCircle, CheckCircle2, ExternalLink, FileText, Loader2, RotateCcw, Sparkles, Trash2, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 
 import { formatFileSize, getFileNameFromUrl } from "@/lib/format";
@@ -11,9 +11,9 @@ export function formatPdfBytes(bytes: number): string {
 }
 
 /**
- * Khung chọn tệp PDF cục bộ (chỉ giữ trên trình duyệt, CHƯA tải lên Bunny Storage
+ * Khung chọn tệp PDF cục bộ (chỉ giữ trên trình duyệt, CHƯA tải lên Cloudflare R2
  * cho tới khi người dùng bấm "Lưu bài hát" / "Lưu thay đổi" — tránh 100% tệp rác).
- * Ở chế độ chỉnh sửa, hiển thị thêm tệp PDF hiện đang lưu trên Bunny và cho phép đổi/gỡ.
+ * Ở chế độ chỉnh sửa, hiển thị thêm tệp PDF hiện đang lưu trên R2 và cho phép đổi/gỡ.
  */
 export function SongPdfUploader({
   value,
@@ -26,6 +26,9 @@ export function SongPdfUploader({
   onChange,
   onToggleRemoveExisting,
   onError,
+  onAnalyzeWithAi,
+  isAnalyzingWithAi = false,
+  aiAnalyzeMessage,
 }: {
   value: File | null;
   existingPdfUrl?: string | null;
@@ -37,6 +40,9 @@ export function SongPdfUploader({
   onChange: (file: File | null) => void;
   onToggleRemoveExisting?: (remove: boolean) => void;
   onError: (message: string | null) => void;
+  onAnalyzeWithAi?: () => void;
+  isAnalyzingWithAi?: boolean;
+  aiAnalyzeMessage?: string | null;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -150,7 +156,7 @@ export function SongPdfUploader({
               </button>
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || isAnalyzingWithAi}
                 onClick={() => {
                   onError(null);
                   onChange(null);
@@ -163,6 +169,33 @@ export function SongPdfUploader({
               </button>
             </div>
           </div>
+
+          {onAnalyzeWithAi && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-violet-200/70 pt-2.5">
+              <button
+                type="button"
+                disabled={disabled || isAnalyzingWithAi}
+                onClick={onAnalyzeWithAi}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isAnalyzingWithAi ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                <span>{isAnalyzingWithAi ? "AI đang phân tích bản nhạc..." : "AI phân tích lời & điền biểu mẫu"}</span>
+              </button>
+              {aiAnalyzeMessage ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <CheckCircle2 className="size-3.5 shrink-0" /> {aiAnalyzeMessage}
+                </span>
+              ) : (
+                <span className="text-[11px] text-slate-500">
+                  Tự động đọc tên bài hát, tác giả, Điệp khúc và các Phiên khúc
+                </span>
+              )}
+            </div>
+          )}
         </div>
       ) : showingExisting && existingPdfUrl ? (
         <div className="mt-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-3.5">
@@ -200,7 +233,7 @@ export function SongPdfUploader({
               </button>
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || isAnalyzingWithAi}
                 onClick={() => {
                   onError(null);
                   onToggleRemoveExisting?.(true);
@@ -213,6 +246,33 @@ export function SongPdfUploader({
               </button>
             </div>
           </div>
+
+          {onAnalyzeWithAi && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-emerald-200/70 pt-2.5">
+              <button
+                type="button"
+                disabled={disabled || isAnalyzingWithAi}
+                onClick={onAnalyzeWithAi}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3 py-1.5 text-[11px] font-bold text-white shadow-xs transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isAnalyzingWithAi ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3.5" />
+                )}
+                <span>{isAnalyzingWithAi ? "AI đang phân tích bản nhạc..." : "AI phân tích lời & điền biểu mẫu"}</span>
+              </button>
+              {aiAnalyzeMessage ? (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800">
+                  <CheckCircle2 className="size-3.5 shrink-0" /> {aiAnalyzeMessage}
+                </span>
+              ) : (
+                <span className="text-[11px] text-emerald-800/80">
+                  Đọc lại tên bài hát, tác giả và lời từ bản nhạc PDF này
+                </span>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="mt-2.5 space-y-2">
@@ -254,7 +314,8 @@ export function SongPdfUploader({
             <div className="min-w-0 flex-1">
               <p className="text-xs font-bold text-slate-800">Bấm chọn hoặc kéo thả bản nhạc PDF vào đây</p>
               <p className="mt-0.5 text-[11px] text-slate-500">
-                Hỗ trợ tệp PDF tối đa 30 trang (≤ 30MB). Tệp chỉ được lưu khi bạn bấm &ldquo;{saveActionLabel}&rdquo;.
+                Hỗ trợ PDF tối đa 30 trang (≤ 30MB). Sau khi tải lên, bạn có thể dùng{" "}
+                <strong className="font-semibold text-violet-700">AI tự động phân tích &amp; nhập lời</strong> vào biểu mẫu.
               </p>
             </div>
           </div>

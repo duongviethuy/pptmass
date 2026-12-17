@@ -6,18 +6,18 @@ import { z } from "zod";
 
 import { getCurrentUser } from "@/lib/auth";
 import {
-  deleteDirectoryFromBunnyStorage,
-  deleteFromBunnyStorage,
-  downloadFromBunnyStorage,
-  extractBunnyObjectPathFromUrl,
-  uploadToBunnyStorage,
-} from "@/lib/bunny-storage";
+  deleteDirectoryFromR2Storage,
+  deleteFromR2Storage,
+  downloadFromR2Storage,
+  extractR2ObjectPathFromUrl,
+  uploadToR2Storage,
+} from "@/lib/r2-storage";
 import { formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { MassSection, SavedSection } from "@/lib/pptmass-types";
 import { mapSavedSectionRow, type SavedSectionRow } from "@/lib/saved-sections";
 import { collectImageUrlsFromSections, replaceImageUrlsInSections } from "@/lib/section-media";
-import { extractOwnedBunnyPathsFromSections } from "@/lib/slides";
+import { extractOwnedR2PathsFromSections } from "@/lib/slides";
 import { cloneSectionWithNewId, unifyLegacySections } from "@/lib/slide-utils";
 import { isMissingTableError, isSchemaMismatchError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
@@ -93,7 +93,7 @@ export async function saveNewSection(input: {
   };
 }
 
-/** Nhân bản slide thuộc người dùng, cấp ID mới và sao chép các ảnh Bunny thuộc thư mục riêng của slide gốc. */
+/** Nhân bản slide thuộc người dùng, cấp ID mới và sao chép các ảnh R2 thuộc thư mục riêng của slide gốc. */
 export async function duplicateSavedSection(input: { id: string; title: string }): Promise<SavedSectionActionResult> {
   const parsedTitle = titleSchema.safeParse(input.title);
   if (!parsedTitle.success) {
@@ -129,8 +129,8 @@ export async function duplicateSavedSection(input: { id: string; title: string }
   }
 
   const newId = randomUUID();
-  const sourcePrefixes = [`mass-images/${user.id}/sections/${source.id}/`, `${user.id}/sections/${source.id}/`];
-  const ownedPaths = extractOwnedBunnyPathsFromSections([source.section_data], sourcePrefixes);
+  const sourcePrefixes = [`users/${user.id}/sections/${source.id}/`];
+  const ownedPaths = extractOwnedR2PathsFromSections([source.section_data], sourcePrefixes);
   const uploadedPaths: string[] = [];
   let rowSaved = false;
 
@@ -146,7 +146,7 @@ export async function duplicateSavedSection(input: { id: string; title: string }
 
       for (const sourcePath of ownedPaths) {
         const sourcePrefix = sourcePrefixes.find((prefix) => sourcePath.startsWith(prefix));
-        const sourceUrl = sourceUrls.find((url) => extractBunnyObjectPathFromUrl(url) === sourcePath);
+        const sourceUrl = sourceUrls.find((url) => extractR2ObjectPathFromUrl(url) === sourcePath);
         const relativePath = sourcePrefix ? sourcePath.slice(sourcePrefix.length) : "";
         if (!sourcePrefix || !relativePath || !sourceUrl) {
           throw new Error("Không thể xác định đường dẫn ảnh của slide cần nhân bản.");
@@ -155,19 +155,17 @@ export async function duplicateSavedSection(input: { id: string; title: string }
           throw new Error("Đường dẫn ảnh của slide cần nhân bản không hợp lệ.");
         }
 
-        const downloaded = await downloadFromBunnyStorage(sourcePath);
+        const downloaded = await downloadFromR2Storage(sourcePath);
         if (!downloaded) throw new Error("Không thể tải ảnh của slide để nhân bản.");
 
-        const destinationPrefix = sourcePrefix.startsWith("mass-images/")
-          ? `mass-images/${user.id}/sections/${newId}/`
-          : `${user.id}/sections/${newId}/`;
-        const uploaded = await uploadToBunnyStorage({
+        const destinationPrefix = `users/${user.id}/sections/${newId}/`;
+        const uploaded = await uploadToR2Storage({
           buffer: downloaded.buffer,
           objectPath: `${destinationPrefix}${relativePath}`,
           contentType: downloaded.contentType,
         });
         uploadedPaths.push(uploaded.objectPath);
-        for (const matchingUrl of sourceUrls.filter((url) => extractBunnyObjectPathFromUrl(url) === sourcePath)) {
+        for (const matchingUrl of sourceUrls.filter((url) => extractR2ObjectPathFromUrl(url) === sourcePath)) {
           urlMap.set(matchingUrl, uploaded.publicUrl);
         }
       }
@@ -190,11 +188,11 @@ export async function duplicateSavedSection(input: { id: string; title: string }
 
     if (error) {
       if (isSchemaMismatchError(error)) {
-        await Promise.all(uploadedPaths.map((path) => deleteFromBunnyStorage(path).catch(() => false)));
+        await Promise.all(uploadedPaths.map((path) => deleteFromR2Storage(path).catch(() => false)));
         return { status: "table_missing", message: "Danh sách slide đã lưu hiện chưa sẵn sàng." };
       }
       console.error("[saved-sections] Failed to save duplicated slide:", error.code, error.message);
-      await Promise.all(uploadedPaths.map((path) => deleteFromBunnyStorage(path).catch(() => false)));
+      await Promise.all(uploadedPaths.map((path) => deleteFromR2Storage(path).catch(() => false)));
       return { status: "error", message: "Không thể nhân bản slide. Vui lòng thử lại." };
     }
 
@@ -204,7 +202,7 @@ export async function duplicateSavedSection(input: { id: string; title: string }
     return { status: "success", savedSection, updatedAtLabel: formatDateTimeVi(savedSection.updatedAt) };
   } catch (error) {
     if (!rowSaved) {
-      await Promise.all(uploadedPaths.map((path) => deleteFromBunnyStorage(path).catch(() => false)));
+      await Promise.all(uploadedPaths.map((path) => deleteFromR2Storage(path).catch(() => false)));
     }
     console.error("[saved-sections] Failed to duplicate slide assets:", error);
     return {
@@ -270,12 +268,12 @@ export async function updateSavedSection(input: {
   }
 
   if (prevRow?.section_data) {
-    const sectionPrefixes = [`mass-images/${user.id}/sections/${input.id}/`, `${user.id}/sections/${input.id}/`];
-    const oldPaths = extractOwnedBunnyPathsFromSections([prevRow.section_data as MassSection], sectionPrefixes);
-    const newPaths = extractOwnedBunnyPathsFromSections([cleanSection], sectionPrefixes);
+    const sectionPrefixes = [`users/${user.id}/sections/${input.id}/`];
+    const oldPaths = extractOwnedR2PathsFromSections([prevRow.section_data as MassSection], sectionPrefixes);
+    const newPaths = extractOwnedR2PathsFromSections([cleanSection], sectionPrefixes);
     for (const oldPath of oldPaths) {
       if (!newPaths.has(oldPath)) {
-        await deleteFromBunnyStorage(oldPath).catch(() => false);
+        await deleteFromR2Storage(oldPath).catch(() => false);
       }
     }
   }
@@ -318,19 +316,12 @@ export async function deleteSavedSection(id: string): Promise<SavedSectionAction
   }
 
   if (prevRow?.section_data) {
-    const mainDir = `mass-images/${user.id}/sections/${id}`;
-    const legacyDir = `${user.id}/sections/${id}`;
-    const paths = extractOwnedBunnyPathsFromSections([prevRow.section_data as MassSection], [
-      `${mainDir}/`,
-      `${legacyDir}/`,
-    ]);
+    const mainDir = `users/${user.id}/sections/${id}`;
+    const paths = extractOwnedR2PathsFromSections([prevRow.section_data as MassSection], [`${mainDir}/`]);
     for (const objectPath of paths) {
-      await deleteFromBunnyStorage(objectPath).catch(() => false);
+      await deleteFromR2Storage(objectPath).catch(() => false);
     }
-    await deleteDirectoryFromBunnyStorage(mainDir).catch(() => false);
-    if ([...paths].some((p) => p.startsWith(`${legacyDir}/`))) {
-      await deleteDirectoryFromBunnyStorage(legacyDir).catch(() => false);
-    }
+    await deleteDirectoryFromR2Storage(mainDir).catch(() => false);
   }
 
   revalidatePath("/", "layout");

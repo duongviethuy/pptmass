@@ -11,6 +11,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Crop,
   Cross,
   Eye,
   EyeOff,
@@ -39,7 +40,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import {
   changeAccountPassword,
@@ -50,6 +51,7 @@ import {
   updateAccountProfile,
 } from "@/app/account/actions";
 import { AccountFileManager, formatFileSize } from "@/components/account-file-manager";
+import { AvatarCropModal } from "@/components/avatar-crop-modal";
 import type { AccountProfileData, AccountStats, ManagedUploadedFile } from "@/lib/account";
 import { rollbackUploadedImages, validateLocalImageFile } from "@/lib/pending-images";
 import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
@@ -121,24 +123,36 @@ export default function AccountDashboard({
   const [existingAvatarUrl, setExistingAvatarUrl] = useState<string>(initialProfile.avatarUrl);
   const [removeExistingAvatar, setRemoveExistingAvatar] = useState(false);
   const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [pendingAvatarSourceFile, setPendingAvatarSourceFile] = useState<File | null>(null);
+  const [cropSourceFile, setCropSourceFile] = useState<File | null>(null);
   const [avatarError, setAvatarError] = useState<string | null>(null);
   const [bio, setBio] = useState(initialProfile.bio);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [savingProfileStage, setSavingProfileStage] = useState<"uploading-avatar" | "saving" | null>(null);
   const [profileFeedback, setProfileFeedback] = useState<{ type: "success" | "error"; message: string } | null>(null);
 
-  const pendingAvatarPreviewUrl = useMemo(
-    () => (pendingAvatarFile ? URL.createObjectURL(pendingAvatarFile) : null),
-    [pendingAvatarFile],
-  );
+  const [pendingAvatarPreviewUrl, setPendingAvatarPreviewUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    let active = true;
+    if (!pendingAvatarFile) {
+      queueMicrotask(() => {
+        if (active) setPendingAvatarPreviewUrl(null);
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    const nextUrl = URL.createObjectURL(pendingAvatarFile);
+    queueMicrotask(() => {
+      if (active) setPendingAvatarPreviewUrl(nextUrl);
+    });
     return () => {
-      if (pendingAvatarPreviewUrl) {
-        URL.revokeObjectURL(pendingAvatarPreviewUrl);
-      }
+      active = false;
+      URL.revokeObjectURL(nextUrl);
     };
-  }, [pendingAvatarPreviewUrl]);
+  }, [pendingAvatarFile]);
 
   const displayedAvatarUrl =
     pendingAvatarPreviewUrl ?? (!removeExistingAvatar && existingAvatarUrl ? existingAvatarUrl : "");
@@ -199,11 +213,21 @@ export default function AccountDashboard({
     }
     setAvatarError(null);
     setProfileFeedback(null);
-    setRemoveExistingAvatar(false);
-    setPendingAvatarFile(file);
+    setCropSourceFile(file);
     if (avatarInputRef.current) {
       avatarInputRef.current.value = "";
     }
+  }
+
+  function handleConfirmAvatarCrop(croppedFile: File) {
+    setPendingAvatarFile(croppedFile);
+    if (cropSourceFile) {
+      setPendingAvatarSourceFile(cropSourceFile);
+    }
+    setRemoveExistingAvatar(false);
+    setCropSourceFile(null);
+    setAvatarError(null);
+    setProfileFeedback(null);
   }
 
   function handleSelectFavoriteColor(nextColor: string) {
@@ -276,6 +300,7 @@ export default function AccountDashboard({
         setExistingAvatarUrl(finalAvatarUrl);
         setRemoveExistingAvatar(false);
         setPendingAvatarFile(null);
+        setPendingAvatarSourceFile(null);
         setProfile((prev) => ({
           ...prev,
           name: displayName.trim(),
@@ -608,7 +633,7 @@ export default function AccountDashboard({
                   </p>
                 </div>
 
-                {/* Khu vực tải & quản lý Ảnh đại diện (lưu trên Bunny Storage) */}
+                {/* Khu vực tải & quản lý Ảnh đại diện (lưu trên Cloudflare R2) */}
                 <div className="mb-5 flex flex-col gap-4 rounded-xl border border-slate-200/80 bg-slate-50/60 p-4 sm:flex-row sm:items-center">
                   <input
                     ref={avatarInputRef}
@@ -676,12 +701,24 @@ export default function AccountDashboard({
                         {displayedAvatarUrl ? "Đổi ảnh đại diện" : "Tải ảnh đại diện"}
                       </button>
 
+                      {pendingAvatarFile && pendingAvatarSourceFile && (
+                        <button
+                          type="button"
+                          disabled={isSavingProfile}
+                          onClick={() => setCropSourceFile(pendingAvatarSourceFile)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
+                        >
+                          <Crop className="size-3.5" /> Cắt lại
+                        </button>
+                      )}
+
                       {pendingAvatarFile && (
                         <button
                           type="button"
                           disabled={isSavingProfile}
                           onClick={() => {
                             setPendingAvatarFile(null);
+                            setPendingAvatarSourceFile(null);
                             setAvatarError(null);
                           }}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"
@@ -1494,6 +1531,13 @@ export default function AccountDashboard({
             </div>
           </div>
         </div>
+      )}
+      {cropSourceFile && (
+        <AvatarCropModal
+          file={cropSourceFile}
+          onCancel={() => setCropSourceFile(null)}
+          onConfirm={handleConfirmAvatarCrop}
+        />
       )}
     </div>
   );

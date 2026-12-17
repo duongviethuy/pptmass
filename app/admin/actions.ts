@@ -5,12 +5,11 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import {
-  deleteDirectoryFromBunnyStorage,
-  deleteFromBunnyStorage,
-  isBunnyStorageConfigured,
-} from "@/lib/bunny-storage";
+  deleteDirectoryFromR2Storage,
+  isR2StorageConfigured,
+} from "@/lib/r2-storage";
 import { isValidUuid } from "@/lib/format";
-import { deleteSongPdfFromBunny, getRequestOrigin, requireAuthorizedUser } from "@/lib/server-actions";
+import { deleteSongPdfFromR2, getRequestOrigin, requireAuthorizedUser } from "@/lib/server-actions";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isMissingRpcError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
@@ -241,13 +240,9 @@ export async function adminDeleteUserAccount(input: {
     return { status: "error", message: "Không thể xóa tài khoản đang có quyền Admin." };
   }
 
-  // Bước 1: Xóa sạch ảnh đại diện, tệp tin hình ảnh và sheet nhạc PDF của người dùng trên Bunny Storage
-  if (isBunnyStorageConfigured()) {
-    await Promise.all([
-      deleteFromBunnyStorage(`avatar/${input.targetUserId}.jpg`).catch(() => false),
-      deleteDirectoryFromBunnyStorage(`mass-images/${input.targetUserId}`).catch(() => false),
-      deleteDirectoryFromBunnyStorage(`songs/pdfs/${input.targetUserId}`).catch(() => false),
-    ]);
+  // Bước 1: Xóa sạch toàn bộ thư mục `users/{targetUserId}/` (avatar, slide, section, library, PDF) trên Cloudflare R2
+  if (isR2StorageConfigured()) {
+    await deleteDirectoryFromR2Storage(`users/${input.targetUserId}`).catch(() => false);
   }
 
   // Bước 2: Xóa tài khoản khỏi auth.users (ưu tiên Admin API nếu có key, dự phòng RPC SECURITY DEFINER)
@@ -435,7 +430,7 @@ export async function adminModerateSong(input: {
   }
 
   if (typeof deletedPdfUrl === "string" && deletedPdfUrl.trim()) {
-    await deleteSongPdfFromBunny(deletedPdfUrl);
+    await deleteSongPdfFromR2(deletedPdfUrl);
   }
 
   await writeAuditLog(supabase, {

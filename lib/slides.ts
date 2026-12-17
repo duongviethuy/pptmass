@@ -1,5 +1,5 @@
 import { getCurrentUser, resolveProfileDisplayNames } from "@/lib/auth";
-import { extractBunnyObjectPathFromUrl } from "@/lib/bunny-storage";
+import { extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
 import { isValidUuid } from "@/lib/format";
 import type {
   CustomSlideTheme,
@@ -94,10 +94,10 @@ export function mapSlideRowToMass(row: SlideFullRow, displayNames?: ReadonlyMap<
 }
 
 /**
- * Trích xuất tất cả objectPath trên Bunny Storage thuộc một hoặc nhiều tiền tố cho phép
+ * Trích xuất tất cả objectPath trên Cloudflare R2 thuộc một hoặc nhiều tiền tố cho phép
  * (VD: `mass-images/{userId}/{slideId}/`) đang được tham chiếu trong `sections`.
  */
-export function extractOwnedBunnyPathsFromSections(
+export function extractOwnedR2PathsFromSections(
   sections: MassSection[],
   requiredPrefixes: string | string[],
 ): Set<string> {
@@ -107,7 +107,7 @@ export function extractOwnedBunnyPathsFromSections(
   );
 
   for (const url of collectImageUrlsFromSections(sections)) {
-    const objectPath = extractBunnyObjectPathFromUrl(url);
+    const objectPath = extractR2ObjectPathFromUrl(url);
     if (objectPath && prefixList.some((prefix) => objectPath.startsWith(prefix))) {
       paths.add(objectPath);
     }
