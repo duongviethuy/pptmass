@@ -20,8 +20,7 @@ import {
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { AppHeaderNav } from "@/components/app-header-nav";
-import UserMenu, { UserMenuSkeleton } from "@/components/user-menu";
+import AppHeader from "@/components/app-header";
 import { getCurrentUser, getUserRole } from "@/lib/auth";
 import { formatIsoDateVi } from "@/lib/format";
 import { listMySlides } from "@/lib/slides";
@@ -63,26 +62,7 @@ const workspaceLinks: WorkspaceLink[] = [
 export default function Home() {
   return (
     <div className="min-h-screen bg-[#f7f6f2] text-slate-900">
-      <header className="sticky top-0 z-30 border-b border-[#e8e4dc] bg-[#fbfaf7]/90 backdrop-blur-xl">
-        <div className="mx-auto flex min-h-16 max-w-[1320px] items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-0 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3 lg:gap-6">
-            <Link href="/" aria-label="pptmass — Trang chủ" className="flex shrink-0 items-center gap-2.5">
-              <span className="grid size-9 place-items-center rounded-xl bg-violet-700 text-white shadow-md shadow-violet-200/70">
-                <Presentation aria-hidden="true" className="size-[18px]" />
-              </span>
-              <span className="text-lg font-extrabold tracking-[-0.04em] text-violet-950">pptmass</span>
-            </Link>
-            <AppHeaderNav />
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Suspense fallback={null}><AdminHomeButton /></Suspense>
-            <Suspense fallback={<UserMenuSkeleton variant="card" />}><UserMenu variant="card" /></Suspense>
-          </div>
-        </div>
-        <div className="border-t border-[#ebe7df] md:hidden">
-          <div className="mx-auto max-w-[1320px] px-2 py-1"><AppHeaderNav className="flex" /></div>
-        </div>
-      </header>
+      <AppHeader />
 
       <main className="mx-auto max-w-[1320px] px-4 pb-12 pt-7 sm:px-6 sm:pt-9 lg:px-8 lg:pt-11">
         <section className="mb-6 flex flex-wrap items-end justify-between gap-3 sm:mb-7">
@@ -119,6 +99,7 @@ export default function Home() {
                 <Link href="/slides" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/20 px-5 text-sm font-bold text-white transition hover:bg-white/10">
                   <FolderOpen aria-hidden="true" className="size-4" /> Mở bài đã lưu
                 </Link>
+                <Suspense fallback={null}><AdminHomeButton /></Suspense>
               </div>
             </div>
 

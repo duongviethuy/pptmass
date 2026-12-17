@@ -9,6 +9,7 @@ import type {
   SlideAspectRatio,
   SlideBackgroundImage,
   SlideFontFamily,
+  SlideImageItem,
   SlideTextAlign,
   Song,
   SongPart,
@@ -28,6 +29,7 @@ import {
 } from "@/lib/slide-utils";
 import { toTitleCaseVi } from "@/lib/utils";
 import { normalizeSongLyrics } from "@/lib/text-normalizer";
+import { normalizeSlideImagePosition } from "@/lib/slide-image-layout";
 
 export { normalizeSongLyrics } from "@/lib/text-normalizer";
 
@@ -213,6 +215,29 @@ function normalizeTextStyle(
   };
 }
 
+function normalizeSlideImages(
+  images: SlideImageItem[] | undefined,
+  transformUrl?: (url: string) => string,
+): SlideImageItem[] | undefined {
+  if (!Array.isArray(images)) return undefined;
+  const seen = new Set<string>();
+  const normalized: SlideImageItem[] = [];
+  for (const image of images) {
+    const rawUrl = typeof image?.url === "string" ? image.url.trim() : "";
+    if (!rawUrl || seen.has(rawUrl)) continue;
+    seen.add(rawUrl);
+    const position = normalizeSlideImagePosition(image.position);
+    normalized.push({
+      id: typeof image.id === "string" && image.id.trim() ? image.id.trim() : `img-${normalized.length + 1}`,
+      url: transformUrl ? transformUrl(rawUrl) : rawUrl,
+      ...(image.fit === "contain" || image.fit === "cover" ? { fit: image.fit } : {}),
+      ...(typeof image.caption === "string" && image.caption.trim() ? { caption: image.caption.trim() } : {}),
+      ...(position ? { position } : {}),
+    });
+  }
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 function normalizeEditableSlide(
   slide: EditableSlideItem,
   sectionTitle: string,
@@ -228,6 +253,7 @@ function normalizeEditableSlide(
   const body = typeof slide.body === "string" ? normalizeSlideBody(slide.body) : "";
   const bodyPrefix = typeof slide.bodyPrefix === "string" && slide.bodyPrefix.trim() ? slide.bodyPrefix.trim() : undefined;
   const backgroundImage = normalizeBackgroundImage(slide.backgroundImage, options?.transformUrl);
+  const images = normalizeSlideImages(slide.images, options?.transformUrl);
 
   const normalized: EditableSlideItem = {
     id: typeof slide.id === "string" && slide.id.trim() ? slide.id.trim() : "s-1",
@@ -238,6 +264,7 @@ function normalizeEditableSlide(
     ...(bodyPrefix ? { bodyPrefix } : {}),
     ...(slide.showBody === false ? { showBody: false } : {}),
     ...(backgroundImage ? { backgroundImage } : {}),
+    ...(images ? { images } : {}),
   };
 
   // Khi lưu dài hạn, giữ thêm cờ flowWithPrev & joinSeparator để reflow 2 chiều hoạt động khi mở lại;

@@ -5,6 +5,7 @@ import {
   AlignJustify,
   AlignLeft,
   CheckCircle2,
+  ChevronDown,
   ImagePlus,
   Images,
   Layers,
@@ -28,6 +29,7 @@ import type {
   MassThemeId,
   SlideBackgroundImage,
   SlideFontFamily,
+  SlideImageItem,
   SlideTextAlign,
 } from "@/lib/pptmass-types";
 import {
@@ -59,10 +61,14 @@ type SlideInspectorPanelProps = {
   onSavedSectionTitleChange?: (nextTitle: string) => void;
   readOnly: boolean;
   workspaceMode: boolean;
+  /** Giới hạn các nhóm cài đặt được hiển thị khi inspector mở theo công cụ Focus. */
+  focusCategory?: "content" | "design" | "images";
   effectiveTarget: "title" | "body";
   effectiveThemeId: MassThemeId;
   effectiveCustomTheme: CustomSlideTheme;
   activeBgImage?: SlideBackgroundImage;
+  activeSlideId?: string;
+  activeSlideImages?: SlideImageItem[];
   showBgUploader: boolean;
   onToggleBgUploader: () => void;
   ribbonFont: SlideFontFamily;
@@ -82,9 +88,11 @@ type SlideInspectorPanelProps = {
   imageInspectorSlot?: ReactNode;
   imageFileInputRef: RefObject<HTMLInputElement | null>;
   bgFileInputRef: RefObject<HTMLInputElement | null>;
+  inlineImageFileInputRef: RefObject<HTMLInputElement | null>;
   onChangeSection: (nextSection: MassSection) => void;
   onMainImageFile: (file: File) => void;
   onBgImageFile: (file: File) => void;
+  onInlineImageFile: (file: File) => void;
   onSelectTheme: (nextThemeId: MassThemeId) => void;
   onUpdateCustomTheme: (patch: Partial<CustomSlideTheme>) => void;
   onUpdateActiveBg: (patch: Partial<SlideBackgroundImage>) => void;
@@ -106,10 +114,13 @@ export function SlideInspectorPanel({
   onSavedSectionTitleChange,
   readOnly,
   workspaceMode,
+  focusCategory,
   effectiveTarget,
   effectiveThemeId,
   effectiveCustomTheme,
   activeBgImage,
+  activeSlideId,
+  activeSlideImages,
   showBgUploader,
   onToggleBgUploader,
   ribbonFont,
@@ -129,9 +140,11 @@ export function SlideInspectorPanel({
   imageInspectorSlot,
   imageFileInputRef,
   bgFileInputRef,
+  inlineImageFileInputRef,
   onChangeSection,
   onMainImageFile,
   onBgImageFile,
+  onInlineImageFile,
   onSelectTheme,
   onUpdateCustomTheme,
   onUpdateActiveBg,
@@ -146,18 +159,29 @@ export function SlideInspectorPanel({
   onApplyAllSettingsToAllSlides,
 }: SlideInspectorPanelProps) {
   const [showImageLibrary, setShowImageLibrary] = useState(false);
+  const [showInlineImageLibrary, setShowInlineImageLibrary] = useState(false);
   const [showCustomThemePanel, setShowCustomThemePanel] = useState(false);
   const [showCustomColorPicker, setShowCustomColorPicker] = useState(false);
 
   const isCustomTextColor =
     Boolean(ribbonColor) && !STUDIO_COLOR_SWATCHES.some((s) => s.hex === ribbonColor?.toLowerCase());
 
+  function updateActiveSlideImages(nextImages: SlideImageItem[]) {
+    if (section.kind === "image" || !activeSlideId || !section.slides) return;
+    onChangeSection({
+      ...section,
+      slides: section.slides.map((slide) =>
+        slide.id === activeSlideId ? { ...slide, images: nextImages.length > 0 ? nextImages : undefined } : slide,
+      ),
+    });
+  }
+
   return (
     <aside
       className={cn(
         "flex flex-col bg-white",
         workspaceMode
-          ? "p-4 sm:p-5 lg:border-l lg:border-slate-200"
+          ? "min-h-0 overflow-y-auto p-4 sm:p-5 lg:border-l lg:border-slate-200"
           : "rounded-2xl border border-slate-200/90 p-4 shadow-2xs sm:p-5",
       )}
     >
@@ -210,9 +234,9 @@ export function SlideInspectorPanel({
 
         {section.kind === "image" ? (
           imageInspectorSlot ? (
-            imageInspectorSlot
+            focusCategory && focusCategory !== "images" ? null : imageInspectorSlot
           ) : (
-            <div className="space-y-3.5">
+          <div className={cn("space-y-3.5", focusCategory && focusCategory !== "images" && "hidden")}>
               <input
                 ref={imageFileInputRef}
                 type="file"
@@ -315,6 +339,17 @@ export function SlideInspectorPanel({
         ) : (
           <>
             <input
+              ref={inlineImageFileInputRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
+              disabled={readOnly || !activeSlideId}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) onInlineImageFile(file);
+              }}
+              className="hidden"
+            />
+            <input
               ref={bgFileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp,image/avif,image/gif"
@@ -326,18 +361,101 @@ export function SlideInspectorPanel({
               className="hidden"
             />
 
+            {/* Ảnh nội tuyến của slide hiện tại (dùng kho ảnh hoặc tải lên; ảnh chèn toàn màn là mục riêng) */}
+            <div className={cn("rounded-xl border border-violet-100 bg-violet-50/40 p-2.5", focusCategory && focusCategory !== "images" && "hidden")}>
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-violet-700">
+                  <ImagePlus className="size-3.5" /> Ảnh trong slide này
+                </span>
+                <span className="text-[10px] text-slate-400">{activeSlideImages?.length ?? 0} ảnh</span>
+              </div>
+              {activeSlideImages && activeSlideImages.length > 0 && (
+                <p className="mb-2 text-[10px] leading-relaxed text-slate-500">
+                  Kéo ảnh trực tiếp trên slide để di chuyển; kéo nút ở góc ảnh để đổi kích thước.
+                </p>
+              )}
+              {activeSlideImages && activeSlideImages.length > 0 ? (
+                <div className="space-y-2">
+                  {activeSlideImages.map((image, index) => (
+                    <div key={image.id} className="flex items-center gap-2 rounded-lg bg-white p-1.5">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={image.url} alt={image.caption ?? `Ảnh ${index + 1}`} className="size-9 rounded-md object-cover" />
+                      <select
+                        value={image.fit ?? "cover"}
+                        disabled={readOnly}
+                        onChange={(event) =>
+                          updateActiveSlideImages(
+                            activeSlideImages.map((item) =>
+                              item.id === image.id ? { ...item, fit: event.target.value as ImageFitMode } : item,
+                            ),
+                          )
+                        }
+                        className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-[11px] text-slate-700"
+                      >
+                        <option value="cover">Phủ kín khung</option>
+                        <option value="contain">Vừa khung</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={readOnly}
+                        title="Xóa ảnh khỏi slide"
+                        onClick={() => updateActiveSlideImages(activeSlideImages.filter((item) => item.id !== image.id))}
+                        className="rounded-md p-1 text-rose-500 transition hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        <Trash2 className="size-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[10px] leading-relaxed text-slate-500">
+                  Chèn ảnh vào slide hiện tại; ảnh này nằm cùng nội dung chữ và vẫn được tính là một slide.
+                </p>
+              )}
+              {!readOnly && (
+                <div className="mt-2 flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => inlineImageFileInputRef.current?.click()}
+                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-violet-600 px-2 py-1.5 text-[11px] font-bold text-white transition hover:bg-violet-700"
+                  >
+                    <Upload className="size-3" /> Tải lên
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowInlineImageLibrary(true)}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-1.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-50"
+                  >
+                    <Images className="size-3" /> Kho ảnh
+                  </button>
+                </div>
+              )}
+              {showInlineImageLibrary && (
+                <ImageLibraryModal
+                  onSelect={(url) =>
+                    updateActiveSlideImages([
+                      ...(activeSlideImages ?? []),
+                      { id: `img-${Date.now()}`, url, fit: "contain" },
+                    ])
+                  }
+                  onClose={() => setShowInlineImageLibrary(false)}
+                />
+              )}
+            </div>
+
             {/* 2. Giao diện & ảnh nền slide */}
-            <div className="space-y-2.5 border-t border-slate-100 pt-3">
-              <div className="flex items-center justify-between">
+            <details open className={cn("group space-y-2.5 border-t border-slate-100 pt-3", focusCategory && focusCategory !== "design" && "hidden")}>
+              <summary className="flex cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">
                 <span className="block text-[11px] font-bold text-slate-500">Giao diện &amp; ảnh nền slide</span>
-                <span className="text-[10px] font-semibold text-slate-400">
+                <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-400">
                   {activeBgImage?.url
                     ? `Ảnh nền · ${activeBgImage.opacity}%`
                     : effectiveThemeId === "custom"
                       ? "Tự chọn nền"
                       : PRESET_THEMES[effectiveThemeId]?.label ?? "Nền mẫu"}
+                  <ChevronDown className="size-3 transition group-open:rotate-180" />
                 </span>
-              </div>
+              </summary>
 
               <div className="flex flex-wrap items-center gap-1.5">
                 {Object.values(PRESET_THEMES).map((item) => (
@@ -661,18 +779,19 @@ export function SlideInspectorPanel({
                   <CheckCircle2 className="size-3.5 shrink-0" /> {themeFeedback}
                 </p>
               )}
-            </div>
+            </details>
 
             {/* 3. Định dạng chữ hợp nhất (Phông chữ, Cỡ chữ, Giãn dòng, Căn lề & Màu chữ) */}
-            <div className="space-y-3 border-t border-slate-100 pt-3">
-              <div className="flex items-center justify-between">
+            <details open className={cn("group space-y-3 border-t border-slate-100 pt-3", focusCategory && focusCategory !== "content" && "hidden")}>
+              <summary className="flex cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">
                 <span className="block text-[11px] font-bold text-slate-500">
                   Định dạng chữ ({effectiveTarget === "title" ? "Tiêu đề" : "Nội dung"})
                 </span>
-                <span className="text-[10px] font-semibold text-slate-400">
+                <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-400">
                   {ribbonFont} · {ribbonPt}pt
+                  <ChevronDown className="size-3 transition group-open:rotate-180" />
                 </span>
-              </div>
+              </summary>
 
               <select
                 value={ribbonFont}
@@ -897,10 +1016,10 @@ export function SlideInspectorPanel({
                   </div>
                 )}
               </div>
-            </div>
+            </details>
 
             {/* 4. Nút áp dụng cài đặt này cho tất cả slide */}
-            {!readOnly && (
+            {!readOnly && (!focusCategory || focusCategory === "design" || focusCategory === "content") && (
               <div className="space-y-2 border-t border-slate-100 pt-3.5">
                 <button
                   type="button"

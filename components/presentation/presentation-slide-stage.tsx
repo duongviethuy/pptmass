@@ -3,6 +3,7 @@
 import { Image as ImageIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { SlideImageCanvasLayer } from "@/components/editor/slide-image-canvas-layer";
 import type { PresentationSlide } from "@/lib/presentation";
 import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import {
@@ -196,33 +197,36 @@ export function PresentationSlideStage({
                     width: boxes.bodyBox.w * SLIDE_DPI,
                     height: boxes.bodyBox.h * SLIDE_DPI,
                   }}
-                  className="absolute flex items-center justify-center overflow-hidden"
+                  className="absolute flex flex-col items-center justify-center gap-2 overflow-hidden"
                 >
-                  <p
-                    className={cn(
-                      "w-full break-words whitespace-pre-wrap font-bold",
-                      !bodyColor && resolvedTheme.bodyClass,
-                    )}
-                    style={{
-                      fontFamily: bodyFont,
-                      fontSize: `${bodyPt}pt`,
-                      lineHeight: `${bodyLinePt}pt`,
-                      textAlign: bodyAlign,
-                      ...(bodyColor ? { color: bodyColor } : {}),
-                    }}
-                  >
-                    {preview.bodyPrefix && (
-                      <span
-                        className={cn(!headingColor && resolvedTheme.titleClass)}
-                        style={headingColor ? { color: headingColor } : undefined}
-                      >
-                        {preview.bodyPrefix}{" "}
-                      </span>
-                    )}
-                    {preview.body}
-                  </p>
+                  {hasBody && (
+                    <p
+                      className={cn(
+                        "w-full break-words whitespace-pre-wrap font-bold",
+                        !bodyColor && resolvedTheme.bodyClass,
+                      )}
+                      style={{
+                        fontFamily: bodyFont,
+                        fontSize: `${bodyPt}pt`,
+                        lineHeight: `${bodyLinePt}pt`,
+                        textAlign: bodyAlign,
+                        ...(bodyColor ? { color: bodyColor } : {}),
+                      }}
+                    >
+                      {preview.bodyPrefix && (
+                        <span
+                          className={cn(!headingColor && resolvedTheme.titleClass)}
+                          style={headingColor ? { color: headingColor } : undefined}
+                        >
+                          {preview.bodyPrefix}{" "}
+                        </span>
+                      )}
+                      {preview.body}
+                    </p>
+                  )}
                 </div>
               )}
+              <SlideImageCanvasLayer images={preview.images} />
             </>
           )}
         </div>

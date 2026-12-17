@@ -54,8 +54,8 @@ async function EditorLoader({
       currentUser={user}
       defaultDate={todayVi}
       userMenu={
-        <Suspense fallback={<UserMenuSkeleton />}>
-          <UserMenu />
+        <Suspense fallback={<UserMenuSkeleton variant="card" />}>
+          <UserMenu variant="card" />
         </Suspense>
       }
     />
@@ -66,16 +66,22 @@ function EditorSkeleton() {
   return (
     <div className="min-h-screen bg-background">
       <div className="skeleton h-16 border-b border-slate-200" />
-      <div className="skeleton h-24 border-b border-slate-200" />
-      <div className="grid min-h-[calc(100vh-160px)] grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)_295px]">
-        <div className="border-r border-slate-200 bg-white p-4">
-          <div className="skeleton h-64 rounded-xl" />
+      <div className="grid min-h-[calc(100vh-64px)] grid-cols-1 lg:grid-cols-[220px_208px_minmax(0,1fr)_56px]">
+        <div className="hidden border-r border-violet-100 bg-slate-50 p-3 lg:block">
+          <div className="skeleton h-8 rounded-xl" />
+          <div className="mt-3 space-y-2">{Array.from({ length: 8 }, (_, index) => <div key={index} className="skeleton h-12 rounded-xl" />)}</div>
         </div>
-        <div className="p-6">
-          <div className="skeleton mx-auto aspect-video max-w-[640px] rounded-2xl" />
+        <div className="hidden border-r border-violet-100 bg-white p-3 lg:block">
+          <div className="skeleton h-8 rounded-xl" />
+          <div className="mt-3 space-y-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton h-14 rounded-xl" />)}</div>
         </div>
-        <div className="border-l border-slate-200 bg-white p-4">
-          <div className="skeleton h-80 rounded-xl" />
+        <div className="p-4 sm:p-6">
+          <div className="skeleton mx-auto aspect-video max-h-[78vh] max-w-[900px] rounded-2xl" />
+        </div>
+        <div className="hidden border-l border-slate-200 bg-slate-50 p-2 lg:block">
+          <div className="skeleton mx-auto size-10 rounded-xl" />
+          <div className="skeleton mx-auto mt-2 size-10 rounded-xl" />
+          <div className="skeleton mx-auto mt-2 size-10 rounded-xl" />
         </div>
       </div>
     </div>

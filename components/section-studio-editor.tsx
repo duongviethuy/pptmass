@@ -11,21 +11,34 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { SortableContext, horizontalListSortingStrategy, sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
+  SortableContext,
+  horizontalListSortingStrategy,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
 import {
   AlertTriangle,
   BookHeart,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Film,
   GripVertical,
+  Image as FocusImageIcon,
   Image as ImageIcon,
+  Maximize2,
   Music2,
+  PanelRight,
   Plus,
   Sparkles,
   Trash2,
   Type,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   memo,
@@ -44,6 +57,7 @@ import {
 import { readEditableBodyState, setEditableCaret, syncEditableBodyDom } from "@/components/editor/editable-dom";
 import { PrayerLibraryModal } from "@/components/editor/prayer-library-modal";
 import { SECTION_META } from "@/components/editor/section-meta";
+import { SlideImageCanvasLayer } from "@/components/editor/slide-image-canvas-layer";
 import { SlideScaledFrame, SortableSlideThumbnail } from "@/components/editor/slide-canvas";
 import { SlideInspectorPanel } from "@/components/editor/slide-inspector-panel";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
@@ -59,6 +73,7 @@ import type {
   SlideAspectRatio,
   SlideBackgroundImage,
   SlideFontFamily,
+  SlideImageItem,
   SlidePadding,
   SlideTextAlign,
   Song,
@@ -148,14 +163,22 @@ type SectionStudioEditorProps = {
   imageInspectorSlot?: ReactNode;
   /** Chế độ tích hợp trực tiếp làm 2 cột [Giữa | Phải] của trang /editor. */
   workspaceMode?: boolean;
+  /** Hiển thị navigator slide và thanh công cụ rút gọn dành riêng cho Focus Mode. */
+  focusMode?: boolean;
+  /** Chỉ số bắt đầu khi navigator bên ngoài yêu cầu mở một slide cụ thể. */
+  initialActiveSlideIndex?: number;
+  /** Ẩn cột tùy chỉnh bên phải để mở rộng không gian canvas. */
+  hideInspector?: boolean;
+  /** Bật/tắt cột tùy chỉnh bên phải. */
+  onToggleInspector?: () => void;
   /** Báo ngược chỉ số slide (0-based) đang hiển thị trong section để hỗ trợ "Bắt đầu trình chiếu từ slide hiện tại". */
   onActiveSlideIndexChange?: (slideIndex: number) => void;
 };
 
 /**
  * Trình chỉnh sửa Section trực tiếp phong cách PowerPoint/Canva (1:1 với bản xuất .pptx):
- * - Cột chính (giữa): 1 slide lớn WYSIWYG + dải hình thu nhỏ kéo thả phía dưới (nút < > hiện đại).
- * - Cột phải (Inspector): giao cho `SlideInspectorPanel` (giao diện & ảnh nền, định dạng chữ hợp nhất, đồng bộ).
+ * - Bố cục thường: canvas WYSIWYG, filmstrip tùy chọn và inspector giao cho `SlideInspectorPanel`.
+ * - Focus Mode: navigator slide dọc, thao tác trên slide editable thật và rail công cụ đóng panel theo ngữ cảnh.
  * - Chảy chữ 2 chiều (bidirectional reflow) + giữ nguyên căn đều justify & tiền tố câu hát bất biến.
  */
 function SectionStudioEditorInner({
@@ -178,6 +201,10 @@ function SectionStudioEditorInner({
   headerSlot,
   imageInspectorSlot,
   workspaceMode = false,
+  focusMode = false,
+  initialActiveSlideIndex = 0,
+  hideInspector = false,
+  onToggleInspector,
   onActiveSlideIndexChange,
 }: SectionStudioEditorProps) {
   const thumbTrackRef = useRef<HTMLDivElement>(null);
@@ -188,6 +215,7 @@ function SectionStudioEditorInner({
   const subheadingInputRef = useRef<HTMLInputElement>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
   const bgFileInputRef = useRef<HTMLInputElement>(null);
+  const inlineImageFileInputRef = useRef<HTMLInputElement>(null);
   const pendingCursorRef = useRef<{ slideIdx: number; offset: number } | null>(null);
   const isComposingRef = useRef(false);
 
@@ -207,7 +235,7 @@ function SectionStudioEditorInner({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [isEditingSubheading, setIsEditingSubheading] = useState(false);
   const [isEditingBody, setIsEditingBody] = useState(false);
-  const [activeSlideIdx, setActiveSlideIdx] = useState(0);
+  const [activeSlideIdx, setActiveSlideIdx] = useState(initialActiveSlideIndex);
   const [cursorSyncTick, setCursorSyncTick] = useState(0);
   const [themeFeedback, setThemeFeedback] = useState<string | null>(null);
   const [allSettingsFeedback, setAllSettingsFeedback] = useState<string | null>(null);
@@ -215,6 +243,9 @@ function SectionStudioEditorInner({
   const [isBodyOverflowing, setIsBodyOverflowing] = useState(false);
   const [canScrollThumbLeft, setCanScrollThumbLeft] = useState(false);
   const [canScrollThumbRight, setCanScrollThumbRight] = useState(false);
+  const [showFilmstrip, setShowFilmstrip] = useState(false);
+  const [canvasZoom, setCanvasZoom] = useState(100);
+  const [focusTool, setFocusTool] = useState<"content" | "design" | "images" | null>(null);
 
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showClearAllSlidesConfirm, setShowClearAllSlidesConfirm] = useState(false);
@@ -541,7 +572,7 @@ function SectionStudioEditorInner({
     }
   }
 
-  function handleThumbnailClick(idx: number, event: MouseEvent<HTMLDivElement>) {
+  function handleThumbnailClick(idx: number, event: MouseEvent<HTMLElement>) {
     if (didMarqueeDragRef.current) {
       didMarqueeDragRef.current = false;
       return;
@@ -761,6 +792,11 @@ function SectionStudioEditorInner({
     if (readOnly || section.kind === "image" || editableSlides.length === 0) return;
     const nextSlides = editableSlides.map((item, idx) => (idx === safeSlideIdx ? { ...item, ...patch } : item));
     commitSlides(nextSlides);
+  }
+
+  /** Ghi vị trí/kích thước ảnh vào slide đang chọn để chúng còn nguyên sau khi đổi slide hoặc lưu bài. */
+  function updateActiveSlideImages(images: SlideImageItem[]) {
+    updateActiveSlide({ images: images.length > 0 ? images : undefined });
   }
 
   function runBodyEditOp(op: SlideEditOperation) {
@@ -1186,6 +1222,18 @@ function SectionStudioEditorInner({
     updateActiveSlide({ backgroundImage: nextBg });
   }
 
+  function handleInlineImageUpload(file: File) {
+    if (readOnly || section.kind === "image") return;
+    const blobUrl = stageLocalImage(file);
+    if (inlineImageFileInputRef.current) inlineImageFileInputRef.current.value = "";
+    if (!blobUrl) return;
+    const images: SlideImageItem[] = [
+      ...(activeEditableSlide?.images ?? []),
+      { id: `img-${Date.now()}`, url: blobUrl, fit: "contain" },
+    ];
+    updateActiveSlide({ images });
+  }
+
   function updateActiveBg(patch: Partial<SlideBackgroundImage>) {
     if (readOnly || section.kind === "image" || !activeBgImage) return;
     setThemeFeedback(null);
@@ -1510,7 +1558,7 @@ function SectionStudioEditorInner({
     setShowInsertSongModal(false);
   }
 
-  function renderStaticSlideContent(slideItem: EditableSlideItem, idx: number) {
+  function renderStaticSlideContent(slideItem: EditableSlideItem, idx: number, includeImages = true) {
     if (section.kind === "image") return null;
     const { showHeading, showBody } = resolveSlideVisibility(section, slideItem, idx);
     const slideBoxes = getSlideLayoutBoxes(aspectRatio, showHeading, showBody, effectiveSlidePadding);
@@ -1580,7 +1628,7 @@ function SectionStudioEditorInner({
               width: slideBoxes.bodyBox.w * SLIDE_DPI,
               height: slideBoxes.bodyBox.h * SLIDE_DPI,
             }}
-            className="absolute flex items-center justify-center overflow-hidden"
+            className="absolute flex flex-col items-center justify-center gap-2 overflow-hidden"
           >
             {bodyText.trim() || prefixText ? (
               <p
@@ -1613,6 +1661,7 @@ function SectionStudioEditorInner({
             )}
           </div>
         )}
+        {includeImages && <SlideImageCanvasLayer images={slideItem.images} />}
       </>
     );
   }
@@ -1622,24 +1671,91 @@ function SectionStudioEditorInner({
   const defaultSectionMeta = SECTION_META[section.kind];
   const DefaultSectionIcon = defaultSectionMeta.icon;
   const fallbackSlideCount = section.kind === "image" ? 1 : editableSlides.length;
+  const canvasBaseWidth = aspectRatio === "4:3" ? 500 : 680;
+  const canvasMaxWidth = Math.round((canvasBaseWidth * canvasZoom) / 100);
 
   return (
-    <div
-      className={cn(
-        "grid min-w-0 grid-cols-1",
-        workspaceMode
-          ? "min-h-full lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[minmax(0,1fr)_340px]"
+      <div
+        className={cn(
+          "grid min-w-0 grid-cols-1",
+          workspaceMode
+            ? cn(
+              "min-h-0 lg:h-full lg:overflow-hidden",
+              focusMode
+                ? focusTool
+                  ? "lg:grid-cols-[208px_minmax(0,1fr)_56px_350px]"
+                  : "lg:grid-cols-[208px_minmax(0,1fr)_56px]"
+                : hideInspector
+                  ? "lg:grid-cols-1"
+                  : "lg:grid-cols-[minmax(0,1fr)_290px]",
+            )
           : "items-start gap-5 lg:grid-cols-[minmax(0,1fr)_330px] xl:grid-cols-[minmax(0,1fr)_340px]",
       )}
     >
+      {focusMode && (
+        <aside className="focus-slide-nav hidden min-h-0 flex-col border-r border-violet-100/80 bg-white/90 p-3 lg:flex">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <div><h2 className="text-xs font-bold text-slate-800">Slide</h2><p className="mt-0.5 text-[10px] text-slate-500">{section.kind === "image" ? "Ảnh toàn màn" : `${editableSlides.length} trong mục này`}</p></div>
+            {section.kind !== "image" && !readOnly && <div className="flex items-center gap-1">
+              <button type="button" onClick={addBlankSlideAfterCurrent} title="Thêm slide" aria-label="Thêm slide" className="focus-toolbar-button"><Plus className="size-3.5" /></button>
+              <button type="button" onClick={() => duplicateSlideAt(safeSlideIdx)} disabled={editableSlides.length === 0} title="Nhân bản slide" aria-label="Nhân bản slide" className="focus-toolbar-button"><Copy className="size-3.5" /></button>
+              <button type="button" onClick={() => removeSlideAt(safeSlideIdx)} disabled={editableSlides.length === 0} title="Xóa slide" aria-label="Xóa slide" className="focus-toolbar-button focus-toolbar-danger"><Trash2 className="size-3.5" /></button>
+            </div>}
+          </div>
+          {section.kind === "image" ? (
+            <div className="rounded-xl border border-violet-200 bg-violet-50/60 p-3 text-center">
+              <FocusImageIcon className="mx-auto mb-2 size-5 text-violet-600" /><p className="text-[11px] font-semibold text-slate-700">Ảnh toàn màn</p><p className="mt-1 text-[10px] leading-4 text-slate-500">Mục ảnh không tính vào số slide.</p>
+            </div>
+          ) : editableSlides.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 p-3 text-center text-[10px] leading-4 text-slate-500">Chưa có slide. Bấm + để thêm slide đầu tiên.</div>
+          ) : (
+            <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+              <DndContext id={`focus-slides-${section.id}`} sensors={thumbSensors} collisionDetection={closestCenter} onDragStart={handleThumbDragStart} onDragEnd={handleThumbDragEnd} onDragCancel={() => { setDraggingSlideId(null); setDraggingClusterIds([]); }}>
+                <SortableContext items={editableSlides.map((slide) => slide.id)} strategy={verticalListSortingStrategy}>
+                  <div className="space-y-1.5">
+                    {editableSlides.map((slide, index) => {
+                      const isActive = index === safeSlideIdx;
+                      const title = slide.heading?.trim() || slide.body.replace(/\s+/g, " ").trim().slice(0, 58) || "Slide trống";
+                      return <FocusSlideNavigatorItem key={slide.id} id={slide.id} index={index} active={isActive} selected={selectedIdSet.has(slide.id)} multiSelected={hasMultiSelection && selectedIdSet.has(slide.id)} dragging={draggingClusterSet.has(slide.id)} disabled={readOnly} title={title} onSelect={(event) => handleThumbnailClick(index, event)} onDuplicate={() => duplicateSlideAt(index)} onRemove={() => removeSlideAt(index)} canRemove={editableSlides.length > 1} />;
+                    })}
+                  </div>
+                </SortableContext>
+                <DragOverlay dropAnimation={{ duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>{draggingSlide ? <div className="rounded-xl border border-violet-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 shadow-lg">Slide {draggingSlideIdx + 1}</div> : null}</DragOverlay>
+              </DndContext>
+            </div>
+          )}
+          {hasMultiSelection && (
+            <div className="mt-2 space-y-1.5 border-t border-slate-100 pt-2">
+              <p className="text-center text-[10px] font-semibold text-violet-700">Đang chọn {selectedOrderedIds.length} slide</p>
+              <button type="button" onClick={duplicateSelectedSlides} className="w-full rounded-lg border border-violet-200 px-2 py-1.5 text-[10px] font-bold text-violet-700 hover:bg-violet-50">Nhân đôi đã chọn</button>
+              <button type="button" onClick={removeSelectedSlides} className="w-full rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50">Xóa đã chọn</button>
+              <button type="button" onClick={clearMultiSelection} className="w-full rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-slate-600 hover:bg-slate-50">Bỏ chọn</button>
+            </div>
+          )}
+          {!readOnly && section.kind !== "image" && activeEditableSlide && (
+            <div className="mt-2 grid grid-cols-1 gap-1 border-t border-slate-100 pt-2">
+              {showBodyOnActiveSlide && (
+                <button type="button" onClick={showHeadingOnActiveSlide ? removeHeadingFromActiveSlide : addHeadingToActiveSlide} className="rounded-lg border border-slate-200 px-2 py-1.5 text-[10px] font-semibold text-slate-600 hover:border-violet-200 hover:bg-violet-50 hover:text-violet-700">
+                  {showHeadingOnActiveSlide ? "Xóa tiêu đề slide" : "Thêm tiêu đề slide"}
+                </button>
+              )}
+              <button type="button" onClick={() => { setShowFilmstrip(true); setShowClearAllSlidesConfirm(true); }} disabled={editableSlides.length === 0} className="rounded-lg border border-rose-200 px-2 py-1.5 text-[10px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40">Xóa tất cả slide…</button>
+            </div>
+          )}
+          {!hasMultiSelection && <div className="mt-2 border-t border-slate-100 pt-2 text-center text-[10px] text-slate-400">Chọn slide để chỉnh sửa · Shift/Ctrl để chọn nhiều</div>}
+        </aside>
+      )}
+
       {/* Cột chính (Giữa): 1 Slide duy nhất WYSIWYG + Dải hình thu nhỏ kéo thả */}
       <div
         className={cn(
           "flex min-w-0 flex-col",
-          workspaceMode ? "border-b border-slate-200 p-4 sm:p-5 lg:border-b-0 lg:p-6" : "",
+          workspaceMode
+            ? "min-h-0 overflow-y-auto border-b border-slate-200 p-4 sm:p-5 lg:border-b-0 lg:p-5"
+            : "",
         )}
       >
-        <div className="mx-auto flex w-full min-w-0 max-w-3xl flex-1 flex-col gap-3.5">
+        <div className="mx-auto flex w-full min-w-0 max-w-[880px] flex-1 flex-col gap-3">
           {/* Thanh trên cùng: tiêu đề slide và chế độ tiêu đề */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             {headerSlot ? (
@@ -1670,12 +1786,12 @@ function SectionStudioEditorInner({
           {/* Viewport chính: luôn hiển thị DUY NHẤT 1 slide lớn sắc nét */}
           <div className="relative rounded-2xl border border-slate-200/80 bg-slate-100/90 p-3.5 sm:p-5">
             {section.kind === "image" ? (
-              <div className={cn("mx-auto w-full", aspectRatio === "4:3" ? "max-w-[440px]" : "max-w-[580px]")}>
+              <div className="mx-auto w-full" style={{ maxWidth: canvasMaxWidth }}>
                 <SlideScaledFrame
                   aspectRatio={aspectRatio}
                   dims={dims}
                   resolvedTheme={resolvedTheme}
-                  initialWidthPx={aspectRatio === "4:3" ? 440 : 580}
+                  initialWidthPx={aspectRatio === "4:3" ? 500 : 680}
                   className="rounded-[14px] border border-slate-200/80 shadow-xl shadow-slate-300/60"
                 >
                   {section.imageUrl ? (
@@ -1727,13 +1843,13 @@ function SectionStudioEditorInner({
                   </button>
                 )}
 
-                <div className={cn("w-full min-w-0", aspectRatio === "4:3" ? "max-w-[440px]" : "max-w-[580px]")}>
+                <div className="w-full min-w-0" style={{ maxWidth: canvasMaxWidth }}>
                   <SlideScaledFrame
                     aspectRatio={aspectRatio}
                     dims={dims}
                     resolvedTheme={resolvedTheme}
                     backgroundImage={activeBgImage}
-                    initialWidthPx={aspectRatio === "4:3" ? 440 : 580}
+                    initialWidthPx={aspectRatio === "4:3" ? 500 : 680}
                     className="rounded-[14px] border border-slate-200/80 shadow-xl shadow-slate-300/60"
                   >
                     {editableSlides.length === 0 ? (
@@ -1997,7 +2113,14 @@ function SectionStudioEditorInner({
                         )}
                       </>
                     ) : (
-                      activeEditableSlide && renderStaticSlideContent(activeEditableSlide, safeSlideIdx)
+                      activeEditableSlide && renderStaticSlideContent(activeEditableSlide, safeSlideIdx, false)
+                    )}
+                    {!readOnly && activeEditableSlide && (
+                      <SlideImageCanvasLayer
+                        images={activeEditableSlide.images}
+                        editable
+                        onChange={updateActiveSlideImages}
+                      />
                     )}
                   </SlideScaledFrame>
                 </div>
@@ -2025,8 +2148,73 @@ function SectionStudioEditorInner({
             )}
           </div>
 
-          {/* Dải hình thu nhỏ (Thumbnail Filmstrip) */}
-          {section.kind !== "image" && (
+          {workspaceMode && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-600 shadow-2xs">
+              <span className="text-slate-800">
+                {section.kind === "image"
+                  ? "Ảnh toàn màn"
+                  : editableSlides.length === 0
+                    ? "Chưa có slide"
+                    : `Slide ${safeSlideIdx + 1}/${editableSlides.length}`}
+              </span>
+              <div className="ml-auto flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setCanvasZoom((z) => Math.max(60, z - 10))}
+                  aria-label="Thu nhỏ canvas"
+                  title="Thu nhỏ"
+                  className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
+                >
+                  <ZoomOut className="size-3.5" />
+                </button>
+                <span className="w-10 text-center tabular-nums">{canvasZoom}%</span>
+                <button
+                  type="button"
+                  onClick={() => setCanvasZoom((z) => Math.min(140, z + 10))}
+                  aria-label="Phóng to canvas"
+                  title="Phóng to"
+                  className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
+                >
+                  <ZoomIn className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCanvasZoom(100)}
+                  title="Vừa khung làm việc"
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-slate-600 transition hover:bg-violet-50 hover:text-violet-700"
+                >
+                  <Maximize2 className="size-3" /> Fit
+                </button>
+              </div>
+              {section.kind !== "image" && (
+                <button
+                  type="button"
+                  onClick={() => setShowFilmstrip((v) => !v)}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-lg px-2 transition",
+                    showFilmstrip
+                      ? "bg-violet-50 text-violet-700"
+                      : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
+                  )}
+                >
+                    <Film className="size-3.5" /> {showFilmstrip ? "Ẩn nâng cao" : focusMode ? "Nâng cao" : "Dải slide"}
+                </button>
+              )}
+              {!focusMode && onToggleInspector && (
+                <button
+                  type="button"
+                  onClick={onToggleInspector}
+                  title={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg px-2 text-slate-600 transition hover:bg-violet-50 hover:text-violet-700"
+                >
+                  <PanelRight className="size-3.5" /> {hideInspector ? "Hiện tùy chỉnh" : "Ẩn tùy chỉnh"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Dải hình thu nhỏ (Thumbnail Filmstrip) — mặc định tắt trong workspace */}
+          {section.kind !== "image" && showFilmstrip && (
             <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
               <div className="mb-2.5 flex flex-col gap-2 px-0.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -2414,16 +2602,31 @@ function SectionStudioEditorInner({
       </div>
 
       {/* Cột phải (Inspector) đã module hóa */}
+      {focusMode && (
+        <nav aria-label="Công cụ Focus" className="hidden min-h-0 flex-col items-center gap-1 border-l border-slate-200/80 bg-slate-50/70 py-3 lg:flex">
+          {([
+            { id: "content", label: "Nội dung", icon: Type },
+            { id: "design", label: "Thiết kế", icon: Sparkles },
+            { id: "images", label: "Hình ảnh", icon: ImageIcon },
+          ] as const).filter(({ id }) => section.kind !== "image" || id !== "design").map(({ id, label, icon: ToolIcon }) => <button key={id} type="button" onClick={() => setFocusTool((current) => current === id ? null : id)} aria-pressed={focusTool === id} title={label} className={cn("flex w-12 flex-col items-center gap-1 rounded-xl py-2 text-[9px] font-semibold transition", focusTool === id ? "bg-violet-100 text-violet-800" : "text-slate-500 hover:bg-white hover:text-violet-700")}><ToolIcon className="size-4" /><span>{label}</span></button>)}
+        </nav>
+      )}
+
+      {(focusMode || !(workspaceMode && hideInspector)) && (
+      <div className={cn(focusMode ? (focusTool === null ? "hidden" : "min-h-0 overflow-y-auto bg-white") : "")}>
       <SlideInspectorPanel
         section={section}
         savedSectionTitle={savedSectionTitle}
         onSavedSectionTitleChange={onSavedSectionTitleChange}
         readOnly={readOnly}
         workspaceMode={workspaceMode}
+        focusCategory={focusTool ?? undefined}
         effectiveTarget={effectiveTarget}
         effectiveThemeId={effectiveThemeId}
         effectiveCustomTheme={effectiveCustomTheme}
         activeBgImage={activeBgImage}
+        activeSlideId={section.kind === "image" ? undefined : activeEditableSlide?.id}
+        activeSlideImages={section.kind === "image" ? undefined : activeEditableSlide?.images}
         showBgUploader={showBgUploader}
         onToggleBgUploader={() => setShowBgUploader((prev) => !prev)}
         ribbonFont={ribbonFont}
@@ -2443,6 +2646,7 @@ function SectionStudioEditorInner({
         imageInspectorSlot={imageInspectorSlot}
         imageFileInputRef={imageFileInputRef}
         bgFileInputRef={bgFileInputRef}
+        inlineImageFileInputRef={inlineImageFileInputRef}
         onChangeSection={(nextSection) => {
           if (
             nextSection.kind !== "image" &&
@@ -2459,6 +2663,7 @@ function SectionStudioEditorInner({
         }}
         onMainImageFile={handleMainImageUpload}
         onBgImageFile={handleBgImageUpload}
+        onInlineImageFile={handleInlineImageUpload}
         onSelectTheme={selectSectionTheme}
         onUpdateCustomTheme={updateSectionCustomTheme}
         onUpdateActiveBg={updateActiveBg}
@@ -2476,9 +2681,64 @@ function SectionStudioEditorInner({
         onUpdateColor={updateRibbonColor}
         onApplyAllSettingsToAllSlides={handleApplyAllSettingsToAllSlides}
       />
+      </div>
+      )}
     </div>
   );
 }
 
 const SectionStudioEditor = memo(SectionStudioEditorInner);
 export default SectionStudioEditor;
+
+/** Mục navigator Focus có thứ tự kéo-thả và thao tác trực tiếp trên slide editable. */
+function FocusSlideNavigatorItem({
+  id,
+  index,
+  active,
+  selected,
+  multiSelected,
+  dragging,
+  disabled,
+  title,
+  canRemove,
+  onSelect,
+  onDuplicate,
+  onRemove,
+}: {
+  id: string;
+  index: number;
+  active: boolean;
+  selected: boolean;
+  multiSelected: boolean;
+  dragging: boolean;
+  disabled: boolean;
+  title: string;
+  canRemove: boolean;
+  onSelect: (event: MouseEvent<HTMLButtonElement>) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition: isDragging ? "none" : transition }}
+      className={cn(
+        "group relative flex min-h-14 items-center gap-1 rounded-xl border p-1.5 transition-all duration-200",
+        active ? "border-violet-300 bg-violet-50/80 shadow-xs" : selected ? "border-violet-200 bg-violet-50/40" : "border-slate-200/80 bg-white hover:border-violet-200",
+        (dragging || isDragging) && "opacity-40",
+      )}
+    >
+      {!disabled && <button type="button" {...attributes} {...listeners} aria-label={`Kéo slide ${index + 1}`} className="flex size-6 shrink-0 touch-none items-center justify-center rounded-md text-slate-300 transition hover:bg-slate-100 hover:text-slate-600 active:cursor-grabbing"><GripVertical className="size-3.5" /></button>}
+      <button type="button" onClick={onSelect} aria-current={active ? "true" : undefined} aria-pressed={multiSelected} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg text-[10px] font-extrabold", active ? "bg-violet-700 text-white" : "bg-slate-100 text-slate-500")}>{index + 1}</span>
+        <span className="min-w-0 flex-1"><span className="block truncate text-[10px] font-semibold text-slate-700">{title}</span><span className="mt-0.5 block text-[9px] text-slate-400">Slide {index + 1}</span></span>
+      </button>
+      {!disabled && <div className="flex shrink-0 items-center opacity-100 transition sm:opacity-0 sm:group-hover:opacity-100 sm:focus-within:opacity-100">
+        <button type="button" onClick={onDuplicate} title={`Nhân bản slide ${index + 1}`} aria-label={`Nhân bản slide ${index + 1}`} className="rounded-md p-1 text-slate-400 hover:bg-violet-50 hover:text-violet-700"><Copy className="size-3" /></button>
+        <button type="button" onClick={onRemove} disabled={!canRemove} title={`Xóa slide ${index + 1}`} aria-label={`Xóa slide ${index + 1}`} className="rounded-md p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"><Trash2 className="size-3" /></button>
+      </div>}
+    </div>
+  );
+}

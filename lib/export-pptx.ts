@@ -5,6 +5,7 @@ import sharp from "sharp";
 import { slugifyVi } from "@/lib/format";
 import { getBunnyStorageConfig } from "@/lib/bunny-storage";
 import { fetchStoredAsset } from "@/lib/safe-stored-asset";
+import { getSlideImagePosition } from "@/lib/slide-image-layout";
 import type {
   CustomSlideTheme,
   ImageFitMode,
@@ -16,6 +17,7 @@ import type {
 import {
   DEFAULT_CUSTOM_THEME,
   PPTX_FONT_FACE,
+  SLIDE_DPI,
   buildSectionSlides,
   getSlideDimensions,
   getSlideFontOption,
@@ -414,10 +416,11 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
       const bodyAlign = item.bodyAlign ?? "justify";
       const headingFontFace = getSlideFontOption(item.headingFont).pptxFont;
       const bodyFontFace = getSlideFontOption(item.bodyFont).pptxFont;
+      const inlineImages = item.images ?? [];
       const { headingBox, bodyBox } = getSlideLayoutBoxes(
         mass.aspectRatio,
         Boolean(headingText),
-        Boolean(bodyText),
+        Boolean(bodyText) || inlineImages.length > 0,
         mass.slidePadding,
       );
 
@@ -527,6 +530,38 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
             paraSpaceAfter: 0,
             lineSpacing: bodyLinePt,
           });
+        }
+      }
+
+      if (inlineImages.length > 0 && bodyBox) {
+        for (let idx = 0; idx < inlineImages.length; idx += 1) {
+          const image = inlineImages[idx];
+          const fit = image.fit === "contain" ? "contain" : "cover";
+          const position = getSlideImagePosition(image, idx, inlineImages.length);
+          const imageX = (position.x / 100) * dims.widthIn;
+          const imageY = (position.y / 100) * dims.heightIn;
+          const imageWidthIn = (position.width / 100) * dims.widthIn;
+          const imageHeightIn = (position.height / 100) * dims.heightIn;
+          const imageKey = `${image.url}|${fit}|${imageWidthIn}|${imageHeightIn}`;
+          let preparedData = slideImageCache.get(imageKey);
+          if (preparedData === undefined) {
+            preparedData = await prepareSlideImageDataUrl(
+              image.url,
+              imageWidthIn * SLIDE_DPI,
+              imageHeightIn * SLIDE_DPI,
+              fit,
+            );
+            slideImageCache.set(imageKey, preparedData);
+          }
+          if (preparedData) {
+            slide.addImage({
+              data: preparedData,
+              x: imageX,
+              y: imageY,
+              w: imageWidthIn,
+              h: imageHeightIn,
+            });
+          }
         }
       }
     }

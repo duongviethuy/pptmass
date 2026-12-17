@@ -15,12 +15,14 @@ import {
 } from "@/lib/bunny-storage";
 import { DATE_ISO_RE, formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
-import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio } from "@/lib/pptmass-types";
+import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio, Song } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections, findCoverImageUrl, replaceImageUrlsInSections } from "@/lib/section-media";
 import {
   DEFAULT_CUSTOM_THEME,
+  countCountedSlides,
   isDefaultSlidePadding,
   normalizeSlidePadding,
+  unifyLegacySections,
 } from "@/lib/slide-utils";
 import {
   extractOwnedBunnyPathsFromSections,
@@ -67,22 +69,15 @@ function hasUnresolvedBlobUrl(sections: MassSection[]): boolean {
   return collectImageUrlsFromSections(sections).some((url) => url.startsWith("blob:"));
 }
 
-function computeSlideCount(sections: MassSection[]): number {
-  let count = 0;
-  for (const section of sections) {
-    if (section.kind === "image") {
-      count += 1;
-      continue;
-    }
-    if (Array.isArray(section.slides)) {
-      count += section.slides.length;
-    } else if (section.kind === "text") {
-      count += 1 + (section.extraSlides?.length ?? 0);
-    } else {
-      count += 1;
-    }
-  }
-  return count;
+function computeSlideCount(
+  sections: MassSection[],
+  options?: {
+    songs?: Map<string, Song>;
+    aspectRatio?: SlideAspectRatio;
+    slidePadding?: Mass["slidePadding"];
+  },
+): number {
+  return countCountedSlides(sections, options);
 }
 
 /** Thu thập tất cả objectPath đang được tham chiếu ở các slide khác (`id !== excludeSlideId`) và các section cá nhân của user. */
@@ -148,7 +143,9 @@ export async function saveMassSlide(input: {
     return { status: "error", message: "Vui lòng đăng nhập để lưu bài trình chiếu." };
   }
 
-  const normalizedSections = input.mass.sections.map((section) => normalizeSectionForStorage(section));
+  const normalizedSections = unifyLegacySections(input.mass.sections, undefined, input.mass.aspectRatio).map((section) =>
+    normalizeSectionForStorage(section),
+  );
   const aspectRatio: SlideAspectRatio = VALID_RATIOS.has(input.mass.aspectRatio) ? input.mass.aspectRatio : "16:9";
   const themeId: MassThemeId = VALID_THEMES.has(input.mass.themeId) ? input.mass.themeId : "pure-white";
   const customPadding =
@@ -171,7 +168,10 @@ export async function saveMassSlide(input: {
   const celebrationDate = DATE_ISO_RE.test(rawDate) ? rawDate : null;
 
   const sectionCount = normalizedSections.length;
-  const slideCount = computeSlideCount(normalizedSections);
+  const slideCount = computeSlideCount(normalizedSections, {
+    aspectRatio: input.mass.aspectRatio,
+    slidePadding: input.mass.slidePadding,
+  });
   const coverImageUrl = findCoverImageUrl(normalizedSections);
 
   const supabase = await createClient();
@@ -535,9 +535,13 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
     }
   }
 
-  const clonedSections = replaceImageUrlsInSections(sourceSections, urlReplacements, { trim: true }).map((section) =>
-    normalizeSectionForStorage(section),
-  );
+  const duplicateAspectRatio: SlideAspectRatio = sourceRow.aspect_ratio === "4:3" ? "4:3" : "16:9";
+  const duplicateSlidePadding = normalizeSlidePadding(sourceRow.slide_padding ?? sourceRow.custom_theme?.slidePadding);
+  const clonedSections = unifyLegacySections(
+    replaceImageUrlsInSections(sourceSections, urlReplacements, { trim: true }),
+    undefined,
+    duplicateAspectRatio,
+  ).map((section) => normalizeSectionForStorage(section));
   const newTitle = buildDuplicateSlideTitle(sourceRow.title);
   const newCoverUrl = findCoverImageUrl(clonedSections);
 
@@ -546,12 +550,15 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
     title: newTitle,
     celebration_date: sourceRow.celebration_date,
     aspect_ratio: sourceRow.aspect_ratio,
-    slide_padding: normalizeSlidePadding(sourceRow.slide_padding ?? sourceRow.custom_theme?.slidePadding),
+    slide_padding: duplicateSlidePadding,
     theme_id: sourceRow.theme_id,
     custom_theme: sourceRow.custom_theme,
     sections: clonedSections,
     section_count: clonedSections.length,
-    slide_count: computeSlideCount(clonedSections),
+    slide_count: computeSlideCount(clonedSections, {
+      aspectRatio: duplicateAspectRatio,
+      slidePadding: duplicateSlidePadding,
+    }),
     cover_image_url: newCoverUrl,
     created_by: user.id,
   };

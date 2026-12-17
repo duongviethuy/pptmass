@@ -9,6 +9,7 @@ import type {
   SlideAspectRatio,
   SlideBackgroundImage,
   SlideFontFamily,
+  SlideImageItem,
   SlidePadding,
   SlideTextAlign,
   Song,
@@ -428,6 +429,7 @@ export type SlidePreviewItem = {
   bodyColor?: string;
   bodyAlign?: SlideTextAlign;
   backgroundImage?: SlideBackgroundImage;
+  images?: SlideImageItem[];
   imageUrl?: string;
   imageFit?: ImageFitMode;
   partLabel?: string;
@@ -440,6 +442,7 @@ function cloneEditableSlides(slides: EditableSlideItem[] | undefined, prefixId: 
     ...slide,
     id: `${prefixId}-s-${idx + 1}`,
     backgroundImage: slide.backgroundImage ? { ...slide.backgroundImage } : undefined,
+    ...(slide.images?.length ? { images: slide.images.map((image) => ({ ...image })) } : {}),
   }));
 }
 
@@ -928,6 +931,33 @@ export function createEditableSlidesFromPrayer(
   });
 
   return result;
+}
+
+/** Tạo một mục slide thống nhất từ bài hát trong thư viện, giữ nguyên nội dung từng phần hát. */
+export function createUnifiedSectionFromSong(
+  song: Song,
+  id: string,
+  aspectRatio: SlideAspectRatio = "16:9",
+): Extract<MassSection, { kind: "text" }> {
+  const style: TextStyle = { fontSize: "xlarge", showTitleOnEverySlide: false };
+  const slides = createEditableSlidesFromSongOrder(song, [], style, aspectRatio, `${id}-s`, true).map((slide) =>
+    slide.bodyPrefix?.trim()
+      ? { ...slide, body: `${slide.bodyPrefix.trim()} ${slide.body}`.trim(), bodyPrefix: undefined }
+      : slide,
+  );
+  return { id, kind: "text", title: song.title, content: "", slides, style };
+}
+
+/** Tạo một mục slide thống nhất từ nội dung bài kinh. */
+export function createUnifiedSectionFromPrayer(
+  title: string,
+  content: string,
+  id: string,
+  aspectRatio: SlideAspectRatio = "16:9",
+): Extract<MassSection, { kind: "text" }> {
+  const style: TextStyle = { fontSize: "xlarge", showTitleOnEverySlide: false };
+  const slides = createEditableSlidesFromPrayer(title, content, style, aspectRatio, `${id}-s`);
+  return { id, kind: "text", title, content: "", slides, style };
 }
 
 /**
@@ -1777,8 +1807,103 @@ export function buildSectionSlides(
       bodyColor,
       bodyAlign,
       backgroundImage: slideItem.backgroundImage,
+      images: slideItem.images?.length ? slideItem.images : undefined,
       partLabel: slideItem.partLabel,
-      emptyHint: !heading && !body && !slideItem.backgroundImage?.url ? "Slide trống" : undefined,
+      emptyHint:
+        !heading && !body && !slideItem.backgroundImage?.url && !slideItem.images?.length ? "Slide trống" : undefined,
     };
   });
+}
+
+/** Ảnh chèn toàn màn là mục đặc biệt của bài trình chiếu, không phải slide nội dung. */
+export function isSpecialImageInsert(section: MassSection): section is Extract<MassSection, { kind: "image" }> {
+  return section.kind === "image";
+}
+
+/**
+ * Chuyển một section nội dung (kể cả dữ liệu cũ bài hát/kinh nguyện) sang một cụm slide thống nhất.
+ * Ảnh chèn toàn màn không bị chuyển vì là thực thể riêng của bài trình chiếu.
+ */
+export function toUnifiedSlideSection(
+  section: MassSection,
+  song?: Song,
+  aspectRatio: SlideAspectRatio = "16:9",
+): Extract<MassSection, { kind: "text" }> {
+  if (section.kind === "image") {
+    throw new Error("Không thể chuyển ảnh chèn toàn màn thành slide nội dung.");
+  }
+
+  const slides: EditableSlideItem[] = getEffectiveEditableSlides(section, song, aspectRatio).map((slide) => {
+    if (!slide.bodyPrefix?.trim()) return { ...slide, images: slide.images?.map((image) => ({ ...image })) };
+    return {
+      ...slide,
+      body: `${slide.bodyPrefix.trim()} ${slide.body}`.trim(),
+      bodyPrefix: undefined,
+      images: slide.images?.map((image) => ({ ...image })),
+    };
+  });
+
+  return {
+    id: section.id,
+    kind: "text",
+    title: section.title,
+    ...(section.savedSectionId ? { savedSectionId: section.savedSectionId } : {}),
+    content: "",
+    slides,
+    ...(section.kind === "text"
+      ? {
+          ...(section.titleFontFamily ? { titleFontFamily: section.titleFontFamily } : {}),
+          ...(section.titleFontSize ? { titleFontSize: section.titleFontSize } : {}),
+          ...(section.titleFontSizePt !== undefined ? { titleFontSizePt: section.titleFontSizePt } : {}),
+          ...(section.titleLineSpacingPt !== undefined ? { titleLineSpacingPt: section.titleLineSpacingPt } : {}),
+          ...(section.titleAlign ? { titleAlign: section.titleAlign } : {}),
+          ...(section.titleColor ? { titleColor: section.titleColor } : {}),
+          ...(section.contentColor ? { contentColor: section.contentColor } : {}),
+        }
+      : {}),
+    ...(section.themeId ? { themeId: section.themeId } : {}),
+    ...(section.customTheme ? { customTheme: section.customTheme } : {}),
+    style: section.style,
+  };
+}
+
+/** Chuẩn hóa toàn bộ section nội dung về một cụm slide duy nhất; ảnh chèn toàn màn được giữ nguyên. */
+export function unifyLegacySections(
+  sections: MassSection[],
+  songLookup?: Map<string, Song>,
+  aspectRatio: SlideAspectRatio = "16:9",
+): MassSection[] {
+  return sections.map((section) => {
+    if (section.kind === "image" || section.kind === "text") return section;
+    if (section.kind === "song") {
+      const song = songLookup?.get(section.songId);
+      // Không có lời bài hát để dựng slide thì giữ nguyên dữ liệu cũ, tránh ghi đè thành slide trống.
+      if (!Array.isArray(section.slides) && !song) return section;
+      return toUnifiedSlideSection(section, song, aspectRatio);
+    }
+    return toUnifiedSlideSection(section, undefined, aspectRatio);
+  });
+}
+
+/** Đếm số slide nội dung thật đang hiển thị/được xuất; ảnh chèn toàn màn bị loại khỏi tổng này. */
+export function countCountedSlides(
+  sections: MassSection[],
+  options?: {
+    songs?: Map<string, Song>;
+    aspectRatio?: SlideAspectRatio;
+    slidePadding?: Partial<SlidePadding> | null;
+  },
+): number {
+  let total = 0;
+  for (const section of sections) {
+    if (section.kind === "image") continue;
+    const song = section.kind === "song" ? options?.songs?.get(section.songId) : undefined;
+    total += buildSectionSlides(
+      section,
+      song,
+      options?.aspectRatio ?? "16:9",
+      options?.slidePadding,
+    ).length;
+  }
+  return total;
 }

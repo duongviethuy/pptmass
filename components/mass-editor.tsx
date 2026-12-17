@@ -18,21 +18,22 @@ import {
   CalendarDays,
   CheckCircle2,
   Download,
-  House,
-  Info,
   Layers,
-  Layers3,
   LayoutList,
   Loader2,
   Monitor,
-  Music2,
+  MoreHorizontal,
+  PanelLeft,
+  PanelLeftOpen,
+  PanelRight,
   Pencil,
   Play,
   Plus,
-  Presentation,
   Save,
   Search,
   Trash2,
+  Undo2,
+  Redo2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -40,6 +41,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 
 import { saveMassSlide } from "@/app/editor/actions";
 import { deleteSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
+import { EditorHeaderNav } from "@/components/editor/editor-header-nav";
+import { NavbarBrand } from "@/components/navigation/navbar-brand";
 import { ImageSectionUploader } from "@/components/editor/image-section-uploader";
 import { SaveSectionModal } from "@/components/editor/save-section-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
@@ -75,7 +78,6 @@ import type {
   MassThemeId,
   Prayer,
   SavedSection,
-  SectionKind,
   SlideBackgroundImage,
   Song,
 } from "@/lib/pptmass-types";
@@ -84,6 +86,7 @@ import {
   DEFAULT_SLIDE_PADDING,
   buildSectionSlides,
   cloneSectionWithNewId,
+  createUnifiedSectionFromSong,
   findSlidePaddingPreset,
   getEffectiveEditableSlides,
   normalizeSlidePadding,
@@ -107,7 +110,21 @@ function createInitialMass(currentUser?: CurrentUser | null, defaultDate = ""): 
     createdBy: currentUser?.id,
     createdByName: currentUser?.name ?? "Bạn",
     sections: [
-      { id: "sec-image-1", kind: "image", title: "Ảnh bìa lễ", imageCategory: "cover", imageFit: "cover" },
+      {
+        id: "sec-text-1",
+        kind: "text",
+        title: "NỘI DUNG MỚI",
+        content: "",
+        slides: [
+          {
+            id: "sec-text-1-s-1",
+            showHeading: true,
+            body: "Nhập nội dung hiển thị trên slide.",
+            showBody: true,
+          },
+        ],
+        style: { fontSize: "xlarge", fontFamily: "Arial", showTitleOnEverySlide: false },
+      },
     ],
   };
 }
@@ -147,6 +164,19 @@ export default function MassEditor({
   const [savingSlideStage, setSavingSlideStage] = useState<"uploading" | "saving" | null>(null);
   const [selectedId, setSelectedId] = useState<string>(() => (initialMass ?? mass).sections[0]?.id ?? "");
   const [activeSlideIdxInSection, setActiveSlideIdxInSection] = useState(0);
+  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
+  const [hideInspector, setHideInspector] = useState(false);
+  const focusMode = true;
+  const [focusActionsOpen, setFocusActionsOpen] = useState(false);
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [historyAvailability, setHistoryAvailability] = useState({ canUndo: false, canRedo: false });
+  const skipNextHistoryRef = useRef(false);
+  const historyRef = useRef<{ past: Mass[]; future: Mass[]; last: Mass; applying: boolean }>({
+    past: [],
+    future: [],
+    last: mass,
+    applying: false,
+  });
 
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [savedSections, setSavedSections] = useState<SavedSection[]>(initialSavedSections);
@@ -159,9 +189,8 @@ export default function MassEditor({
   const [isModalSaving, setIsModalSaving] = useState(false);
 
   const [showSongLibraryModal, setShowSongLibraryModal] = useState(false);
-  const [showAddSectionModal, setShowAddSectionModal] = useState(false);
-  const [pendingInsertIndex, setPendingInsertIndex] = useState<number | null>(null);
-  const [pendingInsertLabel, setPendingInsertLabel] = useState<string>("");
+  const [showSavedSectionPicker, setShowSavedSectionPicker] = useState(false);
+  const [savedPickerQuery, setSavedPickerQuery] = useState("");
   const dateInputRef = useRef<HTMLInputElement>(null);
 
   const activePaddingLabel = useMemo(
@@ -195,6 +224,62 @@ export default function MassEditor({
     return () => window.clearTimeout(timer);
   }, [notice]);
 
+  useEffect(() => {
+    const history = historyRef.current;
+    if (skipNextHistoryRef.current) {
+      skipNextHistoryRef.current = false;
+      history.last = mass;
+      setHasUnsavedChanges(false);
+      return;
+    }
+    if (history.applying) {
+      history.applying = false;
+      history.last = mass;
+      return;
+    }
+    if (history.last !== mass) {
+      history.past = [...history.past.slice(-39), history.last];
+      history.future = [];
+      history.last = mass;
+      setHistoryAvailability({ canUndo: history.past.length > 0, canRedo: false });
+      setHasUnsavedChanges(true);
+    }
+  }, [mass]);
+
+  function undoMassChange() {
+    const history = historyRef.current;
+    const previous = history.past.pop();
+    if (!previous) return;
+    history.future.unshift(history.last);
+    history.applying = true;
+    setMass(previous);
+    setHasUnsavedChanges(true);
+    setActiveSlideIdxInSection(0);
+    setHistoryAvailability({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
+    const selectedStillExists = previous.sections.some((section) => section.id === selectedId);
+    if (!selectedStillExists) {
+      setSelectedId(previous.sections[0]?.id ?? "");
+      setActiveSlideIdxInSection(0);
+    }
+  }
+
+  function redoMassChange() {
+    const history = historyRef.current;
+    const next = history.future.shift();
+    if (!next) return;
+    history.past.push(history.last);
+    history.applying = true;
+    setMass(next);
+    setHasUnsavedChanges(true);
+    setActiveSlideIdxInSection(0);
+    setHistoryAvailability({ canUndo: history.past.length > 0, canRedo: history.future.length > 0 });
+    const selectedStillExists = next.sections.some((section) => section.id === selectedId);
+    if (!selectedStillExists) {
+      setSelectedId(next.sections[0]?.id ?? "");
+      setActiveSlideIdxInSection(0);
+    }
+  }
+
   const readOnly = false;
 
   const sensors = useSensors(
@@ -224,9 +309,19 @@ export default function MassEditor({
   }, [mass.sections, mass.aspectRatio, mass.slidePadding, songLookup]);
 
   const totalSlides = useMemo(
+    () =>
+      mass.sections.reduce(
+        (sum, section) =>
+          sum + (section.kind === "image" ? 0 : (sectionSlidesMap.get(section.id)?.length ?? 0)),
+        0,
+      ),
+    [mass.sections, sectionSlidesMap],
+  );
+  const totalDeckItems = useMemo(
     () => mass.sections.reduce((sum, section) => sum + (sectionSlidesMap.get(section.id)?.length ?? 0), 0),
     [mass.sections, sectionSlidesMap],
   );
+  const imageInsertCount = totalDeckItems - totalSlides;
 
   const activeSlides = selectedSection ? (sectionSlidesMap.get(selectedSection.id) ?? []) : [];
   const customTheme = mass.customTheme ?? DEFAULT_CUSTOM_THEME;
@@ -241,6 +336,16 @@ export default function MassEditor({
         (item.sectionData.title ?? "").toLocaleLowerCase("vi-VN").includes(q),
     );
   }, [savedSections, savedSectionQuery]);
+
+  const filteredSavedPickerSections = useMemo(() => {
+    const q = savedPickerQuery.trim().toLocaleLowerCase("vi-VN");
+    if (!q) return savedSections;
+    return savedSections.filter(
+      (item) =>
+        item.title.toLocaleLowerCase("vi-VN").includes(q) ||
+        (item.sectionData.title ?? "").toLocaleLowerCase("vi-VN").includes(q),
+    );
+  }, [savedSections, savedPickerQuery]);
 
   function updateMassField<K extends keyof Mass>(key: K, value: Mass[K]) {
     if (readOnly) return;
@@ -403,41 +508,21 @@ export default function MassEditor({
     setActiveSlideIdxInSection(0);
   }
 
-  function openAddSectionModal(insertIndex: number, contextLabel?: string) {
-    if (readOnly) return;
-    setPendingInsertIndex(insertIndex);
-    setPendingInsertLabel(
-      contextLabel ?? `Thêm vào cuối trình tự Thánh lễ (vị trí số ${mass.sections.length + 1})`,
-    );
-    setShowAddSectionModal(true);
-  }
-
   function addSong(song: Song) {
     if (readOnly) return;
     const id = `song-${generateUuid()}`;
-    const defaultStyle = { fontSize: "xlarge" as const, showTitleOnEverySlide: false };
-    // Section bài hát mới bắt đầu rỗng (0 slide); khi người dùng chèn lời mới bắt đầu xuất hiện slide
-    const newSection: MassSection = {
-      id,
-      kind: "song",
-      title: song.title,
-      songId: song.id,
-      partOrder: [],
-      slides: [],
-      style: defaultStyle,
-    };
+    const newSection = createUnifiedSectionFromSong(song, id, mass.aspectRatio);
     setNotice(null);
-    insertSectionAt(newSection, pendingInsertIndex);
-    setPendingInsertIndex(null);
+    insertSectionAt(newSection, mass.sections.length);
     setShowSongLibraryModal(false);
   }
 
-  function addSection(kind: Exclude<SectionKind, "song" | "prayer">, targetIndex: number | null = pendingInsertIndex) {
+  function addSection(kind: "text" | "image", targetIndex: number | null = mass.sections.length) {
     if (readOnly) return;
     const id = `${kind}-${generateUuid()}`;
     const section: MassSection =
       kind === "image"
-        ? { id, kind, title: "Ảnh bìa lễ", imageCategory: "cover", imageFit: "cover" }
+        ? { id, kind, title: "Ảnh toàn màn", imageCategory: "cover", imageFit: "cover" }
         : {
             id,
             kind: "text",
@@ -459,8 +544,6 @@ export default function MassEditor({
           };
     setNotice(null);
     insertSectionAt(section, targetIndex);
-    setPendingInsertIndex(null);
-    setShowAddSectionModal(false);
   }
 
   function removeSection(id: string) {
@@ -575,6 +658,9 @@ export default function MassEditor({
     const cloned = cloneSectionWithNewId(saved.sectionData, newId, { overrideSavedSectionId: saved.id });
     setMass((current) => ({ ...current, sections: [...current.sections, cloned] }));
     setSelectedId(newId);
+    setActiveSlideIdxInSection(0);
+    setShowSavedSectionPicker(false);
+    setSavedPickerQuery("");
   }
 
   async function handleDeleteSavedSection(saved: SavedSection) {
@@ -769,7 +855,13 @@ export default function MassEditor({
 
       if (result.status === "success") {
         replacedBlobUrls.forEach((blobUrl) => revokePendingImageUrl(blobUrl));
+        skipNextHistoryRef.current = true;
+        historyRef.current.last = result.slide;
         setMass(result.slide);
+        historyRef.current.past = [];
+        historyRef.current.future = [];
+        setHistoryAvailability({ canUndo: false, canRedo: false });
+        setHasUnsavedChanges(false);
         setPersistedSlideId(result.slide.id);
         if (typeof window !== "undefined") {
           window.history.replaceState(null, "", `/editor?id=${encodeURIComponent(result.slide.id)}`);
@@ -907,102 +999,234 @@ export default function MassEditor({
   }, [selectedSection, mass.sections, readOnly, updateSection]);
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main className="min-h-screen w-full overflow-x-clip bg-background text-foreground">
       {/* Thanh Header */}
-      <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-card/90 px-3 py-2 backdrop-blur-xl sm:gap-3 sm:px-6 sm:py-0">
-        <div className="flex min-w-0 items-center gap-3 lg:gap-6">
-          <Link href="/" className="flex shrink-0 items-center gap-2.5" title="Về trang chủ">
-            <span className="grid size-9 place-items-center rounded-lg bg-violet-700 text-white shadow-md shadow-violet-200/70">
-              <Presentation className="size-[18px]" />
-            </span>
-            <span className="hidden text-lg font-extrabold tracking-[-0.04em] text-violet-950 sm:inline">pptmass</span>
-          </Link>
-
-          <nav aria-label="Điều hướng chính" className="hidden items-center gap-1 lg:flex">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
-            >
-              <House className="size-3.5" /> Tổng quan
-            </Link>
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-violet-100/90 px-2.5 py-1.5 text-xs font-bold text-violet-800">
-              <Presentation className="size-3.5" /> Soạn bài
-            </span>
-            <Link
-              href="/slides"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
-            >
-              Bài trình chiếu
-            </Link>
-            <Link
-              href="/sections"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
-            >
-              <Layers3 className="size-3.5" /> Slide đã lưu
-            </Link>
-            <Link
-              href="/songs"
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold text-slate-600 transition hover:bg-violet-50/80 hover:text-violet-800"
-            >
-              <Music2 className="size-3.5" /> Thư viện bài hát
-            </Link>
-          </nav>
+      <header className={cn("sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-xl", focusMode && "focus-topbar-in")}>
+        {focusMode ? (
+          <div className="mx-auto flex h-16 max-w-[1680px] items-center gap-3 px-3 sm:px-5 lg:px-7">
+            <NavbarBrand />
+            <span className="hidden h-8 w-px bg-slate-200 sm:block" aria-hidden />
+            <div className="min-w-0 flex-1">
+              <input
+                value={mass.title}
+                disabled={readOnly}
+                onChange={(event) => updateMassField("title", event.target.value)}
+                placeholder="Tên bài trình chiếu"
+                aria-label="Tên bài trình chiếu"
+                className="w-full min-w-0 truncate bg-transparent text-sm font-bold text-slate-900 outline-none placeholder:text-slate-400 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-violet-300"
+              />
+              <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                <span className={cn("size-1.5 rounded-full", isSavingSlide ? "animate-pulse bg-amber-500" : hasUnsavedChanges ? "bg-amber-500" : persistedSlideId ? "bg-emerald-500" : "bg-slate-300")} />
+                {savingSlideStage === "uploading" ? "Đang tải ảnh..." : savingSlideStage === "saving" ? "Đang lưu..." : hasUnsavedChanges ? "Có thay đổi chưa lưu" : persistedSlideId ? "Đã lưu" : "Chưa lưu"}
+              </p>
+            </div>
+            <div className="hidden items-center gap-2 xl:flex">
+              <label className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600" title="Ngày trình chiếu">
+                <CalendarDays className="size-3.5 text-violet-600" />
+                <input ref={dateInputRef} type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} aria-label="Ngày trình chiếu" className="w-[112px] bg-transparent outline-none" />
+              </label>
+              <Link href="/account?tab=presentation" title="Tỉ lệ slide và lề trong cài đặt trình chiếu" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:text-violet-700">
+                <Monitor className="size-3.5 text-violet-600" /> {mass.aspectRatio}
+              </Link>
+            </div>
+            <div className="hidden items-center gap-1 sm:flex">
+              <button type="button" disabled={!historyAvailability.canUndo} onClick={undoMassChange} title="Hoàn tác" aria-label="Hoàn tác" className="focus-toolbar-button"><Undo2 className="size-4" /></button>
+              <button type="button" disabled={!historyAvailability.canRedo} onClick={redoMassChange} title="Làm lại" aria-label="Làm lại" className="focus-toolbar-button"><Redo2 className="size-4" /></button>
+            </div>
+            <button type="button" onClick={openPresentationModal} disabled={totalDeckItems === 0} className="hidden h-9 items-center gap-1.5 rounded-lg bg-violet-700 px-3 text-xs font-bold text-white transition hover:bg-violet-800 disabled:opacity-50 md:inline-flex"><Play className="size-3.5 fill-current" /> Trình chiếu</button>
+            <button type="button" disabled={isSavingSlide} onClick={() => void handleSaveSlide()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-bold text-violet-800 transition hover:bg-violet-100 disabled:opacity-50"><Save className="size-3.5" /><span className="hidden sm:inline">Lưu</span></button>
+            <div className="relative">
+              <button type="button" onClick={() => setFocusActionsOpen((open) => !open)} aria-label="Tùy chọn Focus" title="Tùy chọn Focus" className="focus-toolbar-button"><MoreHorizontal className="size-4" /></button>
+              {focusActionsOpen && <div className="absolute right-0 top-11 z-50 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                <button type="button" onClick={() => { setFocusActionsOpen(false); undoMassChange(); }} disabled={!historyAvailability.canUndo} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50 disabled:opacity-40"><Undo2 className="size-3.5" /> Hoàn tác</button>
+                <button type="button" onClick={() => { setFocusActionsOpen(false); redoMassChange(); }} disabled={!historyAvailability.canRedo} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50 disabled:opacity-40"><Redo2 className="size-3.5" /> Làm lại</button>
+                <button type="button" onClick={() => { setFocusActionsOpen(false); openPresentationModal(); }} disabled={totalDeckItems === 0} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50 disabled:opacity-40"><Play className="size-3.5" /> Trình chiếu</button>
+                <label className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-violet-50"><CalendarDays className="size-3.5" /> Ngày trình chiếu<input type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} className="ml-auto w-28 bg-transparent text-[10px] outline-none" /></label>
+                <Link href="/account?tab=presentation" onClick={() => setFocusActionsOpen(false)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-violet-50"><Monitor className="size-3.5" /> Tỷ lệ &amp; lề slide: {mass.aspectRatio}</Link>
+                <div className="my-1 border-t border-slate-100" />
+                <div className="px-2 py-1">{userMenu}</div>
+                <div className="my-1 border-t border-slate-100" />
+                <button type="button" onClick={() => { setFocusActionsOpen(false); addSection("text", mass.sections.length); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Plus className="size-3.5" /> Thêm slide trắng</button>
+                <button type="button" onClick={() => { setFocusActionsOpen(false); addSection("image", mass.sections.length); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Plus className="size-3.5" /> Thêm slide ảnh</button>
+                <button type="button" onClick={() => { setFocusActionsOpen(false); setShowSongLibraryModal(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Plus className="size-3.5" /> Bài hát có sẵn</button>
+                <button type="button" onClick={() => { setFocusActionsOpen(false); setSavedPickerQuery(""); setShowSavedSectionPicker(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Layers className="size-3.5" /> Chèn slide đã lưu</button>
+                <Link href="/sections" onClick={() => setFocusActionsOpen(false)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-violet-50"><Layers className="size-3.5" /> Quản lý thư viện slide</Link>
+                <div className="my-1 border-t border-slate-100" />
+                <button type="button" onClick={() => { setFocusActionsOpen(false); handleExportPptx(); }} disabled={isExporting} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Download className="size-3.5" /> Xuất PowerPoint</button>
+              </div>}
+            </div>
+          </div>
+        ) : (
+        <>
+        {/* Global navbar: dùng chung bố cục & design tokens với Dashboard */}
+        <div className="mx-auto flex h-[58px] max-w-[1320px] items-center gap-2 px-3 sm:px-6 lg:gap-3 lg:px-8">
+          <NavbarBrand />
+          <span className="mx-0.5 hidden h-7 w-px shrink-0 bg-slate-200 xl:block" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <EditorHeaderNav />
+          </div>
+          <div className="flex shrink-0 items-center gap-2">{userMenu}</div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            disabled={totalSlides === 0}
-            onClick={openPresentationModal}
-            className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl bg-violet-600 px-3 text-xs font-bold text-white shadow-sm shadow-violet-200 hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-3.5 sm:text-[13px]"
-            title="Trình chiếu toàn màn hình hoặc chiếu ra máy chiếu (2 màn hình)"
-          >
-            <Play className="size-3.5 fill-current" /> Trình chiếu
-          </button>
-          <button
-            type="button"
-            disabled={isSavingSlide}
-            onClick={() => void handleSaveSlide()}
-            title={
-              pendingImageCount > 0
-                ? `Lưu bài và ${pendingImageCount} ảnh mới`
-                : "Lưu bài trình chiếu"
-            }
-            className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-violet-300 hover:bg-violet-50/40 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:text-[13px]"
-          >
-            {isSavingSlide ? (
-              <Loader2 className="size-4 animate-spin text-violet-600" />
-            ) : (
-              <Save className="size-4 text-violet-600" />
-            )}
-            <span>
+        {/* Tablet/Mobile: điều hướng cuộn ngang, không gây overflow toàn trang */}
+        <div className="border-t border-slate-200/70 lg:hidden">
+          <div className="mx-auto max-w-[1320px] scrollbar-none overflow-hidden px-2 py-1">
+            <EditorHeaderNav className="flex" />
+          </div>
+        </div>
+
+        {/* Contextual toolbar riêng cho editor: gộp metadata + thao tác chính */}
+        <div className="border-t border-slate-200/80 bg-slate-50/60">
+          <div className="mx-auto flex max-w-[1320px] items-center gap-2 overflow-x-auto scrollbar-none px-3 py-1.5 sm:px-6 lg:gap-2.5 lg:px-8">
+            <button
+              type="button"
+              onClick={() => setLeftSidebarCollapsed((v) => !v)}
+              title={leftSidebarCollapsed ? "Mở rộng trình tự" : "Thu gọn trình tự"}
+              aria-label={leftSidebarCollapsed ? "Mở rộng trình tự" : "Thu gọn trình tự"}
+              className="hidden size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:text-violet-700 lg:inline-flex"
+            >
+              {leftSidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeft className="size-4" />}
+            </button>
+            <input
+              value={mass.title}
+              disabled={readOnly}
+              onChange={(event) => updateMassField("title", event.target.value)}
+              placeholder="Tên bài trình chiếu"
+              aria-label="Tên bài trình chiếu"
+              className="h-9 min-w-[140px] max-w-[260px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-900 outline-none transition focus:border-violet-400 disabled:cursor-not-allowed disabled:opacity-70"
+            />
+            <div
+              onClick={() => {
+                if (readOnly) return;
+                const input = dateInputRef.current;
+                if (!input) return;
+                if (typeof input.showPicker === "function") {
+                  try {
+                    input.showPicker();
+                  } catch {
+                    input.focus();
+                  }
+                } else {
+                  input.focus();
+                }
+              }}
+              className={cn(
+                "relative flex h-9 w-32 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-800 transition focus-within:border-violet-400",
+                readOnly ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-violet-300",
+              )}
+            >
+              <CalendarDays className="pointer-events-none size-3.5 shrink-0 text-slate-400" />
+              <span className={cn("pointer-events-none select-none", !mass.celebrationDate && "text-slate-400")}>
+                {mass.celebrationDate ? formatIsoDateVi(mass.celebrationDate) : "Chọn ngày"}
+              </span>
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={mass.celebrationDate}
+                disabled={readOnly}
+                onChange={(event) => updateMassField("celebrationDate", event.target.value)}
+                aria-label="Ngày cử hành"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+              />
+            </div>
+            <Link
+              href="/account?tab=presentation"
+              title="Tỉ lệ màn hình và lề màn hình được chỉnh trong Tài khoản → Cài đặt trình chiếu"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:text-violet-700"
+            >
+              <Monitor className="size-3.5 text-violet-600" />
+              <span>{mass.aspectRatio}</span>
+              <span className="text-slate-300">·</span>
+              <span>{activePaddingLabel}</span>
+            </Link>
+            <span className="hidden shrink-0 items-center gap-1.5 text-[11px] font-semibold text-slate-500 md:inline-flex">
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  isSavingSlide ? "animate-pulse bg-amber-500" : persistedSlideId ? "bg-emerald-500" : "bg-slate-300",
+                )}
+                aria-hidden
+              />
               {savingSlideStage === "uploading"
                 ? "Đang tải ảnh..."
                 : savingSlideStage === "saving"
                   ? "Đang lưu..."
                   : persistedSlideId
-                    ? "Lưu thay đổi"
-                    : "Lưu bài"}
+                    ? "Đã lưu"
+                    : "Chưa lưu"}
             </span>
-            {!isSavingSlide && pendingImageCount > 0 && (
-              <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800">
-                +{pendingImageCount} ảnh
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={handleExportPptx}
-            title="Xuất tệp PowerPoint (.pptx)"
-            aria-label="Xuất tệp PowerPoint"
-            className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:text-[13px] lg:px-3.5"
-          >
-            {isExporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-            <span className="hidden lg:inline">{isExporting ? "Đang xuất..." : "Xuất PowerPoint"}</span>
-          </button>
-          {userMenu}
+            <span className="hidden shrink-0 text-[11px] text-slate-500 xl:inline">
+              <strong className="font-semibold text-slate-700">{totalSlides} slide</strong>
+              {imageInsertCount > 0 ? <span className="text-amber-600"> · {imageInsertCount} ảnh</span> : null}
+            </span>
+
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHideInspector((v) => !v)}
+                title={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
+                aria-label={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
+                className="hidden size-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:text-violet-700 lg:inline-flex"
+              >
+                <PanelRight className="size-4" />
+              </button>
+              <button
+                type="button"
+                disabled={totalDeckItems === 0}
+                onClick={openPresentationModal}
+                className="ui-touch ui-interactive inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-violet-700 px-3 text-xs font-bold whitespace-nowrap text-white hover:bg-violet-800 active:bg-violet-900 disabled:cursor-not-allowed disabled:opacity-50"
+                title="Trình chiếu toàn màn hình hoặc chiếu ra máy chiếu (2 màn hình)"
+              >
+                <Play className="size-3.5 shrink-0 fill-current" />
+                <span>Trình chiếu</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSavingSlide}
+                onClick={() => void handleSaveSlide()}
+                title={pendingImageCount > 0 ? `Lưu bài và ${pendingImageCount} ảnh mới` : "Lưu bài trình chiếu"}
+                className="ui-touch ui-interactive inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-violet-200/80 bg-violet-50/70 px-3 text-xs font-bold whitespace-nowrap text-violet-800 hover:border-violet-300 hover:bg-violet-100/70 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSavingSlide ? (
+                  <Loader2 className="size-4 shrink-0 animate-spin text-violet-600" />
+                ) : (
+                  <Save className="size-4 shrink-0 text-violet-600" />
+                )}
+                <span>
+                  {savingSlideStage === "uploading"
+                    ? "Đang tải ảnh..."
+                    : savingSlideStage === "saving"
+                      ? "Đang lưu..."
+                      : persistedSlideId
+                        ? "Lưu thay đổi"
+                        : "Lưu bài"}
+                </span>
+                {!isSavingSlide && pendingImageCount > 0 && (
+                  <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-800">
+                    +{pendingImageCount} ảnh
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={handleExportPptx}
+                title="Xuất tệp PowerPoint (.pptx)"
+                aria-label="Xuất tệp PowerPoint"
+                className="ui-touch ui-interactive inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold whitespace-nowrap text-slate-700 hover:border-slate-300 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isExporting ? (
+                  <Loader2 className="size-4 shrink-0 animate-spin" />
+                ) : (
+                  <Download className="size-4 shrink-0" />
+                )}
+                <span>{isExporting ? "Đang xuất..." : "Xuất PowerPoint"}</span>
+              </button>
+            </div>
+          </div>
         </div>
+        </>
+        )}
       </header>
 
       {notice && (
@@ -1035,81 +1259,121 @@ export default function MassEditor({
         </div>
       )}
 
-      {/* Thanh thông tin bài trình chiếu */}
-      <section className="border-b border-slate-200 bg-white px-3 py-3 sm:px-6 sm:py-2.5">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex min-w-0 flex-1 basis-full items-center gap-2 sm:min-w-[200px] sm:basis-auto">
-            <span className="hidden shrink-0 text-[11px] font-bold text-slate-400 sm:inline">
-              Tên bài trình chiếu:
-            </span>
-            <input
-              value={mass.title}
-              disabled={readOnly}
-              onChange={(event) => updateMassField("title", event.target.value)}
-              placeholder="Ví dụ: Chúa Nhật XIX Thường Niên - Năm A"
-              className="w-full rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1 text-xs font-bold text-slate-900 outline-none transition focus:border-violet-400 focus:bg-white disabled:cursor-not-allowed disabled:opacity-70"
-            />
-          </div>
-
-          <div
-            onClick={() => {
-              if (readOnly) return;
-              const input = dateInputRef.current;
-              if (!input) return;
-              if (typeof input.showPicker === "function") {
-                try {
-                  input.showPicker();
-                } catch {
-                  input.focus();
-                }
-              } else {
-                input.focus();
-              }
-            }}
-            className={cn(
-              "relative flex w-32 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/60 px-2.5 py-1 text-[11px] font-semibold text-slate-800 transition focus-within:border-violet-400 focus-within:bg-white",
-              readOnly ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-violet-300",
-            )}
-          >
-            <CalendarDays className="pointer-events-none size-3.5 shrink-0 text-slate-400" />
-            <span className={cn("pointer-events-none select-none", !mass.celebrationDate && "text-slate-400")}>
-              {mass.celebrationDate ? formatIsoDateVi(mass.celebrationDate) : "Chọn ngày"}
-            </span>
-            <input
-              ref={dateInputRef}
-              type="date"
-              value={mass.celebrationDate}
-              disabled={readOnly}
-              onChange={(event) => updateMassField("celebrationDate", event.target.value)}
-              aria-label="Ngày cử hành"
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
-            />
-          </div>
-
-          <Link
-            href="/account?tab=presentation"
-            title="Tỉ lệ màn hình và lề màn hình được chỉnh trong Tài khoản → Cài đặt trình chiếu"
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50/80 px-2.5 py-1 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700"
-          >
-            <Monitor className="size-3.5 text-violet-600" />
-            <span>{mass.aspectRatio}</span>
-            <span className="text-slate-300">·</span>
-            <span>{activePaddingLabel}</span>
-          </Link>
-
-          <div className="ml-auto hidden items-center gap-2 text-[11px] text-slate-500 xl:flex">
-            <span>
-              <strong className="font-semibold text-slate-700">{mass.sections.length} mục</strong> ·{" "}
-              <strong className="font-semibold text-slate-700">{totalSlides} slide</strong>
-            </span>
-          </div>
-        </div>
-      </section>
-
-      {/* Bố cục 3 cột: Trái = Trình tự | Giữa = 1 Slide duy nhất + Hình thu nhỏ | Phải = Chỉnh sửa nội dung */}
-      <div className="grid min-h-[calc(100vh-109px)] grid-cols-1 lg:grid-cols-[265px_minmax(0,1fr)] xl:grid-cols-[285px_minmax(0,1fr)]">
-        <aside className="flex flex-col border-b border-slate-200 bg-white p-4 sm:p-5 lg:sticky lg:top-16 lg:h-[calc(100vh-64px)] lg:border-r lg:border-b-0">
-          <div className="flex min-h-0 flex-col lg:max-h-[55%]">
+      {/* Bố cục 3 cột: Trái = Trình tự | Giữa = Canvas + status bar | Phải = Tùy chỉnh */}
+      <div
+        className={cn(
+          "grid w-full min-w-0 grid-cols-1 lg:min-h-0 lg:overflow-hidden",
+          focusMode ? "focus-workspace lg:h-[calc(100vh-64px)] lg:grid-cols-[220px_minmax(0,1fr)]" : "lg:h-[calc(100vh-110px)]",
+          !focusMode && (leftSidebarCollapsed ? "lg:grid-cols-[56px_minmax(0,1fr)]" : "lg:grid-cols-[220px_minmax(0,1fr)]"),
+        )}
+      >
+        <aside
+          className={cn(
+            "flex min-w-0 flex-col border-b border-slate-200 bg-white lg:h-full lg:overflow-hidden lg:border-r lg:border-b-0",
+            focusMode && "focus-sequence-nav border-violet-100/80 bg-slate-50/80 p-3 sm:p-3.5",
+            focusMode
+              ? "p-3 sm:p-3.5"
+              : leftSidebarCollapsed
+                ? "hidden items-center px-2 py-3 lg:flex"
+                : "p-3 sm:p-4",
+          )}
+        >
+          {focusMode ? (
+            <>
+              <div className="mb-3 flex items-center justify-between gap-2 px-1">
+                <div><h2 className="flex items-center gap-2 text-xs font-bold text-slate-800"><LayoutList className="size-3.5 text-violet-600" /> Trình tự</h2><p className="mt-1 text-[10px] text-slate-500">{mass.sections.length} mục · {totalSlides} slide</p></div>
+                {!readOnly && <button type="button" onClick={() => addSection("text", mass.sections.length)} title="Thêm trình tự" aria-label="Thêm trình tự" className="flex size-8 items-center justify-center rounded-lg border border-violet-200 bg-white text-violet-700 transition hover:bg-violet-50"><Plus className="size-4" /></button>}
+              </div>
+              <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-0.5 pb-1">
+                <DndContext
+                  id="mass-focus-sections-dnd"
+                  sensors={sensors}
+                  collisionDetection={closestCenter}
+                  measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+                  onDragStart={handleDragStart}
+                  onDragEnd={handleDragEnd}
+                  onDragCancel={() => setActiveDragId(null)}
+                >
+                  <SortableContext items={mass.sections.map((section) => section.id)} strategy={verticalListSortingStrategy}>
+                    <div className="space-y-1.5">
+                      {mass.sections.map((section, index) => (
+                        <SortableSectionRow
+                          key={section.id}
+                          section={section}
+                          slideCount={sectionSlidesMap.get(section.id)?.length ?? 0}
+                          selected={section.id === selectedSection?.id}
+                          readOnly={readOnly}
+                          canDelete={!readOnly && mass.sections.length > 1}
+                          isSaved={Boolean(section.savedSectionId && savedSections.some((item) => item.id === section.savedSectionId))}
+                          isSaving={savingSectionId === section.id}
+                          anyDragging={Boolean(activeDragId)}
+                          onSelect={() => { setSelectedId(section.id); setActiveSlideIdxInSection(0); }}
+                          onInsertAfter={index < mass.sections.length - 1 ? () => addSection("text", index + 1) : undefined}
+                          onDuplicate={() => duplicateSection(section.id)}
+                          onSave={() => openSaveSectionPrompt(section)}
+                          onDelete={() => removeSection(section.id)}
+                        />
+                      ))}
+                    </div>
+                  </SortableContext>
+                  <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+                    {activeDragId ? (() => {
+                      const dragged = mass.sections.find((item) => item.id === activeDragId);
+                      return dragged ? <SectionRowOverlay section={dragged} slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0} /> : null;
+                    })() : null}
+                  </DragOverlay>
+                </DndContext>
+              </div>
+              <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 px-1 pt-2 text-[10px] text-slate-500"><span className="truncate">{selectedSection?.title || "Chọn một mục"}</span><Link href="/sections" className="shrink-0 font-semibold text-violet-700 hover:text-violet-900">Thư viện slide</Link></div>
+            </>
+          ) : leftSidebarCollapsed ? (
+            <div className="hidden w-full flex-col items-center gap-2 lg:flex">
+              <button
+                type="button"
+                onClick={() => setLeftSidebarCollapsed(false)}
+                title="Mở rộng trình tự Thánh lễ"
+                aria-label="Mở rộng trình tự Thánh lễ"
+                className="flex size-9 items-center justify-center rounded-lg border border-violet-200 bg-violet-50 text-violet-700 transition hover:bg-violet-100"
+              >
+                <PanelLeftOpen className="size-4" />
+              </button>
+              <div className="flex w-full min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
+                {mass.sections.map((section, index) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(section.id);
+                      setActiveSlideIdxInSection(0);
+                    }}
+                    title={section.title || `Slide ${index + 1}`}
+                    aria-label={`Chọn ${section.title || `slide ${index + 1}`}`}
+                    className={cn(
+                      "flex size-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold transition",
+                      section.id === selectedId
+                        ? "bg-violet-700 text-white"
+                        : "text-slate-500 hover:bg-slate-100 hover:text-violet-700",
+                    )}
+                  >
+                    {index + 1}
+                  </button>
+                ))}
+              </div>
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={() => addSection("text", mass.sections.length)}
+                  title="Thêm slide trắng"
+                  aria-label="Thêm slide trắng"
+                  className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
+                >
+                  <Plus className="size-4" />
+                </button>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="flex min-h-0 flex-col lg:max-h-[55%]">
             <div className="mb-3 flex shrink-0 items-center justify-between gap-2">
               <div>
                 <h2 className="flex items-center gap-2 text-sm font-bold">
@@ -1120,7 +1384,7 @@ export default function MassEditor({
                 </p>
               </div>
               <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                {totalSlides} slide
+                {totalSlides} slide{imageInsertCount > 0 ? ` · ${imageInsertCount} ảnh` : ""}
               </span>
             </div>
 
@@ -1159,11 +1423,7 @@ export default function MassEditor({
                           onInsertAfter={
                             isLastSection
                               ? undefined
-                              : () =>
-                                  openAddSectionModal(
-                                    index + 1,
-                                    `Chèn ngay bên dưới "${section.title || "Mục"}" (vị trí số ${index + 2})`,
-                                  )
+                              : () => addSection("text", index + 1)
                           }
                           onDuplicate={() => duplicateSection(section.id)}
                           onSave={() => openSaveSectionPrompt(section)}
@@ -1193,18 +1453,43 @@ export default function MassEditor({
 
             {!readOnly && (
               <div className="mt-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => openAddSectionModal(mass.sections.length)}
-                  title="Thêm mục mới vào cuối trình tự"
-                  aria-label="Thêm mục mới vào cuối trình tự"
-                  className="group flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-2 text-xs font-bold text-slate-600 transition hover:border-violet-400 hover:bg-violet-50/70 hover:text-violet-700 lg:py-2"
-                >
-                  <span className="flex size-6 items-center justify-center rounded-full bg-slate-200/80 text-slate-600 transition group-hover:bg-violet-600 group-hover:text-white">
-                    <Plus className="size-3.5 stroke-[2.5]" />
-                  </span>
-                  Thêm mục mới
-                </button>
+                <div className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => addSection("text", mass.sections.length)}
+                    title="Thêm một slide nội dung trắng để soạn chữ và chèn ảnh"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-violet-200 bg-white px-2 py-2 text-center text-[11px] font-bold leading-4 text-violet-700 transition hover:bg-violet-50 xl:col-span-2"
+                  >
+                    <Plus className="size-3.5 shrink-0" /> <span>Slide trắng</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSongLibraryModal(true)}
+                    title="Tạo slide nội dung từ bài hát có sẵn"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50/60 px-2 py-2 text-center text-[11px] font-bold leading-4 text-rose-700 transition hover:bg-rose-50"
+                  >
+                    <Plus className="size-3.5 shrink-0" /> <span>Bài hát có sẵn</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSavedPickerQuery("");
+                      setShowSavedSectionPicker(true);
+                    }}
+                    title="Chọn một slide đã lưu để thêm vào bài trình chiếu"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50/60 px-2 py-2 text-center text-[11px] font-bold leading-4 text-violet-700 transition hover:bg-violet-50"
+                  >
+                    <Plus className="size-3.5 shrink-0" /> <span>Slide đã lưu</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => addSection("image", mass.sections.length)}
+                    title="Chèn ảnh toàn màn hình; ảnh này không tính vào số slide"
+                    className="inline-flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/60 px-2 py-2 text-center text-[11px] font-bold leading-4 text-amber-700 transition hover:bg-amber-50 xl:col-span-2"
+                  >
+                    <Plus className="size-3.5 shrink-0" /> <span>Thêm slide ảnh</span>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -1310,12 +1595,15 @@ export default function MassEditor({
               </div>
             )}
           </div>
+            </>
+          )}
         </aside>
 
         {selectedSection && meta && SelectedIcon ? (
           <SectionStudioEditor
             key={selectedSection.id}
             workspaceMode
+            focusMode={focusMode}
             section={selectedSection}
             aspectRatio={mass.aspectRatio}
             slidePadding={mass.slidePadding}
@@ -1328,10 +1616,13 @@ export default function MassEditor({
             readOnly={readOnly}
             onChange={handleSelectedSectionChange}
             onActiveSlideIndexChange={setActiveSlideIdxInSection}
+            initialActiveSlideIndex={activeSlideIdxInSection}
             onApplyThemeToAllSections={applyThemeToAllNonImageSections}
             onApplyStyleToAllSlides={applyStyleToAllNonImageSections}
             headerSlot={studioHeaderSlot}
             imageInspectorSlot={studioImageInspectorSlot}
+            hideInspector={hideInspector}
+            onToggleInspector={() => setHideInspector((v) => !v)}
           />
         ) : (
           <div className="flex items-center justify-center p-10 text-sm text-slate-400">
@@ -1340,122 +1631,86 @@ export default function MassEditor({
         )}
       </div>
 
-      {/* Modal chọn loại Mục muốn thêm vào trình tự */}
-      {showAddSectionModal && (
+      {showSavedSectionPicker && (
         <div
-          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Chọn loại mục muốn thêm"
-          onClick={() => {
-            setShowAddSectionModal(false);
-            setPendingInsertIndex(null);
-          }}
+          aria-label="Chọn slide đã lưu"
+          onClick={() => setShowSavedSectionPicker(false)}
         >
           <div
-            className="animate-modal-panel transform-gpu w-full max-w-lg overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="animate-modal-panel flex max-h-[min(80vh,680px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div>
-                <h2 className="text-base font-extrabold text-slate-900">Thêm mục mới</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  {pendingInsertLabel || `Thêm vào cuối trình tự Thánh lễ (vị trí số ${mass.sections.length + 1})`}
-                </p>
+                <h2 className="text-base font-extrabold text-slate-900">Chọn slide đã lưu</h2>
+                <p className="mt-0.5 text-xs text-slate-500">Chọn một slide để thêm vào cuối bài trình chiếu.</p>
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setShowAddSectionModal(false);
-                  setPendingInsertIndex(null);
-                }}
-                aria-label="Đóng hộp thoại thêm mục"
-                className="rounded-xl p-1.5 text-slate-400 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700"
+                onClick={() => setShowSavedSectionPicker(false)}
+                aria-label="Đóng danh sách slide đã lưu"
+                className="rounded-xl p-1.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="size-4" />
               </button>
             </div>
 
-            <div className="space-y-3.5 p-5">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {(["text", "image"] as const).map((kind) => {
-                  const Icon = SECTION_META[kind].icon;
-                  const isText = kind === "text";
+            <div className="relative border-b border-slate-100 p-4">
+              <Search className="pointer-events-none absolute top-1/2 left-7 size-4 -translate-y-1/2 text-slate-400" />
+              <input
+                autoFocus
+                value={savedPickerQuery}
+                onChange={(event) => setSavedPickerQuery(event.target.value)}
+                placeholder="Tìm slide đã lưu..."
+                aria-label="Tìm slide đã lưu để thêm"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pr-3 pl-9 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white"
+              />
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-4">
+              {savedSections.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center">
+                  <p className="text-sm font-semibold text-slate-700">Bạn chưa lưu slide nào</p>
+                  <p className="mt-1 text-xs text-slate-500">Hãy lưu một slide trước rồi quay lại đây để thêm vào bài.</p>
+                  <Link
+                    href="/sections"
+                    onClick={() => setShowSavedSectionPicker(false)}
+                    className="mt-3 inline-flex rounded-lg bg-violet-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-violet-700"
+                  >
+                    Mở trang slide đã lưu
+                  </Link>
+                </div>
+              ) : filteredSavedPickerSections.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">
+                  Không tìm thấy slide phù hợp.
+                </p>
+              ) : (
+                filteredSavedPickerSections.map((saved) => {
+                  const SavedIcon = SECTION_META[saved.kind].icon;
                   return (
                     <button
-                      key={kind}
+                      key={saved.id}
                       type="button"
-                      onClick={() => addSection(kind, pendingInsertIndex)}
-                      className={cn(
-                        "group transform-gpu flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.985]",
-                        isText
-                          ? "border-sky-200/80 bg-sky-50/40 hover:border-sky-400 hover:bg-sky-50"
-                          : "border-amber-200/80 bg-amber-50/40 hover:border-amber-400 hover:bg-amber-50",
-                      )}
+                      onClick={() => insertSavedSection(saved)}
+                      className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-violet-300 hover:bg-violet-50/50"
                     >
-                      <span
-                        className={cn(
-                          "transform-gpu flex size-9 items-center justify-center rounded-xl transition-transform duration-150 ease-out group-hover:scale-105",
-                          SECTION_META[kind].color,
-                        )}
-                      >
-                        <Icon className="size-4" />
+                      <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-lg", SECTION_META[saved.kind].color)}>
+                        <SavedIcon className="size-4" />
                       </span>
-                      <div>
-                        <p
-                          className={cn(
-                            "text-xs font-extrabold",
-                            isText ? "text-sky-900" : "text-amber-900",
-                          )}
-                        >
-                          {SECTION_META[kind].label}
-                        </p>
-                        <p
-                          className={cn(
-                            "mt-0.5 text-[11px] leading-4",
-                            isText ? "text-sky-700/85" : "text-amber-700/85",
-                          )}
-                        >
-                          {isText
-                            ? "Soạn kinh đọc, lời nguyện, lời dẫn hoặc chèn từ kho có sẵn"
-                            : "Ảnh bìa lễ, ảnh bài đọc hoặc thông báo"}
-                        </p>
-                      </div>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-bold text-slate-800">{saved.title}</span>
+                        <span className="mt-0.5 block truncate text-xs text-slate-500">
+                          {saved.sectionData.title || SECTION_META[saved.kind].label}
+                        </span>
+                      </span>
+                      <Plus className="size-4 shrink-0 text-violet-600" />
                     </button>
                   );
-                })}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowAddSectionModal(false);
-                    setShowSongLibraryModal(true);
-                  }}
-                  className="group transform-gpu flex flex-col items-start gap-2 rounded-xl border border-rose-200/80 bg-rose-50/40 p-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-rose-400 hover:bg-rose-50 active:translate-y-0 active:scale-[0.985]"
-                >
-                  <span className="transform-gpu flex size-9 items-center justify-center rounded-xl bg-rose-100 text-rose-700 transition-transform duration-150 ease-out group-hover:scale-105">
-                    <Music2 className="size-4" />
-                  </span>
-                  <div>
-                    <p className="text-xs font-extrabold text-rose-800">Bài hát</p>
-                    <p className="mt-0.5 text-[11px] leading-4 text-rose-600/85">
-                      Chọn bài hát từ thư viện thánh ca
-                    </p>
-                  </div>
-                </button>
-              </div>
-
-              <div className="flex items-start gap-2.5 rounded-xl border border-violet-200/80 bg-violet-50/60 px-3.5 py-2.5 text-[11px] leading-4.5 text-slate-600">
-                <Info className="mt-0.5 size-4 shrink-0 text-violet-600" />
-                <p>
-                  <strong className="font-bold text-slate-800">Gợi ý:</strong>{" "}
-                  Mọi chỉnh sửa trên <strong className="font-semibold text-slate-700">Bài hát</strong> hay nội dung chèn
-                  từ thư viện chỉ áp dụng cho bài trình chiếu này, không làm thay đổi bản gốc trong thư viện. Sau khi soạn
-                  ưng ý, bạn có thể bấm biểu tượng{" "}
-                  <strong className="font-bold text-violet-700">Lưu mẫu</strong> (hình dấu trang) trên từng mục để dùng
-                  lại cho các lần sau.
-                </p>
-              </div>
+                })
+              )}
             </div>
           </div>
         </div>
@@ -1471,7 +1726,6 @@ export default function MassEditor({
           onSelectSong={addSong}
           onClose={() => {
             setShowSongLibraryModal(false);
-            setPendingInsertIndex(null);
           }}
         />
       )}

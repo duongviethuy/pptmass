@@ -142,7 +142,7 @@ export function SortableSectionRow({
         )}
       </div>
 
-      {/* Khe chèn mục mới mở ra mượt mà ngay phía dưới khi hover */}
+      {/* Khe chèn slide mới mở ra mượt mà ngay phía dưới khi hover */}
       {!readOnly && !isDragging && !anyDragging && onInsertAfter && (
         <div className="pointer-events-none grid grid-rows-[0fr] opacity-0 transition-[grid-template-rows,opacity] duration-150 ease-out group-hover:pointer-events-auto group-hover:grid-rows-[1fr] group-hover:opacity-100 group-hover:delay-100 focus-within:pointer-events-auto focus-within:grid-rows-[1fr] focus-within:opacity-100">
           <div className="overflow-hidden">
@@ -153,8 +153,8 @@ export function SortableSectionRow({
                   event.stopPropagation();
                   onInsertAfter();
                 }}
-                title={`Chèn mục mới ngay dưới "${section.title}"`}
-                aria-label={`Chèn mục mới ngay dưới ${section.title}`}
+                title={`Chèn slide mới ngay dưới "${section.title}"`}
+                aria-label={`Chèn slide mới ngay dưới ${section.title}`}
                 className="flex w-full items-center justify-center gap-1 rounded-xl border border-dashed border-violet-300/90 bg-violet-50/60 py-1.5 text-[11px] font-bold text-violet-700 transition-colors duration-150 hover:border-violet-400 hover:bg-violet-100/80 hover:text-violet-800 active:scale-[0.99]"
               >
                 <Plus className="size-3.5 stroke-[2.5]" />

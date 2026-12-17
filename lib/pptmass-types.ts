@@ -96,6 +96,16 @@ export type SlideBackgroundImage = {
   fit?: ImageFitMode;
 };
 
+/** Ảnh nội tuyến đặt trong một slide nội dung (khác với ảnh nền và ảnh chèn toàn màn). */
+export type SlideImageItem = {
+  id: string;
+  url: string;
+  fit?: ImageFitMode;
+  caption?: string;
+  /** Vị trí/kích thước tùy chọn theo phần trăm khung slide; ảnh cũ không có trường này vẫn dùng bố cục tương thích. */
+  position?: { x: number; y: number; width: number; height: number };
+};
+
 /**
  * Một slide chỉnh sửa trực tiếp kiểu PowerPoint bên trong section (không tự nhảy chữ khi đang sửa).
  */
@@ -119,12 +129,18 @@ export type EditableSlideItem = {
   showBody?: boolean;
   /** Ảnh nền riêng cho slide này (có thể đồng bộ cho toàn bộ section). */
   backgroundImage?: SlideBackgroundImage;
+  /** Ảnh nội tuyến hiển thị cùng nội dung chữ trên slide này. */
+  images?: SlideImageItem[];
   /** `true` nếu slide này thuộc cùng luồng văn bản tràn từ slide trước (tự chảy qua/chảy về 2 chiều). */
   flowWithPrev?: boolean;
   /** Ký tự ngăn cách gốc giữa slide trước và slide này trong luồng văn bản ("", " " hoặc "\n"). */
   joinSeparator?: "" | " " | "\n";
 };
 
+/**
+ * Ảnh chèn toàn màn trong bài trình chiếu. Đây là mục đặc biệt, không phải slide nội dung
+ * và không được tính vào tổng số slide của bài.
+ */
 export type ImageSection = {
   id: string;
   kind: "image";

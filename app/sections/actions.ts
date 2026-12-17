@@ -1,15 +1,24 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
 import { getCurrentUser } from "@/lib/auth";
-import { deleteDirectoryFromBunnyStorage, deleteFromBunnyStorage } from "@/lib/bunny-storage";
+import {
+  deleteDirectoryFromBunnyStorage,
+  deleteFromBunnyStorage,
+  downloadFromBunnyStorage,
+  extractBunnyObjectPathFromUrl,
+  uploadToBunnyStorage,
+} from "@/lib/bunny-storage";
 import { formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { MassSection, SavedSection } from "@/lib/pptmass-types";
 import { mapSavedSectionRow, type SavedSectionRow } from "@/lib/saved-sections";
+import { collectImageUrlsFromSections, replaceImageUrlsInSections } from "@/lib/section-media";
 import { extractOwnedBunnyPathsFromSections } from "@/lib/slides";
+import { cloneSectionWithNewId, unifyLegacySections } from "@/lib/slide-utils";
 import { isMissingTableError, isSchemaMismatchError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -48,7 +57,7 @@ export async function saveNewSection(input: {
   }
 
   // Giữ nguyên `section.title` (tiêu đề mục) độc lập hoàn toàn với `parsedTitle.data` (tên mẫu đã lưu)
-  const cleanSection = normalizeSectionForStorage(input.section);
+  const cleanSection = normalizeSectionForStorage(unifyLegacySections([input.section])[0]);
   const explicitId = isValidUuid(input.id) ? input.id : undefined;
   const supabase = await createClient();
   const { data, error } = await supabase
@@ -84,6 +93,129 @@ export async function saveNewSection(input: {
   };
 }
 
+/** Nhân bản slide thuộc người dùng, cấp ID mới và sao chép các ảnh Bunny thuộc thư mục riêng của slide gốc. */
+export async function duplicateSavedSection(input: { id: string; title: string }): Promise<SavedSectionActionResult> {
+  const parsedTitle = titleSchema.safeParse(input.title);
+  if (!parsedTitle.success) {
+    return { status: "error", message: parsedTitle.error.issues[0]?.message ?? "Tên slide chưa hợp lệ." };
+  }
+  if (!isValidUuid(input.id)) {
+    return { status: "error", message: "Slide cần nhân bản không hợp lệ." };
+  }
+
+  const user = await getCurrentUser();
+  if (!user) return { status: "error", message: "Vui lòng đăng nhập để nhân bản slide." };
+
+  const supabase = await createClient();
+  const { data: sourceRow, error: sourceError } = await supabase
+    .from("saved_sections")
+    .select("*")
+    .eq("id", input.id)
+    .eq("created_by", user.id)
+    .maybeSingle();
+
+  if (sourceError) {
+    if (isMissingTableError(sourceError)) {
+      return { status: "table_missing", message: "Danh sách slide đã lưu hiện chưa sẵn sàng." };
+    }
+    console.error("[saved-sections] Failed to read slide for duplication:", sourceError.code, sourceError.message);
+    return { status: "error", message: "Không thể đọc slide cần nhân bản. Vui lòng thử lại." };
+  }
+  if (!sourceRow) return { status: "error", message: "Không tìm thấy slide hoặc bạn không có quyền truy cập." };
+
+  const source = sourceRow as SavedSectionRow;
+  if (!allowedKinds.has(source.section_data?.kind) || source.kind !== source.section_data.kind) {
+    return { status: "error", message: "Dữ liệu slide cần nhân bản không hợp lệ." };
+  }
+
+  const newId = randomUUID();
+  const sourcePrefixes = [`mass-images/${user.id}/sections/${source.id}/`, `${user.id}/sections/${source.id}/`];
+  const ownedPaths = extractOwnedBunnyPathsFromSections([source.section_data], sourcePrefixes);
+  const uploadedPaths: string[] = [];
+  let rowSaved = false;
+
+  try {
+    let duplicatedSection = cloneSectionWithNewId(
+      unifyLegacySections([source.section_data])[0],
+      newId,
+      { overrideSavedSectionId: newId },
+    );
+    if (ownedPaths.size > 0) {
+      const urlMap = new Map<string, string>();
+      const sourceUrls = collectImageUrlsFromSections([source.section_data]);
+
+      for (const sourcePath of ownedPaths) {
+        const sourcePrefix = sourcePrefixes.find((prefix) => sourcePath.startsWith(prefix));
+        const sourceUrl = sourceUrls.find((url) => extractBunnyObjectPathFromUrl(url) === sourcePath);
+        const relativePath = sourcePrefix ? sourcePath.slice(sourcePrefix.length) : "";
+        if (!sourcePrefix || !relativePath || !sourceUrl) {
+          throw new Error("Không thể xác định đường dẫn ảnh của slide cần nhân bản.");
+        }
+        if (!relativePath.split("/").every((segment) => /^[\p{L}\p{N}._-]+$/u.test(segment) && segment !== "." && segment !== "..")) {
+          throw new Error("Đường dẫn ảnh của slide cần nhân bản không hợp lệ.");
+        }
+
+        const downloaded = await downloadFromBunnyStorage(sourcePath);
+        if (!downloaded) throw new Error("Không thể tải ảnh của slide để nhân bản.");
+
+        const destinationPrefix = sourcePrefix.startsWith("mass-images/")
+          ? `mass-images/${user.id}/sections/${newId}/`
+          : `${user.id}/sections/${newId}/`;
+        const uploaded = await uploadToBunnyStorage({
+          buffer: downloaded.buffer,
+          objectPath: `${destinationPrefix}${relativePath}`,
+          contentType: downloaded.contentType,
+        });
+        uploadedPaths.push(uploaded.objectPath);
+        for (const matchingUrl of sourceUrls.filter((url) => extractBunnyObjectPathFromUrl(url) === sourcePath)) {
+          urlMap.set(matchingUrl, uploaded.publicUrl);
+        }
+      }
+
+      duplicatedSection = replaceImageUrlsInSections([duplicatedSection], urlMap)[0] ?? duplicatedSection;
+    }
+
+    const cleanSection = normalizeSectionForStorage(duplicatedSection);
+    const { data, error } = await supabase
+      .from("saved_sections")
+      .insert({
+        id: newId,
+        title: parsedTitle.data,
+        kind: cleanSection.kind,
+        section_data: { ...cleanSection, savedSectionId: newId },
+        created_by: user.id,
+      })
+      .select("*")
+      .single();
+
+    if (error) {
+      if (isSchemaMismatchError(error)) {
+        await Promise.all(uploadedPaths.map((path) => deleteFromBunnyStorage(path).catch(() => false)));
+        return { status: "table_missing", message: "Danh sách slide đã lưu hiện chưa sẵn sàng." };
+      }
+      console.error("[saved-sections] Failed to save duplicated slide:", error.code, error.message);
+      await Promise.all(uploadedPaths.map((path) => deleteFromBunnyStorage(path).catch(() => false)));
+      return { status: "error", message: "Không thể nhân bản slide. Vui lòng thử lại." };
+    }
+
+    rowSaved = true;
+    const savedSection = mapSavedSectionRow(data as SavedSectionRow, new Map([[user.id, user.name]]));
+    revalidatePath("/", "layout");
+    return { status: "success", savedSection, updatedAtLabel: formatDateTimeVi(savedSection.updatedAt) };
+  } catch (error) {
+    if (!rowSaved) {
+      await Promise.all(uploadedPaths.map((path) => deleteFromBunnyStorage(path).catch(() => false)));
+    }
+    console.error("[saved-sections] Failed to duplicate slide assets:", error);
+    return {
+      status: "error",
+      message: error instanceof Error && error.message.startsWith("Không thể")
+        ? error.message
+        : "Không thể nhân bản slide. Vui lòng thử lại.",
+    };
+  }
+}
+
 export async function updateSavedSection(input: {
   id: string;
   title?: string;
@@ -105,7 +237,7 @@ export async function updateSavedSection(input: {
   }
 
   // Giữ nguyên `section.title` (tiêu đề mục) độc lập hoàn toàn với `parsedTitle.data` (tên mẫu đã lưu)
-  const cleanSection = normalizeSectionForStorage(input.section);
+  const cleanSection = normalizeSectionForStorage(unifyLegacySections([input.section])[0]);
   const supabase = await createClient();
   const { data: prevRow } = await supabase
     .from("saved_sections")

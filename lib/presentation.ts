@@ -25,6 +25,10 @@ export type PresentationSlide = {
   sectionKind: SectionKind;
   slideIndexInSection: number;
   sectionSlideCount: number;
+  /** Ảnh chèn toàn màn: có mặt trong trình chiếu nhưng không tính vào số slide nội dung. */
+  isImageInsert?: boolean;
+  /** Số thứ tự slide nội dung (1-based), không tăng cho ảnh chèn đặc biệt. */
+  countedIndex?: number;
   themeId: MassThemeId;
   customTheme?: CustomSlideTheme;
   preview: SlidePreviewItem;
@@ -36,6 +40,8 @@ export type PresentationSectionSummary = {
   kind: SectionKind;
   startIndex: number;
   slideCount: number;
+  countedSlideCount: number;
+  isImageInsert?: boolean;
 };
 
 export type PresentationDeck = {
@@ -43,6 +49,7 @@ export type PresentationDeck = {
   celebrationDate: string;
   aspectRatio: SlideAspectRatio;
   slidePadding?: SlidePadding;
+  countedSlideCount: number;
   slides: PresentationSlide[];
   sections: PresentationSectionSummary[];
 };
@@ -75,6 +82,7 @@ export function getPresentationChannelName(sessionId: string): string {
 export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>): PresentationDeck {
   const slides: PresentationSlide[] = [];
   const sections: PresentationSectionSummary[] = [];
+  let countedSlideCount = 0;
 
   const slidePadding = normalizeSlidePadding(mass.slidePadding);
 
@@ -90,7 +98,11 @@ export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>)
       mass.customTheme,
     );
 
+    let sectionCountedCount = 0;
     previews.forEach((preview, slideIndexInSection) => {
+      const isImageInsert = section.kind === "image";
+      const countedIndex = isImageInsert ? undefined : ++countedSlideCount;
+      if (!isImageInsert) sectionCountedCount += 1;
       slides.push({
         globalIndex: slides.length,
         id: `${section.id}::${preview.id || slideIndexInSection}`,
@@ -99,6 +111,8 @@ export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>)
         sectionKind: section.kind,
         slideIndexInSection,
         sectionSlideCount: previews.length,
+        isImageInsert,
+        countedIndex,
         themeId: effectiveThemeId,
         customTheme: effectiveCustomTheme,
         preview,
@@ -112,6 +126,8 @@ export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>)
         kind: section.kind,
         startIndex,
         slideCount: previews.length,
+        countedSlideCount: sectionCountedCount,
+        isImageInsert: section.kind === "image",
       });
     }
   }
@@ -121,6 +137,7 @@ export function buildPresentationDeck(mass: Mass, songLookup: Map<string, Song>)
     celebrationDate: mass.celebrationDate ?? "",
     aspectRatio: mass.aspectRatio,
     slidePadding,
+    countedSlideCount,
     slides,
     sections,
   };

@@ -4,13 +4,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Copy,
   Layers,
   Loader2,
   Lock,
   Monitor,
   Music2,
   Plus,
-  Presentation,
+  Pencil,
   Save,
   Search,
   Trash2,
@@ -19,8 +20,9 @@ import {
 import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
-import { deleteSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
+import { deleteSavedSection, duplicateSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
 import { ImageSectionUploader } from "@/components/editor/image-section-uploader";
+import { PresentationSlideStage } from "@/components/presentation/presentation-slide-stage";
 import { SaveSectionModal } from "@/components/editor/save-section-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
@@ -37,22 +39,50 @@ import type {
   MassThemeId,
   Prayer,
   SavedSection,
-  SectionKind,
   SlideAspectRatio,
   SlidePadding,
   Song,
 } from "@/lib/pptmass-types";
 import {
+  buildSectionSlides,
+  createUnifiedSectionFromSong,
   DEFAULT_SLIDE_PADDING,
   findSlidePaddingPreset,
   normalizeAspectRatio,
   normalizeSlidePadding,
+  resolveEffectiveSectionTheme,
 } from "@/lib/slide-utils";
+import type { PresentationSlide } from "@/lib/presentation";
 import { cn, generateUuid } from "@/lib/utils";
 
 export type SavedSectionWithLabel = SavedSection & {
   updatedAtLabel: string;
 };
+
+function createSavedSectionPreview(
+  item: SavedSectionWithLabel,
+  song: Song | undefined,
+  aspectRatio: SlideAspectRatio,
+  slidePadding: SlidePadding,
+): PresentationSlide | undefined {
+  const sectionSlides = buildSectionSlides(item.sectionData, song, aspectRatio, slidePadding);
+  const preview = sectionSlides[0];
+  if (!preview) return undefined;
+
+  const { themeId, customTheme } = resolveEffectiveSectionTheme(item.sectionData, "pure-white");
+  return {
+    globalIndex: 0,
+    id: `${item.id}::${preview.id}`,
+    sectionId: item.id,
+    sectionTitle: item.sectionData.title || item.title,
+    sectionKind: item.kind,
+    slideIndexInSection: 0,
+    sectionSlideCount: sectionSlides.length,
+    themeId,
+    customTheme,
+    preview,
+  };
+}
 
 function createBlankTextSection(): MassSection {
   const id = `draft-text-${generateUuid()}`;
@@ -76,30 +106,6 @@ function createBlankTextSection(): MassSection {
     style: { fontSize: "xlarge", fontFamily: "Arial", showTitleOnEverySlide: false },
   };
 }
-
-function createBlankImageSection(): MassSection {
-  return {
-    id: `draft-image-${generateUuid()}`,
-    kind: "image",
-    title: "Ảnh bìa lễ",
-    imageCategory: "cover",
-    imageFit: "cover",
-  };
-}
-
-function createSongDraftSection(song: Song): MassSection {
-  return {
-    id: `draft-song-${generateUuid()}`,
-    kind: "song",
-    title: song.title,
-    songId: song.id,
-    partOrder: [],
-    slides: [],
-    style: { fontSize: "xlarge", showTitleOnEverySlide: false },
-  };
-}
-
-const DRAFT_KIND_SWITCH_ORDER: SectionKind[] = ["text", "image", "song"];
 
 export default function SavedSectionStudio({
   initialSections,
@@ -171,6 +177,8 @@ export default function SavedSectionStudio({
     );
   }, [savedList, searchQuery]);
 
+  const previewSongLookup = useMemo(() => new Map(availableSongs.map((song) => [song.id, song])), [availableSongs]);
+
   function selectSaved(item: SavedSectionWithLabel) {
     setActiveSavedId(item.id);
     setSavedTitle(item.title);
@@ -179,10 +187,10 @@ export default function SavedSectionStudio({
     setIsEditorOpen(true);
   }
 
-  function startDraftOfKind(kind: "text" | "image") {
+  function startBlankDraft() {
     setActiveSavedId(null);
     setSavedTitle("");
-    setDraftSection(kind === "image" ? createBlankImageSection() : createBlankTextSection());
+    setDraftSection(createBlankTextSection());
     setShowNewKindModal(false);
     setFeedback(null);
     setIsEditorOpen(true);
@@ -191,21 +199,11 @@ export default function SavedSectionStudio({
   function startDraftFromSong(song: Song) {
     setActiveSavedId(null);
     setSavedTitle("");
-    setDraftSection(createSongDraftSection(song));
+    setDraftSection(createUnifiedSectionFromSong(song, `draft-song-${generateUuid()}`, aspectRatio));
     setShowSongLibraryModal(false);
     setShowNewKindModal(false);
     setFeedback(null);
     setIsEditorOpen(true);
-  }
-
-  function handleQuickKindSelect(kind: SectionKind) {
-    if (kind === "song") {
-      setShowSongLibraryModal(true);
-      return;
-    }
-    if (kind !== "text" && kind !== "image") return;
-    if (!activeSavedId && draftSection.kind === kind) return;
-    startDraftOfKind(kind);
   }
 
   function openSavePrompt() {
@@ -313,6 +311,35 @@ export default function SavedSectionStudio({
     });
   }
 
+  /** Tạo tên bản sao chưa dùng trong danh sách hiện tại rồi cập nhật thẻ sau khi server lưu thành công. */
+  function handleDuplicate(item: SavedSectionWithLabel) {
+    const existingTitles = new Set(savedList.map((saved) => saved.title.trim().toLocaleLowerCase("vi")));
+    let copyNumber = 1;
+    let title = "";
+    do {
+      const suffix = copyNumber === 1 ? " (bản sao)" : ` (bản sao ${copyNumber})`;
+      title = `${item.title.slice(0, 160 - suffix.length).trimEnd()}${suffix}`;
+      copyNumber += 1;
+    } while (existingTitles.has(title.toLocaleLowerCase("vi")));
+
+    setFeedback(null);
+    startTransition(async () => {
+      const result = await duplicateSavedSection({ id: item.id, title });
+      if (result.status === "success") {
+        const mapped: SavedSectionWithLabel = {
+          ...result.savedSection,
+          updatedAtLabel: result.updatedAtLabel,
+        };
+        setSavedList((prev) => [mapped, ...prev]);
+        setFeedback({ type: "success", message: `Đã nhân bản slide “${mapped.title}”.` });
+      } else if (result.status === "table_missing") {
+        setFeedback({ type: "warn", message: result.message });
+      } else if (result.status === "error") {
+        setFeedback({ type: "error", message: result.message });
+      }
+    });
+  }
+
   const draftMeta = SECTION_META[draftSection.kind];
   const DraftIcon = draftMeta.icon;
 
@@ -371,16 +398,10 @@ export default function SavedSectionStudio({
             </span>
           </div>
           <p className="mt-1.5 text-sm text-slate-500">
-            Xem các slide đã lưu, chọn một slide để chỉnh sửa hoặc tạo slide mới.
+            Chọn một slide đã lưu để xem trước hoặc chỉnh sửa. Bài trình chiếu có thể gồm nhiều slide.
           </p>
         </div>
 
-        <Link
-          href="/editor"
-          className="inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 sm:text-sm"
-        >
-          <Presentation className="size-4" /> Soạn mới slide
-        </Link>
       </div>
 
       {tableMissing && (
@@ -417,55 +438,90 @@ export default function SavedSectionStudio({
             {filteredSections.length === 0 ? (
               <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-8 text-center text-xs text-slate-400">
                 {savedList.length === 0
-                  ? "Chưa có slide nào được lưu. Chọn loại slide, soạn nội dung rồi lưu để dùng lại."
+                  ? "Chưa có slide nào được lưu. Tạo slide, soạn nội dung rồi lưu để dùng lại."
                   : "Không tìm thấy slide phù hợp."}
               </div>
             ) : (
               filteredSections.map((item) => {
-                const selected = item.id === activeSavedId;
                 const itemMeta = SECTION_META[item.kind];
                 const ItemIcon = itemMeta.icon;
+                const preview = createSavedSectionPreview(
+                  item,
+                  item.sectionData.kind === "song" ? previewSongLookup.get(item.sectionData.songId) : undefined,
+                  aspectRatio,
+                  currentSlidePadding,
+                );
                 return (
                   <div
                     key={item.id}
-                    className={cn(
-                      "group flex items-center gap-2 rounded-xl border px-2.5 py-2 transition-colors",
-                      selected
-                        ? "border-violet-300 bg-violet-50 shadow-2xs"
-                        : "border-slate-200/70 bg-white hover:border-slate-300 hover:bg-slate-50",
-                    )}
+                    className="group overflow-hidden rounded-xl border border-slate-200/70 bg-white transition-colors hover:border-violet-300 hover:shadow-sm"
                   >
-                    <button type="button" onClick={() => selectSaved(item)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
-                      <span
-                        title={itemMeta.label}
-                        className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", itemMeta.color)}
-                      >
-                        <ItemIcon className="size-3.5" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-xs font-bold text-slate-800">{item.title}</span>
-                        {item.sectionData.title &&
-                          item.sectionData.title.trim().toLowerCase() !== item.title.trim().toLowerCase() && (
-                            <span className="block truncate text-[10px] text-slate-500">
-                              Tiêu đề: {item.sectionData.title}
-                            </span>
-                          )}
-                        <span className="block text-[10px] text-slate-400">
-                          {itemMeta.label} · {item.updatedAtLabel}
-                        </span>
-                      </span>
-                    </button>
-
                     <button
                       type="button"
-                      disabled={isPending}
-                      onClick={() => handleDelete(item.id)}
-                      title="Xóa slide đã lưu"
-                      aria-label={`Xóa ${item.title}`}
-                      className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
+                      onClick={() => selectSaved(item)}
+                      aria-label={`Xem trước và sửa slide ${item.title}`}
+                      className="block w-full text-left"
                     >
-                      <Trash2 className="size-3.5" />
+                      <div className="p-2.5">
+                        <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+                          {preview ? (
+                            <PresentationSlideStage
+                              slide={preview}
+                              aspectRatio={aspectRatio}
+                              slidePadding={currentSlidePadding}
+                            />
+                          ) : (
+                            <div className="flex aspect-video items-center justify-center text-xs text-slate-400">
+                              Slide trống
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </button>
+
+                    <div className="flex min-w-0 items-center justify-between gap-2 border-t border-slate-100 px-2.5 py-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span title={itemMeta.label} className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", itemMeta.color)}>
+                          <ItemIcon className="size-3.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-slate-800" title={item.title}>{item.title}</p>
+                          <p className="truncate text-[10px] text-slate-400">{itemMeta.label} · {item.updatedAtLabel}</p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => selectSaved(item)}
+                          title={`Sửa ${item.title}`}
+                          aria-label={`Sửa ${item.title}`}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+                        >
+                          <Pencil className="size-3.5" /> Sửa
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleDuplicate(item)}
+                          title={`Nhân bản ${item.title}`}
+                          aria-label={`Nhân bản ${item.title}`}
+                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+                        >
+                          <Copy className="size-3.5" /> Nhân bản
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isPending}
+                          onClick={() => handleDelete(item.id)}
+                          title={`Xóa ${item.title}`}
+                          aria-label={`Xóa ${item.title}`}
+                          className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                        >
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 );
               })
@@ -521,36 +577,21 @@ export default function SavedSectionStudio({
                 </>
               ) : (
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs font-semibold text-slate-500">Loại mẫu mới:</span>
-                  <div className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-0.5">
-                    {DRAFT_KIND_SWITCH_ORDER.map((kind) => {
-                      const meta = SECTION_META[kind];
-                      const Icon = meta.icon;
-                      const active = draftSection.kind === kind;
-                      return (
-                        <button
-                          key={kind}
-                          type="button"
-                          onClick={() => handleQuickKindSelect(kind)}
-                          title={
-                            kind === "song"
-                              ? "Chọn bài hát từ thư viện để tạo mẫu"
-                              : kind === "prayer"
-                                ? "Chọn kinh từ thư viện để tạo mẫu"
-                                : `Tạo mẫu ${meta.label}`
-                          }
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold transition",
-                            active
-                              ? "bg-white text-violet-700 shadow-2xs"
-                              : "text-slate-600 hover:bg-white/60 hover:text-slate-900",
-                          )}
-                        >
-                          <Icon className="size-3" /> {meta.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <span className="text-xs font-semibold text-slate-500">Loại slide:</span>
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-1 text-[11px] font-bold text-violet-700">
+                    {(() => {
+                      const UnifiedIcon = SECTION_META.text.icon;
+                      return <UnifiedIcon className="size-3" />;
+                    })()}
+                    Slide nội dung
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowSongLibraryModal(true)}
+                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+                  >
+                    <Music2 className="size-3" /> Từ bài hát
+                  </button>
                 </div>
               )}
 
@@ -634,13 +675,13 @@ export default function SavedSectionStudio({
         )}
       </div>
 
-      {/* Modal chọn loại mẫu mới */}
+      {/* Hộp thoại tạo slide mới */}
       {showNewKindModal && (
         <div
           className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Chọn loại mẫu muốn tạo"
+          aria-label="Tạo slide mới"
           onClick={() => setShowNewKindModal(false)}
         >
           <div
@@ -649,63 +690,37 @@ export default function SavedSectionStudio({
           >
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div>
-                <h2 className="text-base font-extrabold text-slate-900">Chọn loại mẫu mới</h2>
+                <h2 className="text-base font-extrabold text-slate-900">Tạo slide mới</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Chọn loại mục bạn muốn soạn sẵn để dùng lại cho các bài trình chiếu
+                  Chọn cách bắt đầu; mọi slide nội dung đều dùng chung một kiểu dữ liệu
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setShowNewKindModal(false)}
-                aria-label="Đóng hộp thoại chọn loại mẫu"
+                aria-label="Đóng hộp thoại tạo slide mới"
                 className="rounded-xl p-1.5 text-slate-400 transition-colors duration-150 hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="size-4" />
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 p-5 sm:grid-cols-3">
-              {(["text", "image"] as const).map((kind) => {
-                const Icon = SECTION_META[kind].icon;
-                const isText = kind === "text";
-                return (
-                  <button
-                    key={kind}
-                    type="button"
-                    onClick={() => startDraftOfKind(kind)}
-                    className={cn(
-                      "group transform-gpu flex flex-col items-start gap-2 rounded-xl border p-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:-translate-y-0.5 active:translate-y-0 active:scale-[0.985]",
-                      isText
-                        ? "border-sky-200/80 bg-sky-50/40 hover:border-sky-400 hover:bg-sky-50"
-                        : "border-amber-200/80 bg-amber-50/40 hover:border-amber-400 hover:bg-amber-50",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "transform-gpu flex size-9 items-center justify-center rounded-xl transition-transform duration-150 ease-out group-hover:scale-105",
-                        SECTION_META[kind].color,
-                      )}
-                    >
-                      <Icon className="size-4" />
-                    </span>
-                    <div>
-                      <p className={cn("text-xs font-extrabold", isText ? "text-sky-900" : "text-amber-900")}>
-                        {SECTION_META[kind].label}
-                      </p>
-                      <p
-                        className={cn(
-                          "mt-0.5 text-[11px] leading-4",
-                          isText ? "text-sky-700/85" : "text-amber-700/85",
-                        )}
-                      >
-                        {isText
-                          ? "Soạn kinh đọc, lời nguyện, lời dẫn hoặc chèn từ kho có sẵn"
-                          : "Ảnh bìa lễ, ảnh bài đọc hoặc thông báo"}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
+            <div className="grid grid-cols-1 gap-2.5 p-5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={startBlankDraft}
+                className="group transform-gpu flex flex-col items-start gap-2 rounded-xl border border-sky-200/80 bg-sky-50/40 p-3.5 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:-translate-y-0.5 hover:border-sky-400 hover:bg-sky-50 active:translate-y-0 active:scale-[0.985]"
+              >
+                <span className={cn("transform-gpu flex size-9 items-center justify-center rounded-xl transition-transform duration-150 ease-out group-hover:scale-105", SECTION_META.text.color)}>
+                  <SECTION_META.text.icon className="size-4" />
+                </span>
+                <div>
+                  <p className="text-xs font-extrabold text-sky-900">Slide nội dung</p>
+                  <p className="mt-0.5 text-[11px] leading-4 text-sky-700/85">
+                    Một loại slide duy nhất: soạn chữ, chèn ảnh và lưu lại để dùng lại
+                  </p>
+                </div>
+              </button>
 
               <button
                 type="button"
@@ -719,9 +734,9 @@ export default function SavedSectionStudio({
                   <Music2 className="size-4" />
                 </span>
                 <div>
-                  <p className="text-xs font-extrabold text-rose-800">Bài hát</p>
+                  <p className="text-xs font-extrabold text-rose-800">Từ bài hát</p>
                   <p className="mt-0.5 text-[11px] leading-4 text-rose-600/85">
-                    Chọn bài hát từ thư viện rồi soạn sẵn cách trình bày
+                    Chọn bài hát để tạo slide nội dung có sẵn lời bài hát
                   </p>
                 </div>
               </button>

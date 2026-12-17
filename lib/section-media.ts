@@ -13,6 +13,9 @@ export function collectImageUrlsFromSections(sections: MassSection[]): string[] 
         if (slide.backgroundImage?.url) {
           urls.push(slide.backgroundImage.url);
         }
+        for (const image of slide.images ?? []) {
+          if (image.url) urls.push(image.url);
+        }
       }
     }
   }
@@ -39,21 +42,28 @@ export function replaceImageUrlsInSections(
     }
 
     if (!section.slides || section.slides.length === 0) return section;
-    let changed = false;
     const nextSlides = section.slides.map((slide) => {
-      const replaced = lookup(slide.backgroundImage?.url);
-      if (!replaced || !slide.backgroundImage) return slide;
-      changed = true;
-      return {
-        ...slide,
-        backgroundImage: {
-          ...slide.backgroundImage,
-          url: replaced,
-        },
-      };
+      let nextSlide = slide;
+      const replacedBg = lookup(slide.backgroundImage?.url);
+      if (replacedBg && slide.backgroundImage) {
+        nextSlide = { ...nextSlide, backgroundImage: { ...slide.backgroundImage, url: replacedBg } };
+      }
+      if (slide.images?.length) {
+        const nextImages = slide.images.map((image) => {
+          const replacedImage = lookup(image.url);
+          return replacedImage ? { ...image, url: replacedImage } : image;
+        });
+        if (nextImages.some((image, idx) => image !== slide.images?.[idx])) {
+          nextSlide = { ...nextSlide, images: nextImages };
+        }
+      }
+      return nextSlide;
     });
 
-    return changed ? { ...section, slides: nextSlides } : section;
+    if (nextSlides.some((slide, idx) => slide !== section.slides?.[idx])) {
+      return { ...section, slides: nextSlides };
+    }
+    return section;
   });
 }
 
@@ -67,6 +77,13 @@ export function findCoverImageUrl(sections: MassSection[]): string | null {
   for (const sec of sections) {
     if (sec.kind === "image" && sec.imageUrl?.trim()) {
       return sec.imageUrl.trim();
+    }
+  }
+  for (const sec of sections) {
+    if (sec.kind === "image") continue;
+    for (const slide of sec.slides ?? []) {
+      const imageUrl = slide.images?.find((image) => image.url?.trim())?.url;
+      if (imageUrl?.trim()) return imageUrl.trim();
     }
   }
   return null;

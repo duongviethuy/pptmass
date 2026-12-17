@@ -36,8 +36,8 @@ export async function POST(request: NextRequest) {
     const entry = formData.get("file");
     const rawSlideId = String(formData.get("slideId") ?? "").trim();
     const rawScope = String(formData.get("scope") ?? "slide").trim();
-    const scope: "slide" | "section" | "avatar" =
-      rawScope === "avatar" ? "avatar" : rawScope === "section" ? "section" : "slide";
+    const scope: "slide" | "section" | "avatar" | "library" =
+      rawScope === "avatar" ? "avatar" : rawScope === "section" ? "section" : rawScope === "library" ? "library" : "slide";
 
     if (!(entry instanceof File)) {
       return NextResponse.json({ error: "Không tìm thấy tệp ảnh được gửi lên." }, { status: 400 });
@@ -74,12 +74,15 @@ export async function POST(request: NextRequest) {
     // - Ảnh đại diện: avatar/{userId}.jpg (ghi đè trực tiếp theo UUID người dùng, kèm ?v=timestamp để xóa cache CDN/trình duyệt)
     // - Slide Thánh lễ: mass-images/{userId}/{slideId}/{ten-anh}
     // - Section cá nhân: mass-images/{userId}/sections/{sectionId}/{ten-anh}
+    // - Kho ảnh dùng chung: mass-images/{userId}/library/{ten-anh}
     const relativePath =
       scope === "avatar"
         ? `avatar/${user.id}.jpg`
         : scope === "section"
           ? `${user.id}/sections/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`
-          : `${user.id}/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`;
+          : scope === "library"
+            ? `${user.id}/library/${buildDatedImageFileName(compressed.extension)}`
+            : `${user.id}/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`;
     const objectPath = scope === "avatar" ? `avatar/${user.id}.jpg` : `${STORAGE_BUCKET}/${relativePath}`;
 
     if (isBunnyStorageConfigured()) {
