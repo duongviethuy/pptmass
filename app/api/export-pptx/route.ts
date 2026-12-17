@@ -6,7 +6,34 @@ import { hydrateExportPptxPayload, type ExportPptxRequestPayload } from "@/lib/p
 import { buildAttachmentHeaders } from "@/lib/supabase/errors";
 
 const MAX_SECTIONS = 120;
+const MAX_REQUEST_BYTES = 50 * 1024 * 1024;
 const ALLOWED_SECTION_KINDS = new Set(["image", "text", "song", "prayer"]);
+
+/** Đọc body JSON có giới hạn byte kể cả khi request không khai báo Content-Length. */
+async function readJsonBody(request: Request): Promise<Partial<ExportPptxRequestPayload>> {
+  const contentLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > MAX_REQUEST_BYTES) {
+    throw new Error("REQUEST_TOO_LARGE");
+  }
+  if (!request.body) throw new Error("EMPTY_REQUEST_BODY");
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    totalBytes += value.byteLength;
+    if (totalBytes > MAX_REQUEST_BYTES) {
+      await reader.cancel();
+      throw new Error("REQUEST_TOO_LARGE");
+    }
+    chunks.push(value);
+  }
+
+  const body = Buffer.concat(chunks, totalBytes).toString("utf8");
+  return JSON.parse(body) as Partial<ExportPptxRequestPayload>;
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,7 +44,7 @@ export async function POST(request: NextRequest) {
 
     let payload: Partial<ExportPptxRequestPayload>;
     try {
-      payload = (await request.json()) as Partial<ExportPptxRequestPayload>;
+      payload = await readJsonBody(request);
     } catch {
       return NextResponse.json(
         { error: "Dữ liệu gửi lên quá lớn hoặc không hợp lệ. Vui lòng thử lưu bài trước khi xuất PowerPoint." },

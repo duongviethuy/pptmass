@@ -11,13 +11,13 @@ import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
   title: "Slide đã lưu | Pptmass",
-  description: "Tạo và quản lý các mẫu slide để dùng lại trong Thánh lễ.",
+  description: "Xem và chỉnh sửa các slide đã lưu để dùng lại trong bài trình chiếu.",
 };
 
 export default function SectionsPage() {
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <AppHeader wide />
+      <AppHeader />
       <main>
         <Suspense fallback={<SectionsSkeleton />}>
           <SectionsLoader />
@@ -56,11 +56,12 @@ async function SectionsLoader() {
 
 function SectionsSkeleton() {
   return (
-    <div className="ui-page-shell-wide">
+    <div className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       <div className="skeleton h-16 w-80 rounded-xl" />
-      <div className="mt-6 grid gap-5 lg:grid-cols-[265px_minmax(0,1fr)]">
-        <div className="skeleton h-96 rounded-2xl border border-slate-200" />
-        <div className="skeleton h-[540px] rounded-2xl border border-slate-200" />
+      <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {Array.from({ length: 6 }, (_, index) => (
+          <div key={index} className="skeleton h-24 rounded-2xl border border-slate-200" />
+        ))}
       </div>
     </div>
   );

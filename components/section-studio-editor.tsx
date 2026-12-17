@@ -2028,7 +2028,7 @@ function SectionStudioEditorInner({
           {/* Dải hình thu nhỏ (Thumbnail Filmstrip) */}
           {section.kind !== "image" && (
             <div className="min-w-0 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
-              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <div className="mb-2.5 flex flex-col gap-2 px-0.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-xs font-bold text-slate-800">
                     {editableSlides.length === 0
@@ -2073,26 +2073,28 @@ function SectionStudioEditorInner({
                 </div>
 
                 {!readOnly && (
-                  <div className="flex items-center gap-1.5">
-                    {editableSlides.length > 0 && showBodyOnActiveSlide && (
-                      showHeadingOnActiveSlide ? (
-                        <button
-                          type="button"
-                          onClick={removeHeadingFromActiveSlide}
-                          className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
-                        >
-                          <X aria-hidden="true" className="size-3" /> Xóa tiêu đề
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={addHeadingToActiveSlide}
-                          className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
-                        >
-                          <Plus aria-hidden="true" className="size-3" /> Thêm tiêu đề
-                        </button>
-                      )
-                    )}
+                  <div className="flex min-h-8 items-center justify-end gap-1.5">
+                    <div className="flex w-[116px] shrink-0 justify-start">
+                      {editableSlides.length > 0 && showBodyOnActiveSlide && (
+                        showHeadingOnActiveSlide ? (
+                          <button
+                            type="button"
+                            onClick={removeHeadingFromActiveSlide}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:border-rose-300 hover:bg-rose-50"
+                          >
+                            <X aria-hidden="true" className="size-3" /> Xóa tiêu đề
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={addHeadingToActiveSlide}
+                            className="inline-flex items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 py-1 text-[11px] font-bold text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
+                          >
+                            <Plus aria-hidden="true" className="size-3" /> Thêm tiêu đề
+                          </button>
+                        )
+                      )}
+                    </div>
                     {editableSlides.length > 0 && (
                       <button
                         type="button"

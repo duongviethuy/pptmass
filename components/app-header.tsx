@@ -6,8 +6,8 @@ import { AppHeaderNav } from "@/components/app-header-nav";
 import UserMenu, { UserMenuSkeleton } from "@/components/user-menu";
 
 /** Thanh điều hướng dùng chung cho các khu vực quản lý nội dung. */
-export default function AppHeader({ wide = false }: { wide?: boolean }) {
-  const maxWidth = wide ? "max-w-[1440px]" : "max-w-7xl";
+export default function AppHeader() {
+  const maxWidth = "max-w-[1320px]";
   return (
     <header className="sticky top-0 z-30 border-b border-border/80 bg-card/85 backdrop-blur-xl">
       <div className={`mx-auto flex min-h-16 ${maxWidth} items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-0 lg:px-8`}>

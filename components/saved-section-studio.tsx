@@ -125,12 +125,11 @@ export default function SavedSectionStudio({
   const availablePrayers = prayers.length > 0 ? prayers : demoPrayers;
 
   const [savedList, setSavedList] = useState<SavedSectionWithLabel[]>(initialSections);
-  const [activeSavedId, setActiveSavedId] = useState<string | null>(() => initialSections[0]?.id ?? null);
-  const [savedTitle, setSavedTitle] = useState<string>(() => initialSections[0]?.title ?? "");
-  const [draftSection, setDraftSection] = useState<MassSection>(() =>
-    initialSections[0] ? initialSections[0].sectionData : createBlankTextSection(),
-  );
+  const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
+  const [savedTitle, setSavedTitle] = useState("");
+  const [draftSection, setDraftSection] = useState<MassSection>(createBlankTextSection);
   const [searchQuery, setSearchQuery] = useState("");
+  const [isEditorOpen, setIsEditorOpen] = useState(false);
   const aspectRatio: SlideAspectRatio = normalizeAspectRatio(defaultAspectRatio);
   const currentSlidePadding: SlidePadding = normalizeSlidePadding(defaultSlidePadding ?? DEFAULT_SLIDE_PADDING);
   const [themeId, setThemeId] = useState<MassThemeId>("pure-white");
@@ -144,13 +143,22 @@ export default function SavedSectionStudio({
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
-    if (!showNewKindModal) return;
+    if (!showNewKindModal && !isEditorOpen && !showSongLibraryModal && !showSavePromptModal) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setShowNewKindModal(false);
+      if (event.key !== "Escape") return;
+      if (showSavePromptModal) {
+        setShowSavePromptModal(false);
+      } else if (showSongLibraryModal) {
+        setShowSongLibraryModal(false);
+      } else if (showNewKindModal) {
+        setShowNewKindModal(false);
+      } else if (isEditorOpen && !isPending) {
+        setIsEditorOpen(false);
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [showNewKindModal]);
+  }, [isEditorOpen, isPending, showNewKindModal, showSavePromptModal, showSongLibraryModal]);
 
   const filteredSections = useMemo(() => {
     const q = searchQuery.trim().toLocaleLowerCase("vi-VN");
@@ -168,6 +176,7 @@ export default function SavedSectionStudio({
     setSavedTitle(item.title);
     setDraftSection(item.sectionData);
     setFeedback(null);
+    setIsEditorOpen(true);
   }
 
   function startDraftOfKind(kind: "text" | "image") {
@@ -176,6 +185,7 @@ export default function SavedSectionStudio({
     setDraftSection(kind === "image" ? createBlankImageSection() : createBlankTextSection());
     setShowNewKindModal(false);
     setFeedback(null);
+    setIsEditorOpen(true);
   }
 
   function startDraftFromSong(song: Song) {
@@ -185,6 +195,7 @@ export default function SavedSectionStudio({
     setShowSongLibraryModal(false);
     setShowNewKindModal(false);
     setFeedback(null);
+    setIsEditorOpen(true);
   }
 
   function handleQuickKindSelect(kind: SectionKind) {
@@ -291,15 +302,9 @@ export default function SavedSectionStudio({
         const remaining = savedList.filter((item) => item.id !== id);
         setSavedList(remaining);
         if (activeSavedId === id) {
-          if (remaining[0]) {
-            setActiveSavedId(remaining[0].id);
-            setSavedTitle(remaining[0].title);
-            setDraftSection(remaining[0].sectionData);
-          } else {
-            setActiveSavedId(null);
-            setSavedTitle("");
-            setDraftSection(createBlankTextSection());
-          }
+          setActiveSavedId(null);
+          setSavedTitle("");
+          setIsEditorOpen(false);
         }
         setFeedback({ type: "success", message: "Đã xóa mẫu khỏi danh sách." });
       } else if (result.status === "error" || result.status === "table_missing") {
@@ -346,7 +351,7 @@ export default function SavedSectionStudio({
   }, [draftSection]);
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+    <div className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
       {/* Header tiêu đề trang đồng bộ */}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -366,7 +371,7 @@ export default function SavedSectionStudio({
             </span>
           </div>
           <p className="mt-1.5 text-sm text-slate-500">
-            Soạn sẵn các mục hay dùng (Văn bản, Hình ảnh, Bài hát) để chèn nhanh vào bất kỳ bài trình chiếu nào.
+            Xem các slide đã lưu, chọn một slide để chỉnh sửa hoặc tạo slide mới.
           </p>
         </div>
 
@@ -374,35 +379,31 @@ export default function SavedSectionStudio({
           href="/editor"
           className="inline-flex h-10 items-center gap-2 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 sm:text-sm"
         >
-          <Presentation className="size-4" /> Soạn bài trình chiếu
+          <Presentation className="size-4" /> Soạn mới slide
         </Link>
       </div>
 
       {tableMissing && (
         <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
-          <p>
-            Không thể mở thư viện mẫu. Vui lòng thử lại sau.
-          </p>
+          <p>Không thể tải danh sách slide đã lưu. Vui lòng thử lại sau.</p>
         </div>
       )}
 
-      <div className="grid items-start gap-5 lg:grid-cols-[265px_minmax(0,1fr)]">
-        {/* Cột trái: Danh sách Mẫu đã lưu */}
-        <aside className="flex flex-col rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs lg:sticky lg:top-20">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-slate-900">Danh sách ({savedList.length})</h2>
+      <div className="space-y-4">
+        <section className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-sm font-bold text-slate-900">Slide đã lưu ({savedList.length})</h2>
+            <button
+              type="button"
+              onClick={() => setShowNewKindModal(true)}
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300 bg-violet-50/50 px-4 text-xs font-bold text-violet-700 transition hover:bg-violet-50"
+            >
+              <Plus className="size-4" /> Tạo slide mới
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowNewKindModal(true)}
-            className="mb-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300 bg-violet-50/50 px-3 py-2 text-xs font-bold text-violet-700 transition hover:bg-violet-50"
-          >
-            <Plus className="size-4" /> Tạo mẫu mới
-          </button>
-
-          <div className="relative mb-3">
+          <div className="relative mb-4 max-w-md">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-slate-400" />
             <input
               value={searchQuery}
@@ -412,12 +413,12 @@ export default function SavedSectionStudio({
             />
           </div>
 
-          <div className="max-h-[45vh] flex-1 space-y-1.5 overflow-y-auto pr-0.5 lg:max-h-[calc(100vh-310px)]">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {filteredSections.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-6 text-center text-xs text-slate-400">
+              <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-8 text-center text-xs text-slate-400">
                 {savedList.length === 0
                   ? "Chưa có slide nào được lưu. Chọn loại slide, soạn nội dung rồi lưu để dùng lại."
-                  : "Không tìm thấy mẫu phù hợp."}
+                  : "Không tìm thấy slide phù hợp."}
               </div>
             ) : (
               filteredSections.map((item) => {
@@ -459,7 +460,7 @@ export default function SavedSectionStudio({
                       type="button"
                       disabled={isPending}
                       onClick={() => handleDelete(item.id)}
-                      title="Xóa mẫu này"
+                      title="Xóa slide đã lưu"
                       aria-label={`Xóa ${item.title}`}
                       className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
                     >
@@ -470,10 +471,43 @@ export default function SavedSectionStudio({
               })
             )}
           </div>
-        </aside>
+        </section>
 
-        {/* Cột phải: Khung soạn trực tiếp */}
-        <section className="min-w-0 space-y-4">
+        {isEditorOpen && (
+          <div
+            className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-2 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeSavedId ? `Chỉnh sửa slide ${savedTitle}` : "Soạn slide mới"}
+            onClick={() => {
+              if (!isPending) setIsEditorOpen(false);
+            }}
+          >
+            <div
+              className="animate-modal-panel flex max-h-[96vh] w-full max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+                <div className="min-w-0">
+                  <h2 className="truncate text-sm font-extrabold text-slate-900">
+                    {activeSavedId ? `Chỉnh sửa slide: ${savedTitle}` : "Soạn slide mới"}
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-slate-500">{draftMeta.label}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isPending) setIsEditorOpen(false);
+                  }}
+                  disabled={isPending}
+                  aria-label="Đóng trình chỉnh sửa slide"
+                  className="shrink-0 rounded-xl p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <section className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {activeSavedId ? (
@@ -595,6 +629,9 @@ export default function SavedSectionStudio({
             onThemeIdChange={setThemeId}
           />
         </section>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal chọn loại mẫu mới */}

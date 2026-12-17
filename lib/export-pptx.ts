@@ -3,6 +3,8 @@ import PptxGenJS from "pptxgenjs";
 import sharp from "sharp";
 
 import { slugifyVi } from "@/lib/format";
+import { getBunnyStorageConfig } from "@/lib/bunny-storage";
+import { fetchStoredAsset } from "@/lib/safe-stored-asset";
 import type {
   CustomSlideTheme,
   ImageFitMode,
@@ -123,16 +125,22 @@ async function renderGradientDataUrl(svgBuilder: (w: number, h: number) => strin
 
 async function loadImageBuffer(imageUrl: string): Promise<Buffer | null> {
   if (imageUrl.startsWith("data:")) {
-    const commaIdx = imageUrl.indexOf(",");
-    if (commaIdx === -1) return null;
-    return Buffer.from(imageUrl.slice(commaIdx + 1), "base64");
+    const match = /^data:image\/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/]*={0,2})$/i.exec(imageUrl);
+    if (!match || Math.ceil((match[1].length * 3) / 4) > 15 * 1024 * 1024) return null;
+    return Buffer.from(match[1], "base64");
   }
-  if (/^https?:\/\//i.test(imageUrl)) {
-    const response = await fetch(imageUrl);
-    if (!response.ok) return null;
-    return Buffer.from(await response.arrayBuffer());
-  }
-  return null;
+  const downloaded = await fetchStoredAsset(
+    imageUrl,
+    {
+      bunnyCdnBaseUrl: getBunnyStorageConfig()?.cdnBaseUrl,
+      supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL?.trim(),
+    },
+    {
+      maxBytes: 15 * 1024 * 1024,
+      allowedContentTypes: new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]),
+    },
+  );
+  return downloaded?.buffer ?? null;
 }
 
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
@@ -185,7 +193,7 @@ async function renderCompositedBackgroundDataUrl(
     }
 
     // Resize ảnh nền đúng tỉ lệ + áp dụng độ trong suốt chính xác
-    const resizedBg = sharp(rawBuffer)
+    const resizedBg = sharp(rawBuffer, { limitInputPixels: 100_000_000 })
       .rotate()
       .resize(targetW, targetH, {
         fit,
@@ -218,10 +226,7 @@ async function renderCompositedBackgroundDataUrl(
   }
 }
 
-/**
- * Chuẩn hóa ảnh slide (từ Data URL hoặc HTTPS Supabase Storage) về đúng tỉ lệ khung chiếu (16:9 hoặc 4:3)
- * theo chế độ `cover` (phủ kín) hoặc `contain` (vừa khung, nền trong suốt) để khớp 100% với bản xem trước web.
- */
+/** Chuẩn hóa ảnh data URL hoặc ảnh trong Bunny/Supabase allowlist theo tỉ lệ khung chiếu và giới hạn tài nguyên. */
 async function prepareSlideImageDataUrl(
   imageUrl: string,
   widthPx: number,
@@ -235,7 +240,7 @@ async function prepareSlideImageDataUrl(
     // Xuất ở độ phân giải Full HD (1920x1080 cho 16:9, 1440x1080 cho 4:3) để chiếu máy chiếu sắc nét
     const targetW = Math.round(widthPx * 1.5);
     const targetH = Math.round(heightPx * 1.5);
-    const rotated = sharp(rawBuffer).rotate();
+    const rotated = sharp(rawBuffer, { limitInputPixels: 100_000_000 }).rotate();
 
     if (fit === "contain") {
       const pngBuffer = await rotated

@@ -65,12 +65,12 @@ export default function Home() {
     <div className="min-h-screen bg-[#f7f6f2] text-slate-900">
       <header className="sticky top-0 z-30 border-b border-[#e8e4dc] bg-[#fbfaf7]/90 backdrop-blur-xl">
         <div className="mx-auto flex min-h-16 max-w-[1320px] items-center justify-between gap-2 px-3 py-2 sm:px-6 sm:py-0 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3 lg:gap-7">
+          <div className="flex min-w-0 items-center gap-3 lg:gap-6">
             <Link href="/" aria-label="pptmass — Trang chủ" className="flex shrink-0 items-center gap-2.5">
               <span className="grid size-9 place-items-center rounded-xl bg-violet-700 text-white shadow-md shadow-violet-200/70">
                 <Presentation aria-hidden="true" className="size-[18px]" />
               </span>
-              <span className="text-lg font-extrabold tracking-[-0.05em] text-violet-950">pptmass</span>
+              <span className="text-lg font-extrabold tracking-[-0.04em] text-violet-950">pptmass</span>
             </Link>
             <AppHeaderNav />
           </div>
