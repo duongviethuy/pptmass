@@ -540,9 +540,9 @@ export default function AccountDashboard({
                 <div role="alert" className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
                   <div>
-                    <p className="font-bold text-amber-900">Hồ sơ tài khoản tạm thời chưa đồng bộ được</p>
+                    <p className="font-bold text-amber-900">Chưa thể đồng bộ hồ sơ</p>
                     <p className="mt-0.5 text-amber-800">
-                      Hệ thống lưu trữ hồ sơ đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên để được hỗ trợ.
+                      Chưa thể lưu hồ sơ. Vui lòng thử lại sau.
                     </p>
                   </div>
                 </div>
@@ -662,7 +662,7 @@ export default function AccountDashboard({
                       ) : null}
                     </div>
                     <p className="mt-1 text-[11px] leading-4 text-slate-500">
-                      Hỗ trợ ảnh JPG, PNG... (tối đa 15MB). Ảnh chỉ được cập nhật khi bạn bấm <strong>Lưu thông tin</strong>.
+                      Ảnh JPG, PNG... tối đa 15MB. Ảnh được lưu khi bạn bấm <strong>Lưu thông tin</strong>.
                     </p>
 
                     <div className="mt-2.5 flex flex-wrap items-center gap-2">

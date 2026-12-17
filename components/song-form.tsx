@@ -541,7 +541,7 @@ export default function SongForm({
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
                 <div className="min-w-0 flex-1 text-xs leading-5">
-                  <p className="text-sm font-bold text-amber-900">Tính năng lưu bài hát tạm thời chưa sẵn sàng</p>
+                  <p className="text-sm font-bold text-amber-900">Chưa thể lưu bài hát</p>
                   <p className="mt-1 text-amber-800">{feedback.message}</p>
                 </div>
               </div>
@@ -558,7 +558,7 @@ export default function SongForm({
           {/* Khối 1: Thông tin bài hát */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
             <h2 className="text-base font-bold text-slate-900">1. Thông tin bài hát</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Tên bài hát, tác giả, ghi chú, phân loại và chủ đề (có thể chọn nhiều mục).</p>
+            <p className="mt-0.5 text-xs text-slate-500">Tên bài hát, tác giả, ghi chú và phân loại.</p>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-2">
               <label className="block text-sm font-semibold text-slate-700">
@@ -971,7 +971,7 @@ export default function SongForm({
                 />
 
                 <div className="shrink-0 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-[11px] text-slate-500">
-                  Mẹo: Bạn có thể vừa xem bản nhạc PDF tại đây vừa gõ lời bài hát song song ở cột bên cạnh.
+                  Gợi ý: Bạn có thể xem bản nhạc PDF và gõ lời bài hát cùng lúc ở hai cột.
                 </div>
               </div>
             ) : (

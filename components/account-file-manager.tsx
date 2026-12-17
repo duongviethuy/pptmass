@@ -209,9 +209,9 @@ export function AccountFileManager({
         <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
           <div>
-            <p className="font-bold">Kho lưu trữ tệp tạm thời chưa sẵn sàng</p>
+            <p className="font-bold">Chưa thể mở kho tệp</p>
             <p className="mt-0.5 text-amber-800">
-              Hệ thống hiện chưa thể hiển thị danh sách hình ảnh và bản nhạc PDF đã tải lên. Vui lòng thử lại sau.
+              Chưa thể hiển thị danh sách ảnh và bản nhạc PDF. Vui lòng thử lại sau.
             </p>
           </div>
         </div>
@@ -673,7 +673,7 @@ export function AccountFileManager({
                   className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-60"
                 >
                   {isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-                  {isDeleting ? "Đang xóa..." : "Xóa vĩnh viễn"}
+                  {isDeleting ? "Đang xóa..." : "Xóa"}
                 </button>
               </div>
             </div>

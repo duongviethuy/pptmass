@@ -258,9 +258,9 @@ export default function SongLibrary({
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
             <div className="text-xs leading-5">
-              <p className="text-sm font-bold text-amber-900">Thư viện bài hát tạm thời chưa sẵn sàng</p>
+              <p className="text-sm font-bold text-amber-900">Chưa thể mở thư viện bài hát</p>
               <p className="mt-1 text-amber-800">
-                Hệ thống lưu trữ đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên để được hỗ trợ.
+                Chưa thể tải dữ liệu bài hát. Vui lòng thử lại sau.
               </p>
             </div>
           </div>
@@ -654,7 +654,7 @@ export default function SongLibrary({
                           {deleteAction === "deleting" ? "Đang xóa bài hát..." : "Xóa luôn bài hát và bản nhạc PDF"}
                         </p>
                         <p className="mt-0.5 text-[11px] text-rose-700/80">
-                          Xóa vĩnh viễn bài hát cùng bản nhạc PDF đính kèm khỏi thư viện.
+                          Tệp này sẽ bị xóa vĩnh viễn khỏi thư viện.
                         </p>
                       </div>
                     </button>
@@ -662,7 +662,7 @@ export default function SongLibrary({
                 </>
               ) : (
                 <p className="text-xs leading-5 text-slate-600">
-                  Bạn có chắc muốn xóa vĩnh viễn bài hát <strong>{deleteTarget.title}</strong> khỏi thư viện không? Hành động này không thể khôi phục.
+                  Bạn có chắc muốn xóa bài hát <strong>{deleteTarget.title}</strong>? Không thể khôi phục sau khi xóa.
                 </p>
               )}
 

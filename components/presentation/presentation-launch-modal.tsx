@@ -155,7 +155,7 @@ export function PresentationLaunchModal({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-bold text-slate-900">Chiếu toàn màn hình tại đây</p>
                   <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                    Phóng to slide hết màn hình này. Phù hợp khi dùng 1 màn hình hoặc máy chiếu đang chiếu giống hệt màn hình máy tính.
+                    Phóng slide toàn màn hình. Dùng khi chỉ có một màn hình hoặc máy chiếu hiển thị giống màn hình máy tính.
                   </p>
                 </div>
               </button>
@@ -186,8 +186,7 @@ export function PresentationLaunchModal({
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                    Mở một cửa sổ riêng để kéo sang máy chiếu hoặc TV, còn màn hình máy tính làm{" "}
-                    <strong className="font-semibold text-slate-700">Bàn điều khiển</strong>: xem trước slide tiếp theo và bấm chọn bất kỳ slide nào để chiếu ngay.
+                    Mở cửa sổ riêng cho máy chiếu hoặc TV. Màn hình máy tính dùng để xem slide tiếp theo và chọn slide cần chiếu.
                   </p>
                 </div>
               </button>

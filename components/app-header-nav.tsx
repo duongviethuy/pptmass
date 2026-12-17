@@ -3,6 +3,7 @@
 import { House, Layers3, Music2, Presentation } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Suspense } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,14 @@ const NAV_ITEMS = [
 ] as const;
 
 export function AppHeaderNav({ className }: { className?: string }) {
+  return (
+    <Suspense fallback={null}>
+      <ActiveAppHeaderNav className={className} />
+    </Suspense>
+  );
+}
+
+function ActiveAppHeaderNav({ className }: { className?: string }) {
   const pathname = usePathname() ?? "";
 
   return (

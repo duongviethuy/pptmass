@@ -16,7 +16,7 @@ const inputClass = "h-11 w-full rounded-xl border border-border bg-background/60
 
 const urlErrors: Record<string, string> = {
   auth_callback: "Liên kết xác thực không hợp lệ hoặc đã hết hạn. Vui lòng thử lại.",
-  account_disabled: "Tài khoản của bạn đã bị tạm khóa bởi quản trị viên. Vui lòng liên hệ để được hỗ trợ.",
+  account_disabled: "Tài khoản đã bị quản trị viên khóa. Vui lòng liên hệ để được hỗ trợ.",
 };
 
 export default function AuthCard({ mode }: { mode: AuthMode }) {
@@ -33,12 +33,12 @@ export default function AuthCard({ mode }: { mode: AuthMode }) {
         <section className="order-2 p-5 sm:p-10 lg:order-1 lg:p-12">
           <div className="mx-auto w-full max-w-md">
             <Link href="/" className="mb-10 inline-flex items-center gap-2.5 text-lg font-extrabold tracking-tight text-violet-950 lg:hidden">
-              <span className="grid size-10 place-items-center overflow-hidden rounded-xl bg-violet-100"><Image src="/projector-icon.png" alt="" width={40} height={40} className="size-full object-cover" /></span>
+              <span className="grid size-10 place-items-center overflow-hidden rounded-xl bg-violet-100"><Image src="/icon.png" alt="" width={40} height={40} className="size-full object-cover" /></span>
               pptmass
             </Link>
             <p className="text-xs font-bold tracking-[0.14em] text-violet-700 uppercase">{signingUp ? "Bắt đầu cùng pptmass" : "Chào mừng trở lại"}</p>
             <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl">{signingUp ? "Tạo tài khoản mới" : "Đăng nhập"}</h1>
-            <p className="mt-3 text-sm leading-6 text-slate-500">{signingUp ? "Tạo tài khoản để lưu và chuẩn bị nội dung Thánh lễ của riêng bạn." : "Tiếp tục chuẩn bị những bài trình chiếu ý nghĩa của bạn."}</p>
+            <p className="mt-3 text-sm leading-6 text-slate-500">{signingUp ? "Tạo tài khoản để lưu nội dung Thánh lễ." : "Đăng nhập để tiếp tục làm việc."}</p>
 
             <Suspense><UrlError /></Suspense>
 
@@ -73,13 +73,13 @@ export default function AuthCard({ mode }: { mode: AuthMode }) {
           </Link>
           <div className="relative my-auto max-w-sm">
             <div className="mb-8 inline-flex rounded-3xl bg-white/10 p-5 shadow-2xl shadow-violet-950/30 ring-1 ring-white/20">
-              <Image src="/projector-icon.png" alt="Biểu tượng pptmass" width={108} height={108} className="size-27 rounded-2xl object-cover" priority />
+              <Image src="/icon.png" alt="Biểu tượng pptmass" width={108} height={108} className="size-27 rounded-2xl object-cover" priority />
             </div>
-            <p className="text-xs font-bold tracking-[0.18em] text-violet-200 uppercase">Không gian phụng vụ số</p>
-            <h2 className="mt-4 text-4xl leading-tight font-extrabold tracking-tight">Soạn và trình chiếu<br />Thánh lễ thật nhẹ nhàng.</h2>
-            <p className="mt-5 max-w-md text-base leading-7 text-violet-100/90">Tập trung mọi bài hát, lời nguyện và trình chiếu của cộng đoàn trong một nơi quen thuộc.</p>
+            <p className="text-xs font-bold tracking-[0.18em] text-violet-200 uppercase">Chuẩn bị Thánh lễ</p>
+            <h2 className="mt-4 text-4xl leading-tight font-extrabold tracking-tight">Soạn và trình chiếu<br />Thánh lễ dễ dàng.</h2>
+            <p className="mt-5 max-w-md text-base leading-7 text-violet-100/90">Tập trung bài hát, lời nguyện và bài trình chiếu ở một nơi.</p>
           </div>
-          <div className="relative flex items-center gap-3 text-sm text-violet-100/80"><CheckCircle2 className="size-5 text-violet-200" /> Đơn giản, tập trung và sẵn sàng cho buổi lễ.</div>
+          <div className="relative flex items-center gap-3 text-sm text-violet-100/80"><CheckCircle2 className="size-5 text-violet-200" /> Đơn giản và dễ sử dụng.</div>
         </aside>
       </div>
     </main>

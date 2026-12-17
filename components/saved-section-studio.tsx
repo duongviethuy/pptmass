@@ -382,7 +382,7 @@ export default function SavedSectionStudio({
         <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
           <p>
-            Tính năng lưu mẫu tạm thời chưa sẵn sàng. Vui lòng thử lại sau hoặc liên hệ quản trị viên để được hỗ trợ.
+            Không thể mở thư viện mẫu. Vui lòng thử lại sau.
           </p>
         </div>
       )}

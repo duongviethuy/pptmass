@@ -40,21 +40,21 @@ const workspaceLinks: WorkspaceLink[] = [
   {
     href: "/slides",
     title: "Bài trình chiếu",
-    description: "Mở lại, quản lý và trình chiếu các Thánh lễ đã lưu.",
+    description: "Mở, quản lý và trình chiếu các Thánh lễ đã lưu.",
     icon: FolderOpen,
     tone: "bg-violet-100 text-violet-700",
   },
   {
     href: "/sections",
     title: "Mẫu đã lưu",
-    description: "Lưu sẵn các mục thường dùng để chèn nhanh vào Thánh lễ sau.",
+    description: "Lưu các mục thường dùng để chèn nhanh vào Thánh lễ.",
     icon: Layers3,
     tone: "bg-teal-50 text-teal-700",
   },
   {
     href: "/songs",
     title: "Thư viện bài hát",
-    description: "Tìm lời hát, bản nhạc PDF và cùng xây dựng kho thánh ca.",
+    description: "Tìm lời bài hát và bản nhạc PDF công khai.",
     icon: Music2,
     tone: "bg-amber-50 text-amber-700",
   },
@@ -87,13 +87,13 @@ export default function Home() {
       <main className="mx-auto max-w-[1320px] px-4 pb-12 pt-7 sm:px-6 sm:pt-9 lg:px-8 lg:pt-11">
         <section className="mb-6 flex flex-wrap items-end justify-between gap-3 sm:mb-7">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Không gian chuẩn bị phụng vụ</p>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-violet-700">Chuẩn bị Thánh lễ</p>
             <h1 className="mt-1.5 text-[1.7rem] font-extrabold tracking-[-0.045em] text-violet-950 sm:text-3xl">
-              <Suspense fallback="Chào bạn, bình an nhé!"><Greeting /></Suspense>
+              <Suspense fallback="Xin chào!"><Greeting /></Suspense>
             </h1>
           </div>
           <p className="hidden items-center gap-2 pb-1 text-xs font-medium text-slate-500 sm:inline-flex">
-            <span className="size-2 rounded-full bg-emerald-500" /> Mọi nội dung trong tầm tay
+            <span className="size-2 rounded-full bg-emerald-500" /> Sẵn sàng làm việc
           </p>
         </section>
 
@@ -103,17 +103,17 @@ export default function Home() {
           <div className="grid gap-8 px-5 py-7 text-white sm:px-9 sm:py-9 lg:grid-cols-[minmax(0,1fr)_340px] lg:items-center lg:gap-12 lg:px-12 lg:py-12">
             <div className="max-w-2xl">
               <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1.5 text-[11px] font-bold tracking-wide text-[#eee4f4]">
-                <Sparkles aria-hidden="true" className="size-3.5 text-amber-200" /> MỘT KHÔNG GIAN — MỌI CHUẨN BỊ
+                <Sparkles aria-hidden="true" className="size-3.5 text-amber-200" /> TẤT CẢ Ở MỘT NƠI
               </span>
               <h2 className="mt-5 max-w-xl text-[2rem] font-extrabold leading-[1.12] tracking-[-0.045em] sm:text-[2.75rem] lg:text-[3.15rem]">
-                Bài trình chiếu chỉn chu, bắt đầu từ đây.
+                Bắt đầu soạn bài trình chiếu.
               </h2>
               <p className="mt-4 max-w-lg text-sm leading-6 text-violet-100 sm:text-[15px] sm:leading-7">
-                Sắp xếp bài hát, lời nguyện và hình ảnh thành một mạch phụng vụ rõ ràng — rồi trình chiếu hoặc mang theo PowerPoint.
+                Sắp xếp bài hát, lời nguyện và hình ảnh, sau đó trình chiếu hoặc xuất sang PowerPoint.
               </p>
               <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 <Link href="/editor" className="group inline-flex min-h-12 items-center justify-center gap-2.5 rounded-xl bg-amber-100 px-5 text-sm font-extrabold text-violet-950 shadow-lg shadow-black/15 transition hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white">
-                  <Plus aria-hidden="true" className="size-4" /> Soạn Thánh lễ mới
+                  <Plus aria-hidden="true" className="size-4" /> Soạn bài mới
                   <ArrowRight aria-hidden="true" className="size-4 transition-transform group-hover:translate-x-0.5" />
                 </Link>
                 <Link href="/slides" className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl border border-white/20 px-5 text-sm font-bold text-white transition hover:bg-white/10">
@@ -127,7 +127,7 @@ export default function Home() {
               <div className="relative rounded-[22px] border border-white/15 bg-[#f8f5ef] p-4 text-violet-950 shadow-2xl shadow-black/25 sm:p-5">
                 <div className="flex items-center justify-between gap-3 border-b border-[#e8e0d5] pb-3">
                   <div>
-                    <p className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-[#887c8e]">Quy trình của bạn</p>
+                    <p className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-[#887c8e]">Các bước</p>
                     <p className="mt-1 text-sm font-extrabold">Từ soạn bài đến trình chiếu</p>
                   </div>
                   <span className="grid size-9 place-items-center rounded-xl bg-violet-100 text-violet-800"><Presentation aria-hidden="true" className="size-[18px]" /></span>
@@ -135,7 +135,7 @@ export default function Home() {
                 <ol className="mt-4 space-y-1">
                   <WorkflowStep number="01" title="Sắp xếp nội dung" detail="Bài hát · lời nguyện · hình ảnh" />
                   <WorkflowStep number="02" title="Soát từng trang" detail="Chỉnh chữ, nền và thứ tự slide" />
-                  <WorkflowStep number="03" title="Sẵn sàng trình chiếu" detail="Màn hình cộng đoàn hoặc PowerPoint" last />
+                  <WorkflowStep number="03" title="Trình chiếu" detail="Màn hình hoặc PowerPoint" last />
                 </ol>
                 <div className="mt-4 flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2.5 text-[11px] font-semibold text-violet-900">
                   <Check aria-hidden="true" className="size-4 shrink-0 text-emerald-700" /> Bạn luôn có thể xem lại trước khi lưu.
@@ -149,8 +149,8 @@ export default function Home() {
         <section className="mt-9 sm:mt-11">
           <div className="mb-4 flex items-end justify-between gap-4 sm:mb-5">
             <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-violet-700">BẮT ĐẦU NHANH</p>
-              <h2 className="mt-1 text-xl font-extrabold tracking-[-0.035em] text-[#282132] sm:text-2xl">Không gian làm việc</h2>
+              <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-violet-700">LỐI TẮT</p>
+              <h2 className="mt-1 text-xl font-extrabold tracking-[-0.035em] text-[#282132] sm:text-2xl">Các mục chính</h2>
             </div>
             <Link href="/songs/new" className="hidden min-h-11 items-center gap-1.5 rounded-xl px-3 text-sm font-bold text-violet-800 transition hover:bg-white sm:inline-flex">
               Thêm bài hát <ChevronRight aria-hidden="true" className="size-4" />
@@ -162,10 +162,10 @@ export default function Home() {
         </section>
 
         <section className="mt-9 grid gap-4 lg:mt-11 lg:grid-cols-2 lg:gap-5">
-          <ContentPanel title="Tiếp tục chuẩn bị" subtitle="Bài trình chiếu bạn vừa soạn" icon={CalendarDays} actionHref="/slides" actionLabel="Tất cả bài">
+          <ContentPanel title="Bài trình chiếu gần đây" subtitle="Bài bạn vừa soạn" icon={CalendarDays} actionHref="/slides" actionLabel="Xem tất cả">
             <Suspense fallback={<ListSkeleton rows={3} />}><RecentSlides /></Suspense>
           </ContentPanel>
-          <ContentPanel title="Bài hát mới cập nhật" subtitle="Sẵn sàng thêm vào bài trình chiếu" icon={Music2} actionHref="/songs" actionLabel="Mở thư viện">
+          <ContentPanel title="Bài hát mới cập nhật" subtitle="Chọn để thêm vào bài trình chiếu" icon={Music2} actionHref="/songs" actionLabel="Mở thư viện">
             <Suspense fallback={<ListSkeleton rows={3} />}><RecentSongs /></Suspense>
           </ContentPanel>
         </section>
@@ -176,7 +176,7 @@ export default function Home() {
 
 async function Greeting() {
   const user = await getCurrentUser();
-  return <>Chào {user?.name ?? "bạn"}, bình an nhé!</>;
+  return <>Xin chào, {user?.name ?? "bạn"}!</>;
 }
 
 async function AdminHomeButton() {
@@ -236,7 +236,7 @@ function ContentPanel({ title, subtitle, icon: Icon, actionHref, actionLabel, ch
 
 async function RecentSlides() {
   const { slides } = await listMySlides(5);
-  if (slides.length === 0) return <EmptyState icon={Presentation} title="Chưa có bài trình chiếu nào" description="Bài trình chiếu bạn lưu sẽ hiện ở đây để mở lại nhanh." actionHref="/editor" actionLabel="Soạn Thánh lễ mới" />;
+  if (slides.length === 0) return <EmptyState icon={Presentation} title="Chưa có bài trình chiếu nào" description="Bài trình chiếu bạn lưu sẽ hiện ở đây." actionHref="/editor" actionLabel="Soạn Thánh lễ mới" />;
   return (
     <div className="space-y-2">
       {slides.map((slide) => (
@@ -261,7 +261,7 @@ async function RecentSlides() {
 
 async function RecentSongs() {
   const { songs } = await listSongs(5);
-  if (songs.length === 0) return <EmptyState icon={Music2} title="Thư viện bài hát đang trống" description="Thêm bài hát đầu tiên để bắt đầu xây dựng kho thánh ca của bạn." actionHref="/songs/new" actionLabel="Thêm bài hát" />;
+  if (songs.length === 0) return <EmptyState icon={Music2} title="Thư viện bài hát đang trống" description="Thêm bài hát đầu tiên để bắt đầu." actionHref="/songs/new" actionLabel="Thêm bài hát" />;
   return (
     <div className="space-y-2">
       {songs.map((song) => {

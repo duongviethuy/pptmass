@@ -44,11 +44,11 @@ export default function ResetPasswordForm() {
 
         <div className="flex items-center gap-2 text-violet-700">
           <KeyRound className="size-4" />
-          <p className="text-xs font-bold tracking-[0.14em] uppercase">Khôi phục tài khoản</p>
+          <p className="text-xs font-bold tracking-[0.14em] text-violet-700 uppercase">Đặt lại mật khẩu</p>
         </div>
-        <h1 className="mt-1.5 text-3xl font-extrabold tracking-[-0.04em] text-slate-950">Đặt lại mật khẩu mới</h1>
+        <h1 className="mt-1.5 text-3xl font-extrabold tracking-[-0.04em] text-slate-950">Đổi mật khẩu</h1>
         <p className="mt-1.5 text-sm leading-6 text-slate-500">
-          Nhập mật khẩu mới cho tài khoản của bạn (tối thiểu 8 ký tự).
+          Nhập mật khẩu mới (ít nhất 8 ký tự).
         </p>
 
         {feedback && (

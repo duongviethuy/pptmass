@@ -9,7 +9,7 @@ import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
   title: "Thư viện bài hát | Pptmass",
-  description: "Quản lý và tra cứu các bài hát của bạn và bài hát công khai.",
+  description: "Quản lý bài hát của bạn và các bài hát công khai.",
 };
 
 export default function SongsPage({

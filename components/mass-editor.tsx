@@ -1448,7 +1448,7 @@ export default function MassEditor({
               <div className="flex items-start gap-2.5 rounded-xl border border-violet-200/80 bg-violet-50/60 px-3.5 py-2.5 text-[11px] leading-4.5 text-slate-600">
                 <Info className="mt-0.5 size-4 shrink-0 text-violet-600" />
                 <p>
-                  <strong className="font-bold text-slate-800">Mẹo nhỏ:</strong>{" "}
+                  <strong className="font-bold text-slate-800">Gợi ý:</strong>{" "}
                   Mọi chỉnh sửa trên <strong className="font-semibold text-slate-700">Bài hát</strong> hay nội dung chèn
                   từ thư viện chỉ áp dụng cho bài trình chiếu này, không làm thay đổi bản gốc trong thư viện. Sau khi soạn
                   ưng ý, bạn có thể bấm biểu tượng{" "}

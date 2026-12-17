@@ -247,9 +247,9 @@ export default function SlideManager({
           <div className="flex items-start gap-3">
             <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" />
             <div className="text-xs leading-5">
-              <p className="text-sm font-bold text-amber-900">Danh sách bài trình chiếu tạm thời chưa sẵn sàng</p>
+              <p className="text-sm font-bold text-amber-900">Chưa thể mở danh sách bài trình chiếu</p>
               <p className="mt-1 text-amber-800">
-                Hệ thống lưu trữ đang được cập nhật. Vui lòng thử lại sau hoặc liên hệ quản trị viên để được hỗ trợ.
+                Chưa thể tải dữ liệu bài trình chiếu. Vui lòng thử lại sau.
               </p>
             </div>
           </div>
@@ -569,7 +569,7 @@ export default function SlideManager({
 
             <div className="space-y-4 p-5">
               <p className="text-xs leading-5 text-slate-600">
-                Bài trình chiếu <strong>{deleteTarget.title}</strong> cùng toàn bộ hình ảnh đính kèm sẽ bị xóa vĩnh viễn và không thể khôi phục.
+                Bài trình chiếu <strong>{deleteTarget.title}</strong> và các ảnh đi kèm sẽ bị xóa. Không thể khôi phục sau khi xóa.
               </p>
 
               {deleteError && (
@@ -598,7 +598,7 @@ export default function SlideManager({
                   className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-60"
                 >
                   {isDeleting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
-                  {isDeleting ? "Đang xóa..." : "Xóa vĩnh viễn"}
+                  {isDeleting ? "Đang xóa..." : "Xóa"}
                 </button>
               </div>
             </div>

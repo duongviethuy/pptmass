@@ -11,7 +11,7 @@ import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
   title: "Mẫu đã lưu | Pptmass",
-  description: "Soạn sẵn và quản lý các mẫu slide dùng nhiều lần cho các Thánh lễ.",
+  description: "Tạo và quản lý các mẫu slide để dùng lại trong Thánh lễ.",
 };
 
 export default function SectionsPage() {
