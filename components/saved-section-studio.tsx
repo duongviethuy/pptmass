@@ -280,6 +280,10 @@ export default function SavedSectionStudio({
   }
 
   function handleDelete(id: string) {
+    const target = savedList.find((item) => item.id === id);
+    if (typeof window !== "undefined" && !window.confirm(`Xóa mẫu "${target?.title ?? ""}"? Hành động này không thể hoàn tác.`)) {
+      return;
+    }
     setFeedback(null);
     startTransition(async () => {
       const result = await deleteSavedSection(id);
@@ -353,7 +357,7 @@ export default function SavedSectionStudio({
             <ArrowLeft className="size-3.5" /> Quay lại trang chủ
           </Link>
           <div className="mt-2 flex flex-wrap items-center gap-2.5">
-            <span className="flex size-9 items-center justify-center rounded-lg bg-[#e3f2f1] text-[#19776d]">
+            <span className="flex size-9 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
               <Layers className="size-5" />
             </span>
             <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Mẫu đã lưu</h1>
@@ -457,7 +461,7 @@ export default function SavedSectionStudio({
                       onClick={() => handleDelete(item.id)}
                       title="Xóa mẫu này"
                       aria-label={`Xóa ${item.title}`}
-                      className="rounded-lg p-1 text-slate-300 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600"
+                      className="rounded-lg p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100"
                     >
                       <Trash2 className="size-3.5" />
                     </button>

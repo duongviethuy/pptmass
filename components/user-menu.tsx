@@ -8,7 +8,24 @@ import { getCurrentUser } from "@/lib/auth";
 /** Server Component: đọc người dùng hiện tại (phụ thuộc request) — cần đặt trong <Suspense>. */
 export default async function UserMenu({ variant = "inline" }: { variant?: "inline" | "card" }) {
   const user = await getCurrentUser();
-  if (!user) return null;
+  if (!user) {
+    return (
+      <div className="flex items-center gap-1.5">
+        <Link
+          href="/login"
+          className="ui-touch ui-interactive inline-flex h-11 items-center rounded-xl px-3 text-xs font-bold text-slate-600 hover:bg-violet-50 hover:text-violet-800 sm:h-9 sm:text-[13px]"
+        >
+          Đăng nhập
+        </Link>
+        <Link
+          href="/sign-up"
+          className="ui-touch ui-interactive inline-flex h-11 items-center rounded-xl bg-violet-700 px-3.5 text-xs font-bold text-white shadow-sm shadow-violet-200/70 hover:bg-violet-800 sm:h-9 sm:text-[13px]"
+        >
+          Đăng ký
+        </Link>
+      </div>
+    );
+  }
   const initial = user.name.trim().charAt(0).toUpperCase() || "?";
 
   return (
@@ -22,7 +39,7 @@ export default async function UserMenu({ variant = "inline" }: { variant?: "inli
       <Link
         href="/account"
         title="Quản lý tài khoản & tệp đã tải lên"
-        className="flex items-center gap-2 rounded-lg px-1.5 py-0.5 transition hover:bg-violet-50"
+        className="ui-interactive flex min-h-11 items-center gap-2 rounded-lg px-1.5 py-0.5 hover:bg-violet-50"
       >
         <span
           className={
@@ -46,7 +63,7 @@ export default async function UserMenu({ variant = "inline" }: { variant?: "inli
       <form action={signOut}>
         <button
           type="submit"
-          className="rounded-lg p-2 text-slate-500 transition hover:bg-violet-50 hover:text-violet-800"
+          className="ui-touch ui-interactive rounded-lg p-2 text-slate-500 hover:bg-violet-50 hover:text-violet-800"
           aria-label="Đăng xuất"
           title="Đăng xuất"
         >

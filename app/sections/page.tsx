@@ -16,7 +16,7 @@ export const metadata: Metadata = {
 
 export default function SectionsPage() {
   return (
-    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
+    <div className="min-h-screen bg-background text-foreground">
       <AppHeader wide />
       <main>
         <Suspense fallback={<SectionsSkeleton />}>
@@ -56,11 +56,11 @@ async function SectionsLoader() {
 
 function SectionsSkeleton() {
   return (
-    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-      <div className="h-16 w-80 animate-pulse rounded-xl bg-white" />
+    <div className="ui-page-shell-wide">
+      <div className="skeleton h-16 w-80 rounded-xl" />
       <div className="mt-6 grid gap-5 lg:grid-cols-[265px_minmax(0,1fr)]">
-        <div className="h-96 animate-pulse rounded-2xl border border-slate-200 bg-white" />
-        <div className="h-[540px] animate-pulse rounded-2xl border border-slate-200 bg-white" />
+        <div className="skeleton h-96 rounded-2xl border border-slate-200" />
+        <div className="skeleton h-[540px] rounded-2xl border border-slate-200" />
       </div>
     </div>
   );

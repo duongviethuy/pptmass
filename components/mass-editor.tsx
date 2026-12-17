@@ -578,6 +578,9 @@ export default function MassEditor({
   }
 
   async function handleDeleteSavedSection(saved: SavedSection) {
+    if (typeof window !== "undefined" && !window.confirm(`Xóa mẫu "${saved.title}"? Hành động này không thể hoàn tác.`)) {
+      return;
+    }
     const result = await deleteSavedSection(saved.id);
     if (result.status === "deleted") {
       setSavedSections((prev) => prev.filter((item) => item.id !== saved.id));
@@ -904,15 +907,15 @@ export default function MassEditor({
   }, [selectedSection, mass.sections, readOnly, updateSection]);
 
   return (
-    <main className="min-h-screen bg-[#f7f7f4] text-[#292331]">
+    <main className="min-h-screen bg-background text-foreground">
       {/* Thanh Header */}
-      <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#eae5ed]/90 bg-[#fbfbf9]/95 px-4 backdrop-blur-xl sm:px-6">
+      <header className="sticky top-0 z-20 flex min-h-16 flex-wrap items-center justify-between gap-2 border-b border-border/80 bg-card/90 px-3 py-2 backdrop-blur-xl sm:gap-3 sm:px-6 sm:py-0">
         <div className="flex min-w-0 items-center gap-3 lg:gap-6">
           <Link href="/" className="flex shrink-0 items-center gap-2.5" title="Về trang chủ">
             <span className="grid size-9 place-items-center rounded-lg bg-violet-700 text-white shadow-md shadow-violet-200/70">
               <Presentation className="size-[18px]" />
             </span>
-            <span className="text-lg font-extrabold tracking-[-0.04em] text-violet-950">pptmass</span>
+            <span className="hidden text-lg font-extrabold tracking-[-0.04em] text-violet-950 sm:inline">pptmass</span>
           </Link>
 
           <nav aria-label="Điều hướng chính" className="hidden items-center gap-1 lg:flex">
@@ -951,7 +954,7 @@ export default function MassEditor({
             type="button"
             disabled={totalSlides === 0}
             onClick={openPresentationModal}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-3.5 text-xs font-bold text-white shadow-sm shadow-violet-200 transition hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px]"
+            className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl bg-violet-600 px-3 text-xs font-bold text-white shadow-sm shadow-violet-200 hover:bg-violet-700 disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:px-3.5 sm:text-[13px]"
             title="Trình chiếu toàn màn hình hoặc chiếu ra máy chiếu (2 màn hình)"
           >
             <Play className="size-3.5 fill-current" /> Trình chiếu
@@ -965,7 +968,7 @@ export default function MassEditor({
                 ? `Lưu bài và ${pendingImageCount} ảnh mới`
                 : "Lưu bài trình chiếu"
             }
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/40 disabled:cursor-not-allowed disabled:opacity-60 sm:text-[13px]"
+            className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-violet-300 hover:bg-violet-50/40 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:text-[13px]"
           >
             {isSavingSlide ? (
               <Loader2 className="size-4 animate-spin text-violet-600" />
@@ -991,10 +994,12 @@ export default function MassEditor({
             type="button"
             disabled={isExporting}
             onClick={handleExportPptx}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-bold text-white shadow-sm transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 sm:text-[13px]"
+            title="Xuất tệp PowerPoint (.pptx)"
+            aria-label="Xuất tệp PowerPoint"
+            className="ui-touch ui-interactive inline-flex h-11 items-center gap-1.5 rounded-xl bg-slate-900 px-3 text-xs font-bold text-white shadow-sm hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 sm:h-9 sm:text-[13px] lg:px-3.5"
           >
             {isExporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
-            {isExporting ? "Đang xuất..." : "Xuất PowerPoint"}
+            <span className="hidden lg:inline">{isExporting ? "Đang xuất..." : "Xuất PowerPoint"}</span>
           </button>
           {userMenu}
         </div>
@@ -1004,7 +1009,7 @@ export default function MassEditor({
         <div
           role={notice.type === "error" ? "alert" : "status"}
           className={cn(
-            "animate-in fade-in slide-in-from-bottom-2 duration-150 fixed right-4 bottom-4 z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg",
+            "animate-in fade-in slide-in-from-bottom-2 duration-150 fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 flex max-w-sm items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-lg sm:right-4 sm:inset-x-auto",
             notice.type === "error"
               ? "border-rose-200 bg-rose-50 text-rose-900"
               : "border-emerald-200 bg-emerald-50 text-emerald-900",
@@ -1031,9 +1036,9 @@ export default function MassEditor({
       )}
 
       {/* Thanh thông tin bài trình chiếu */}
-      <section className="border-b border-slate-200 bg-white px-4 py-2.5 sm:px-6">
+      <section className="border-b border-slate-200 bg-white px-3 py-3 sm:px-6 sm:py-2.5">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex min-w-[200px] flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-1 basis-full items-center gap-2 sm:min-w-[200px] sm:basis-auto">
             <span className="hidden shrink-0 text-[11px] font-bold text-slate-400 sm:inline">
               Tên bài trình chiếu:
             </span>
@@ -1119,7 +1124,7 @@ export default function MassEditor({
               </span>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-0.5 py-0.5">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-0.5 py-0.5">
               <DndContext
                 id="mass-sections-dnd"
                 sensors={sensors}
@@ -1193,11 +1198,12 @@ export default function MassEditor({
                   onClick={() => openAddSectionModal(mass.sections.length)}
                   title="Thêm mục mới vào cuối trình tự"
                   aria-label="Thêm mục mới vào cuối trình tự"
-                  className="group flex w-full items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-2 text-slate-500 transition hover:border-violet-400 hover:bg-violet-50/70 hover:text-violet-700"
+                  className="group flex w-full items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50/50 py-2 text-xs font-bold text-slate-600 transition hover:border-violet-400 hover:bg-violet-50/70 hover:text-violet-700 lg:py-2"
                 >
                   <span className="flex size-6 items-center justify-center rounded-full bg-slate-200/80 text-slate-600 transition group-hover:bg-violet-600 group-hover:text-white">
                     <Plus className="size-3.5 stroke-[2.5]" />
                   </span>
+                  Thêm mục mới
                 </button>
               </div>
             )}
@@ -1478,7 +1484,7 @@ export default function MassEditor({
           aria-modal="true"
           aria-label="Chỉnh sửa mẫu đã lưu"
         >
-          <div className="animate-modal-panel flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-[#e8e1ed] bg-[#f7f7f4] shadow-2xl">
+          <div className="animate-modal-panel flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-border bg-background shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
               <div className="flex items-center gap-2.5">
                 <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", SECTION_META[studioModal.draft.kind].color)}>

@@ -64,18 +64,18 @@ async function EditorLoader({
 
 function EditorSkeleton() {
   return (
-    <div className="min-h-screen bg-[#f7f7f4]">
-      <div className="h-16 border-b border-slate-200 bg-white" />
-      <div className="h-24 border-b border-slate-200 bg-white/80" />
+    <div className="min-h-screen bg-background">
+      <div className="skeleton h-16 border-b border-slate-200" />
+      <div className="skeleton h-24 border-b border-slate-200" />
       <div className="grid min-h-[calc(100vh-160px)] grid-cols-1 lg:grid-cols-[270px_minmax(0,1fr)_295px]">
         <div className="border-r border-slate-200 bg-white p-4">
-          <div className="h-64 animate-pulse rounded-xl bg-slate-100" />
+          <div className="skeleton h-64 rounded-xl" />
         </div>
         <div className="p-6">
-          <div className="mx-auto aspect-video max-w-[640px] animate-pulse rounded-2xl bg-white" />
+          <div className="skeleton mx-auto aspect-video max-w-[640px] rounded-2xl" />
         </div>
         <div className="border-l border-slate-200 bg-white p-4">
-          <div className="h-80 animate-pulse rounded-xl bg-slate-100" />
+          <div className="skeleton h-80 rounded-xl" />
         </div>
       </div>
     </div>

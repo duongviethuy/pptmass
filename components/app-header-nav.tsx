@@ -13,11 +13,11 @@ const NAV_ITEMS = [
   { href: "/songs", label: "Thư viện bài hát", icon: Music2, exact: false },
 ] as const;
 
-export function AppHeaderNav() {
+export function AppHeaderNav({ className }: { className?: string }) {
   const pathname = usePathname() ?? "";
 
   return (
-    <nav aria-label="Điều hướng chính" className="hidden items-center gap-1 md:flex">
+    <nav aria-label="Điều hướng chính" className={cn("grid grid-cols-4 items-stretch gap-1 md:flex md:items-center", className?.replace("flex", "") ?? "hidden md:flex")}>
       {NAV_ITEMS.map(({ href, label, icon: Icon, exact }) => {
         const active = exact ? pathname === href : pathname === href || pathname.startsWith(`${href}/`);
         return (
@@ -26,7 +26,7 @@ export function AppHeaderNav() {
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
-              "inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-bold transition lg:text-[13px]",
+              "ui-touch inline-flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1.5 text-[10px] font-bold whitespace-nowrap transition-colors md:h-auto md:min-h-0 md:min-w-0 md:flex-row md:gap-2 md:px-3 md:py-1.5 md:text-xs lg:text-[13px]",
               active
                 ? "bg-violet-100/90 text-violet-800"
                 : "text-slate-600 hover:bg-violet-50/80 hover:text-violet-800",

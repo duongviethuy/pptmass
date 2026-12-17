@@ -27,6 +27,9 @@ import {
   normalizeSlidePadding,
 } from "@/lib/slide-utils";
 import { toTitleCaseVi } from "@/lib/utils";
+import { normalizeSongLyrics } from "@/lib/text-normalizer";
+
+export { normalizeSongLyrics } from "@/lib/text-normalizer";
 
 const VALID_ASPECT_RATIOS = new Set<SlideAspectRatio>(["16:9", "4:3"]);
 const VALID_THEME_IDS = new Set<MassThemeId>(["pure-white", "warm-light", "lenten-violet", "feast-red", "custom"]);
@@ -470,15 +473,6 @@ export function hydrateExportPptxPayload(payload: ExportPptxRequestPayload): { m
 
   const hydratedSongs = Array.isArray(payload.songs) ? payload.songs : [];
   return { mass: hydratedMass, songs: hydratedSongs };
-}
-
-/**
- * Chuẩn hóa lời của từng phần bài hát (Phiên khúc / Điệp khúc / Coda):
- * - Xóa toàn bộ ký tự xuống dòng (\r, \n) để mỗi câu/phần hát là 1 dòng xuyên suốt.
- * - Gộp mọi khoảng trắng dư (nhiều space, tab, NBSP) thành đúng 1 dấu cách và xóa khoảng trắng đầu cuối.
- */
-export function normalizeSongLyrics(value: string): string {
-  return value.replace(/[\r\n\t\u00a0\s]+/g, " ").trim();
 }
 
 /** Chuẩn hóa dữ liệu bài hát trước khi gửi lên Server Action `createSong` / `updateSong`. */

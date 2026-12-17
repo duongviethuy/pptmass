@@ -9,6 +9,18 @@
   --font-sans: var(--font-be-vietnam), ui-sans-serif, system-ui, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --font-heading: var(--font-be-vietnam), ui-sans-serif, system-ui, sans-serif;
+  /* Bảng trung tính ấm thay cho slate lạnh để toàn ứng dụng đồng nhất tông nền */
+  --color-slate-50: #f8f7f4;
+  --color-slate-100: #f1efea;
+  --color-slate-200: #e6e2e3;
+  --color-slate-300: #d1cac6;
+  --color-slate-400: #9b9299;
+  --color-slate-500: #756c7c;
+  --color-slate-600: #5c5364;
+  --color-slate-700: #474050;
+  --color-slate-800: #322d3a;
+  --color-slate-900: #221e2a;
+  --color-slate-950: #15121b;
   --color-violet-50: var(--accent-50);
   --color-violet-100: var(--accent-100);
   --color-violet-200: var(--accent-200);
@@ -81,59 +93,62 @@
   --accent-800: #5b21b6;
   --accent-900: #4c1d95;
   --accent-950: #2b1648;
-  --background: #f7f7f4;
-  --foreground: #292331;
+  --background: #f6f5f1;
+  --foreground: #241f2b;
   --card: #ffffff;
-  --card-foreground: #292331;
+  --card-foreground: #241f2b;
   --popover: #ffffff;
-  --popover-foreground: #292331;
+  --popover-foreground: #241f2b;
   --primary: var(--accent-700);
   --primary-foreground: #ffffff;
   --secondary: var(--accent-50);
   --secondary-foreground: var(--accent-950);
-  --muted: #f5f2f6;
-  --muted-foreground: #7f7586;
+  --muted: #f1efea;
+  --muted-foreground: #6f6676;
   --accent: var(--accent-100);
   --accent-foreground: var(--accent-800);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: #e9e4ec;
-  --input: #e5dfea;
+  --border: #e7e3e8;
+  --input: #ded9e3;
   --ring: var(--accent-400);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --radius: 0.875rem;
+  --radius: 0.75rem;
   --sidebar: #ffffff;
-  --sidebar-foreground: #292331;
+  --sidebar-foreground: #241f2b;
   --sidebar-primary: var(--accent-700);
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: var(--accent-100);
   --sidebar-accent-foreground: var(--accent-800);
-  --sidebar-border: #e9e4ec;
+  --sidebar-border: #e7e3e8;
   --sidebar-ring: var(--accent-400);
+  --overlay: rgb(22 17 30 / 0.5);
+  --skeleton-base: #eae7e2;
+  --skeleton-shine: rgb(255 255 255 / 0.7);
   --scrollbar-size: 7px;
   --scrollbar-track: transparent;
-  --scrollbar-thumb: rgb(148 163 184 / 0.42);
+  --scrollbar-thumb: rgb(116 108 124 / 0.38);
   --scrollbar-thumb-hover: color-mix(in oklab, var(--accent-600) 52%, transparent);
   --scrollbar-thumb-active: color-mix(in oklab, var(--accent-700) 78%, transparent);
 }
 
 .dark {
-  --background: oklch(0.145 0 0);
+  --background: oklch(0.16 0.012 300);
   --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
+  --card: oklch(0.21 0.012 300);
   --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
+  --popover: oklch(0.21 0.012 300);
   --popover-foreground: oklch(0.985 0 0);
   --primary: oklch(0.922 0 0);
   --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
+  --secondary: oklch(0.28 0.012 300);
   --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
+  --muted: oklch(0.27 0.01 300);
+  --muted-foreground: oklch(0.72 0.01 300);
+  --accent: oklch(0.28 0.012 300);
   --accent-foreground: oklch(0.985 0 0);
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
@@ -144,14 +159,17 @@
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
+  --sidebar: oklch(0.21 0.012 300);
   --sidebar-foreground: oklch(0.985 0 0);
   --sidebar-primary: oklch(0.488 0.243 264.376);
   --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent: oklch(0.28 0.012 300);
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --overlay: rgb(4 3 8 / 0.65);
+  --skeleton-base: oklch(0.27 0.01 300);
+  --skeleton-shine: rgb(255 255 255 / 0.06);
   --scrollbar-thumb: rgb(255 255 255 / 0.22);
   --scrollbar-thumb-hover: color-mix(in oklab, var(--accent-400) 58%, transparent);
   --scrollbar-thumb-active: color-mix(in oklab, var(--accent-500) 85%, transparent);
@@ -164,10 +182,28 @@
   body {
     @apply bg-background text-foreground;
     text-rendering: optimizeLegibility;
+    overflow-x: hidden;
   }
   html {
     @apply font-sans;
-    background: #f7f7f4;
+    background: var(--background);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--accent-500) 26%, transparent);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 
   /* Thanh cuộn mảnh tùy chỉnh cho toàn dự án (Chrome, Edge, Safari) */
@@ -215,6 +251,58 @@
 }
 
 @layer utilities {
+  .ui-page-shell {
+    width: 100%;
+    max-width: 80rem;
+    margin-inline: auto;
+    padding: 1.5rem 1rem 3rem;
+  }
+
+  .ui-page-shell-wide {
+    width: 100%;
+    max-width: 90rem;
+    margin-inline: auto;
+    padding: 1.5rem 1rem 3rem;
+  }
+
+  .ui-touch {
+    min-height: 2.75rem;
+    min-width: 2.75rem;
+  }
+
+  .ui-interactive {
+    transition-property: color, background-color, border-color, box-shadow, transform, opacity;
+    transition-duration: 150ms;
+    transition-timing-function: ease-out;
+  }
+
+  .ui-interactive:active {
+    transform: translateY(1px) scale(0.99);
+  }
+
+  .ui-card {
+    border: 1px solid color-mix(in oklab, var(--border) 88%, transparent);
+    border-radius: 1.25rem;
+    background: var(--card);
+    box-shadow: 0 14px 32px -28px rgb(42 24 68 / 0.42);
+  }
+
+  @media (min-width: 640px) {
+    .ui-page-shell,
+    .ui-page-shell-wide {
+      padding-inline: 1.5rem;
+      padding-top: 2rem;
+    }
+  }
+
+  @media (min-width: 1024px) {
+    .ui-page-shell,
+    .ui-page-shell-wide {
+      padding-inline: 2rem;
+      padding-top: 2.5rem;
+    }
+  }
+
   .scrollbar-dark {
     --scrollbar-thumb: rgb(255 255 255 / 0.22);
     --scrollbar-thumb-hover: rgb(167 139 250 / 0.58);
@@ -238,6 +326,32 @@
   .animate-modal-panel {
     animation: modal-panel-in 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
     will-change: transform, opacity;
+  }
+
+  /* Khung chờ: quét sáng thay vì nhấp nháy để đồng nhất toàn ứng dụng */
+  .skeleton {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+    background: linear-gradient(90deg, transparent, var(--skeleton-shine), transparent);
+    animation: skeleton-sweep 1.6s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  .skeleton-static {
+    background: var(--skeleton-base);
+  }
+}
+
+@keyframes skeleton-sweep {
+  to {
+    transform: translateX(100%);
   }
 }
 

@@ -13,7 +13,7 @@ export const metadata: Metadata = {
 
 export default function SlidesPage() {
   return (
-    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
+    <div className="min-h-screen bg-background text-foreground">
       <AppHeader />
       <Suspense fallback={<SlidesSkeleton />}>
         <SlidesLoader />
@@ -42,12 +42,12 @@ async function SlidesLoader() {
 
 function SlidesSkeleton() {
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-      <div className="mb-6 h-16 w-72 animate-pulse rounded-2xl bg-white" />
-      <div className="mb-6 h-16 animate-pulse rounded-2xl bg-white" />
+    <div className="ui-page-shell">
+      <div className="skeleton mb-6 h-16 w-72 rounded-2xl" />
+      <div className="skeleton mb-6 h-16 rounded-2xl" />
       <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
         {[0, 1, 2].map((idx) => (
-          <div key={idx} className="h-64 animate-pulse rounded-2xl bg-white" />
+          <div key={idx} className="skeleton h-64 rounded-2xl" />
         ))}
       </div>
     </div>

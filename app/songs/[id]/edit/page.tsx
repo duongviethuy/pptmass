@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 
 export default function EditSongPage({ params }: { params: Promise<{ id: string }> }) {
   return (
-    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
+    <div className="min-h-screen bg-background text-foreground">
       <AppHeader />
       <main>
         <Suspense fallback={<EditSongSkeleton />}>

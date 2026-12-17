@@ -26,8 +26,10 @@ import { useEffect, useMemo, useState, useTransition } from "react";
 
 import { createSong, updateSong } from "@/app/songs/actions";
 import { SongPdfUploader, formatPdfBytes } from "@/components/song-pdf-uploader";
+import { SongPptxImporter } from "@/components/song-pptx-import";
 import { getFileNameFromUrl } from "@/lib/format";
 import { normalizeSongLyrics, normalizeSongPayload } from "@/lib/payload-normalizer";
+import type { ParsedSongFromPptx } from "@/lib/pptx-song-parser";
 import type { Song, SongPart, SongPartKind } from "@/lib/pptmass-types";
 import {
   SONG_CATEGORIES,
@@ -101,7 +103,7 @@ export default function SongForm({
 
   const [parts, setParts] = useState<SongPart[]>(() =>
     initialSong && initialSong.parts.length > 0
-      ? initialSong.parts.map((part) => ({ ...part }))
+      ? initialSong.parts.map((part) => ({ ...part, lyrics: normalizeSongLyrics(part.lyrics) }))
       : INITIAL_PARTS.map((part) => ({ ...part })),
   );
   const [rightPanelTab, setRightPanelTab] = useState<"pdf" | "summary">(() =>
@@ -217,7 +219,13 @@ export default function SongForm({
   function updatePart(id: string, patch: Partial<SongPart>) {
     setFeedback(null);
     setErrors((current) => ({ ...current, parts: undefined }));
-    setParts((current) => current.map((part) => (part.id === id ? { ...part, ...patch } : part)));
+    setParts((current) =>
+      current.map((part) =>
+        part.id === id
+          ? { ...part, ...patch, ...(typeof patch.lyrics === "string" ? { lyrics: normalizeSongLyrics(patch.lyrics) } : {}) }
+          : part,
+      ),
+    );
   }
 
   function changePartKind(part: SongPart, nextKind: SongPartKind) {
@@ -265,6 +273,25 @@ export default function SongForm({
     ]);
     setErrors({});
     setFeedback(null);
+  }
+
+  /** Đưa kết quả đọc PPTX vào các trường bài hát mà không tự lưu xuống database. */
+  function applyPptxImport(parsed: ParsedSongFromPptx, fileName: string) {
+    setFeedback(null);
+    setErrors({});
+    const fallbackTitle = fileName.replace(/\.pptx$/i, "").replace(/[_-]+/g, " ").trim();
+    setTitle((current) => (current.trim() ? current : (parsed.title ?? fallbackTitle)));
+    if (parsed.author) {
+      setAuthor((current) => (current.trim() ? current : (parsed.author ?? "")));
+    }
+    setParts(
+      parsed.parts.map((part) => ({
+        id: `part-${generateUuid()}`,
+        kind: part.kind,
+        label: part.label || SONG_PART_KIND_META[part.kind].label,
+        lyrics: normalizeSongLyrics(part.lyrics),
+      })),
+    );
   }
 
   function handleSave() {
@@ -377,7 +404,7 @@ export default function SongForm({
           setTitle(result.song.title);
           setAuthor(result.song.author ?? "");
           setNotes(result.song.notes ?? "");
-          setParts(result.song.parts.map((p) => ({ ...p })));
+          setParts(result.song.parts.map((p) => ({ ...p, lyrics: normalizeSongLyrics(p.lyrics) })));
           setExistingPdfUrl(result.song.pdfUrl ?? null);
           setRemoveExistingPdf(false);
           setSelectedPdfFile(null);
@@ -690,6 +717,13 @@ export default function SongForm({
               />
             </div>
           </section>
+
+          {/* Khối 1.5: Nhập nhanh từ tệp PowerPoint */}
+          <SongPptxImporter
+            disabled={isPending}
+            hasExistingLyrics={parts.some((part) => part.lyrics.trim().length > 0)}
+            onApply={applyPptxImport}
+          />
 
           {/* Khối 2: Nội dung lời bài hát */}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">

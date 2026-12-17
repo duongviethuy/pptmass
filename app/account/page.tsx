@@ -17,7 +17,7 @@ export default function AccountPage({
   searchParams: Promise<{ tab?: string }>;
 }) {
   return (
-    <div className="min-h-screen bg-[#f7f7f4] text-[#292331]">
+    <div className="min-h-screen bg-background text-foreground">
       <AppHeader />
       <main>
         <Suspense fallback={<AccountSkeleton />}>
@@ -58,11 +58,11 @@ async function AccountLoader({
 
 function AccountSkeleton() {
   return (
-    <div className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
-      <div className="mb-6 h-16 w-72 animate-pulse rounded-2xl bg-white" />
+    <div className="ui-page-shell">
+      <div className="skeleton mb-6 h-16 w-72 rounded-2xl" />
       <div className="grid gap-6 lg:grid-cols-[265px_minmax(0,1fr)]">
-        <div className="h-64 animate-pulse rounded-2xl bg-white" />
-        <div className="h-96 animate-pulse rounded-2xl bg-white" />
+        <div className="skeleton h-64 rounded-2xl" />
+        <div className="skeleton h-96 rounded-2xl" />
       </div>
     </div>
   );

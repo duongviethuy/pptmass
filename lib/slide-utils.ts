@@ -15,6 +15,7 @@ import type {
   SongPart,
   TextStyle,
 } from "@/lib/pptmass-types";
+import { normalizeSongLyrics } from "@/lib/text-normalizer";
 
 export const PPTX_FONT_FACE = "Arial";
 export const SLIDE_FONT_FAMILY = "Arial, Helvetica, sans-serif";
@@ -793,10 +794,12 @@ export function createEditableSlidesFromSongPart(
   idPrefix = "slide",
   firstSlideHasHeading?: boolean,
 ): EditableSlideItem[] {
-  const trimmedLyrics = part.lyrics.trim();
+  const trimmedLyrics = normalizeSongLyrics(part.lyrics);
   const manualPrefixMatch = trimmedLyrics.match(LEADING_PART_PREFIX_RE);
   const partPrefix = manualPrefixMatch ? manualPrefixMatch[1].trim() : formatSongPartPrefix(part, song.parts);
-  const effectiveLyrics = manualPrefixMatch ? trimmedLyrics.slice(manualPrefixMatch[0].length) : part.lyrics;
+  const effectiveLyrics = manualPrefixMatch
+    ? trimmedLyrics.slice(manualPrefixMatch[0].length)
+    : normalizeSongLyrics(part.lyrics);
 
   const firstHeading = firstSlideHasHeading ?? Boolean(style.showTitleOnEverySlide);
   const nextHeading = Boolean(style.showTitleOnEverySlide);

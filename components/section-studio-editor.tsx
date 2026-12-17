@@ -48,6 +48,7 @@ import { SlideScaledFrame, SortableSlideThumbnail } from "@/components/editor/sl
 import { SlideInspectorPanel } from "@/components/editor/slide-inspector-panel";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
 import { demoPrayers, songLibrary as demoSongs } from "@/lib/demo-data";
+import { normalizeSongLyrics } from "@/lib/text-normalizer";
 import { registerPendingImageFile, validateLocalImageFile } from "@/lib/pending-images";
 import type {
   CustomSlideTheme,
@@ -795,11 +796,13 @@ function SectionStudioEditorInner({
     const el = bodyEditableRef.current;
     if (!el) return;
     const { text, start } = readEditableBodyState(el);
+    const nextBody = section.kind === "song" ? normalizeSongLyrics(text) : text;
+    const cursorOffset = section.kind === "song" ? normalizeSongLyrics(text.slice(0, start)).length : start;
     runBodyEditOp({
       kind: "replaceBody",
       slideIndex: safeSlideIdx,
-      nextBody: text,
-      cursorOffset: start,
+      nextBody,
+      cursorOffset,
     });
   }
 
@@ -809,12 +812,15 @@ function SectionStudioEditorInner({
     if (!el) return;
     const pasted = event.clipboardData.getData("text/plain").replace(/\r\n/g, "\n");
     const { text, start, end } = readEditableBodyState(el);
-    const nextBody = text.slice(0, start) + pasted + text.slice(end);
+    const rawNextBody = text.slice(0, start) + pasted + text.slice(end);
+    const nextBody = section.kind === "song" ? normalizeSongLyrics(rawNextBody) : rawNextBody;
+    const cursorOffset =
+      section.kind === "song" ? normalizeSongLyrics(rawNextBody.slice(0, start + pasted.length)).length : start + pasted.length;
     runBodyEditOp({
       kind: "replaceBody",
       slideIndex: safeSlideIdx,
       nextBody,
-      cursorOffset: start + pasted.length,
+      cursorOffset,
     });
   }
 
@@ -1500,7 +1506,7 @@ function SectionStudioEditorInner({
     const songSlides: EditableSlideItem[] = [];
 
     song.parts.forEach((part, partIdx) => {
-      const trimmedLyrics = part.lyrics.trim();
+      const trimmedLyrics = normalizeSongLyrics(part.lyrics);
       if (!trimmedLyrics) return;
       const hasLeadingPrefix = /^((?:ĐK|DK|Coda|Kết)\s*\d*\s*[:.]|\d+\s*[:.)])/i.test(trimmedLyrics);
       const partPrefix = formatSongPartPrefix(part, song.parts);
