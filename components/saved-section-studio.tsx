@@ -540,7 +540,7 @@ export default function SavedSectionStudio({
             }}
           >
             <div
-              className="animate-modal-panel flex max-h-[96vh] w-full max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl"
+              className="animate-modal-panel flex h-[92vh] w-full max-w-[1440px] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 shadow-2xl"
               onClick={(event) => event.stopPropagation()}
             >
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
@@ -563,8 +563,8 @@ export default function SavedSectionStudio({
                 </button>
               </div>
 
-              <section className="min-h-0 min-w-0 flex-1 space-y-4 overflow-y-auto p-3 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+              <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-4 py-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
               {activeSavedId ? (
                 <>
@@ -640,7 +640,7 @@ export default function SavedSectionStudio({
           {feedback && (
             <div
               className={cn(
-                "flex items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs font-semibold",
+                "mx-4 mt-2.5 flex shrink-0 items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold",
                 feedback.type === "success"
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                   : feedback.type === "warn"
@@ -653,8 +653,11 @@ export default function SavedSectionStudio({
             </div>
           )}
 
+          <div className="min-h-0 flex-1 overflow-hidden">
           <SectionStudioEditor
             key={activeSavedId ?? draftSection.id}
+            workspaceMode
+            focusMode
             section={draftSection}
             savedSectionTitle={activeSavedId ? savedTitle : undefined}
             onSavedSectionTitleChange={activeSavedId ? setSavedTitle : undefined}
@@ -669,6 +672,7 @@ export default function SavedSectionStudio({
             onChange={setDraftSection}
             onThemeIdChange={setThemeId}
           />
+          </div>
         </section>
             </div>
           </div>

@@ -3,10 +3,22 @@
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { BookmarkCheck, BookmarkPlus, Copy, GripVertical, Loader2, Plus, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
-import { IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
+import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
 import type { MassSection } from "@/lib/pptmass-types";
 import { cn } from "@/lib/utils";
+
+function resolveSectionTabTitle(section: MassSection): string {
+  if (section.kind === "image" && (section.imageCategory ?? "cover") === "cover") {
+    const trimmed = section.title.trim();
+    if (!trimmed || DEFAULT_IMAGE_TITLES.has(trimmed)) {
+      return "ẢNH BÌA LỄ";
+    }
+  }
+  return section.title;
+}
 
 export function SortableSectionRow({
   section,
@@ -41,8 +53,68 @@ export function SortableSectionRow({
     id: section.id,
     disabled: readOnly,
   });
+  const rowRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const unmountTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const [actionsAnchor, setActionsAnchor] = useState<{ left: number; top: number } | null>(null);
+  const [isActionsVisible, setIsActionsVisible] = useState(false);
   const meta = SECTION_META[section.kind];
   const Icon = meta.icon;
+  const displayTitle = resolveSectionTabTitle(section);
+
+  const clearTimers = () => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current);
+      unmountTimerRef.current = null;
+    }
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  };
+
+  const closeActionsImmediately = () => {
+    clearTimers();
+    setIsActionsVisible(false);
+    setActionsAnchor(null);
+  };
+
+  const openActions = () => {
+    if (readOnly || isDragging || anyDragging) return;
+    clearTimers();
+    const rect = rowRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setActionsAnchor({ left: rect.right + 6, top: rect.top + rect.height / 2 });
+    rafRef.current = window.requestAnimationFrame(() => {
+      setIsActionsVisible(true);
+      rafRef.current = null;
+    });
+  };
+
+  const scheduleCloseActions = () => {
+    clearTimers();
+    closeTimerRef.current = window.setTimeout(() => {
+      setIsActionsVisible(false);
+      closeTimerRef.current = null;
+      unmountTimerRef.current = window.setTimeout(() => {
+        setActionsAnchor(null);
+        unmountTimerRef.current = null;
+      }, 150);
+    }, 80);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearTimers();
+    };
+  }, []);
+
+  const showFloatingActions = !readOnly && !isDragging && !anyDragging && Boolean(actionsAnchor);
 
   return (
     <div
@@ -54,6 +126,9 @@ export function SortableSectionRow({
       className="group relative will-change-transform"
     >
       <div
+        ref={rowRef}
+        onMouseEnter={openActions}
+        onMouseLeave={scheduleCloseActions}
         className={cn(
           "flex w-full items-center gap-1.5 rounded-xl border px-2 py-2 transition-all duration-200 ease-out",
           isDragging
@@ -74,73 +149,106 @@ export function SortableSectionRow({
           </span>
         )}
 
-        <button type="button" onClick={onSelect} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+        <button type="button" onClick={onSelect} onFocus={openActions} className="flex min-w-0 flex-1 items-center gap-2 text-left">
           <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105", meta.color)}>
             <Icon className="size-3.5" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-bold text-slate-800">{section.title}</span>
+            <span className="block truncate text-xs font-bold text-slate-800">{displayTitle}</span>
             <span className="block truncate text-[11px] text-slate-400">
               {section.kind === "image" ? IMAGE_CATEGORY_LABELS[section.imageCategory ?? "cover"] : meta.label} · {slideCount} slide
             </span>
           </span>
         </button>
 
-        {!readOnly && (
-          <div
-            className={cn(
-              "flex shrink-0 items-center gap-0.5 overflow-hidden transition-all duration-200 ease-out",
-              isSaving
-                ? "max-w-28 opacity-100"
-                : "max-w-0 opacity-0 group-hover:max-w-28 group-hover:opacity-100 focus-within:max-w-28 focus-within:opacity-100",
-            )}
-          >
-            <button
-              type="button"
-              onClick={onDuplicate}
-              className="rounded-md p-1 text-slate-400 transition-colors hover:bg-violet-100/70 hover:text-violet-700"
-              aria-label={`Nhân đôi ${section.title}`}
-              title="Nhân đôi mục này"
-            >
-              <Copy className="size-3.5" />
-            </button>
-
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={onSave}
-              className={cn(
-                "rounded-md p-1 transition-colors disabled:opacity-50",
-                isSaved
-                  ? "text-emerald-600 hover:bg-emerald-50"
-                  : "text-slate-400 hover:bg-sky-50 hover:text-sky-700",
-              )}
-              aria-label={`Lưu mẫu ${section.title}`}
-              title={isSaved ? "Cập nhật mẫu đã lưu" : "Lưu làm mẫu dùng lại"}
-            >
-              {isSaving ? (
-                <Loader2 className="size-3.5 animate-spin" />
-              ) : isSaved ? (
-                <BookmarkCheck className="size-3.5" />
-              ) : (
-                <BookmarkPlus className="size-3.5" />
-              )}
-            </button>
-
-            {canDelete && (
-              <button
-                type="button"
-                onClick={onDelete}
-                className="rounded-md p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600"
-                aria-label={`Xóa ${section.title}`}
-                title="Xóa mục này"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            )}
-          </div>
+        {!readOnly && isSaving && (
+          <span className="shrink-0 p-1 text-sky-600" aria-label="Đang lưu mẫu">
+            <Loader2 className="size-3.5 animate-spin" />
+          </span>
         )}
       </div>
+
+      {showFloatingActions &&
+        actionsAnchor &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            onMouseEnter={() => {
+              clearTimers();
+              setIsActionsVisible(true);
+            }}
+            onMouseLeave={scheduleCloseActions}
+            style={{
+              left: actionsAnchor.left,
+              top: actionsAnchor.top,
+              transform: "translateY(-50%)",
+            }}
+            className="fixed z-50"
+          >
+            {/* Cầu nối hover vô hình nối liền từ mép phải tab sang cụm nút */}
+            <span aria-hidden className="absolute inset-y-0 -left-2.5 w-2.5" />
+            <div
+              className={cn(
+                "flex items-center gap-0.5 rounded-xl border border-slate-200/90 bg-white p-1 shadow-lg shadow-slate-900/10 transition-[opacity,transform] duration-150 ease-out",
+                isActionsVisible ? "translate-x-0 scale-100 opacity-100" : "-translate-x-1.5 scale-95 opacity-0",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  closeActionsImmediately();
+                  onDuplicate();
+                }}
+                className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-violet-50 hover:text-violet-700"
+                aria-label={`Nhân đôi ${displayTitle}`}
+                title="Nhân đôi mục này"
+              >
+                <Copy className="size-3.5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => {
+                  closeActionsImmediately();
+                  onSave();
+                }}
+                className={cn(
+                  "rounded-lg p-1.5 transition-colors disabled:opacity-50",
+                  isSaved
+                    ? "text-emerald-600 hover:bg-emerald-50"
+                    : "text-slate-500 hover:bg-sky-50 hover:text-sky-700",
+                )}
+                aria-label={`Lưu mẫu ${displayTitle}`}
+                title={isSaved ? "Cập nhật mẫu đã lưu" : "Lưu làm mẫu dùng lại"}
+              >
+                {isSaving ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : isSaved ? (
+                  <BookmarkCheck className="size-3.5" />
+                ) : (
+                  <BookmarkPlus className="size-3.5" />
+                )}
+              </button>
+
+              {canDelete && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeActionsImmediately();
+                    onDelete();
+                  }}
+                  className="rounded-lg p-1.5 text-slate-500 transition-colors hover:bg-rose-50 hover:text-rose-600"
+                  aria-label={`Xóa ${displayTitle}`}
+                  title="Xóa mục này"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* Khe chèn slide mới mở ra mượt mà ngay phía dưới khi hover */}
       {!readOnly && !isDragging && !anyDragging && onInsertAfter && (
@@ -179,7 +287,7 @@ export function SectionRowOverlay({ section, slideCount }: { section: MassSectio
         <Icon className="size-3.5" />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-xs font-bold text-slate-900">{section.title}</span>
+        <span className="block truncate text-xs font-bold text-slate-900">{resolveSectionTabTitle(section)}</span>
         <span className="block text-[11px] text-slate-400">
           {section.kind === "image" ? IMAGE_CATEGORY_LABELS[section.imageCategory ?? "cover"] : meta.label} · {slideCount} slide
         </span>

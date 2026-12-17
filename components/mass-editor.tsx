@@ -22,7 +22,6 @@ import {
   LayoutList,
   Loader2,
   Monitor,
-  MoreHorizontal,
   PanelLeft,
   PanelLeftOpen,
   PanelRight,
@@ -38,6 +37,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { saveMassSlide } from "@/app/editor/actions";
 import { deleteSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
@@ -167,7 +167,6 @@ export default function MassEditor({
   const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
   const [hideInspector, setHideInspector] = useState(false);
   const focusMode = true;
-  const [focusActionsOpen, setFocusActionsOpen] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [historyAvailability, setHistoryAvailability] = useState({ canUndo: false, canRedo: false });
   const skipNextHistoryRef = useRef(false);
@@ -522,7 +521,7 @@ export default function MassEditor({
     const id = `${kind}-${generateUuid()}`;
     const section: MassSection =
       kind === "image"
-        ? { id, kind, title: "Ảnh toàn màn", imageCategory: "cover", imageFit: "cover" }
+        ? { id, kind, title: "ẢNH BÌA LỄ", imageCategory: "cover", imageFit: "cover" }
         : {
             id,
             kind: "text",
@@ -967,7 +966,12 @@ export default function MassEditor({
             return {
               ...sec,
               imageCategory,
-              title: shouldUpdateTitle ? IMAGE_CATEGORY_LABELS[imageCategory] : sec.title,
+              title:
+                imageCategory === "cover"
+                  ? "ẢNH BÌA LỄ"
+                  : shouldUpdateTitle
+                    ? IMAGE_CATEGORY_LABELS[imageCategory]
+                    : sec.title,
             };
           })
         }
@@ -1003,10 +1007,10 @@ export default function MassEditor({
       {/* Thanh Header */}
       <header className={cn("sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-xl", focusMode && "focus-topbar-in")}>
         {focusMode ? (
-          <div className="mx-auto flex h-16 max-w-[1680px] items-center gap-3 px-3 sm:px-5 lg:px-7">
+          <div className="mx-auto flex h-16 max-w-[1680px] items-center gap-2 overflow-x-auto scrollbar-none px-3 sm:gap-2.5 sm:px-5 lg:px-7">
             <NavbarBrand />
-            <span className="hidden h-8 w-px bg-slate-200 sm:block" aria-hidden />
-            <div className="min-w-0 flex-1">
+            <span className="hidden h-8 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
+            <div className="min-w-[140px] flex-1">
               <input
                 value={mass.title}
                 disabled={readOnly}
@@ -1015,46 +1019,35 @@ export default function MassEditor({
                 aria-label="Tên bài trình chiếu"
                 className="w-full min-w-0 truncate bg-transparent text-sm font-bold text-slate-900 outline-none placeholder:text-slate-400 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-violet-300"
               />
-              <p className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                <span className={cn("size-1.5 rounded-full", isSavingSlide ? "animate-pulse bg-amber-500" : hasUnsavedChanges ? "bg-amber-500" : persistedSlideId ? "bg-emerald-500" : "bg-slate-300")} />
+              <p className="flex items-center gap-1.5 text-[11px] whitespace-nowrap text-slate-500">
+                <span className={cn("size-1.5 shrink-0 rounded-full", isSavingSlide ? "animate-pulse bg-amber-500" : hasUnsavedChanges ? "bg-amber-500" : persistedSlideId ? "bg-emerald-500" : "bg-slate-300")} />
                 {savingSlideStage === "uploading" ? "Đang tải ảnh..." : savingSlideStage === "saving" ? "Đang lưu..." : hasUnsavedChanges ? "Có thay đổi chưa lưu" : persistedSlideId ? "Đã lưu" : "Chưa lưu"}
               </p>
             </div>
-            <div className="hidden items-center gap-2 xl:flex">
-              <label className="flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600" title="Ngày trình chiếu">
-                <CalendarDays className="size-3.5 text-violet-600" />
-                <input ref={dateInputRef} type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} aria-label="Ngày trình chiếu" className="w-[112px] bg-transparent outline-none" />
+            <div className="flex shrink-0 items-center gap-1.5">
+              <label className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600 transition hover:border-violet-300" title="Ngày trình chiếu">
+                <CalendarDays className="size-3.5 shrink-0 text-violet-600" />
+                <input ref={dateInputRef} type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} aria-label="Ngày trình chiếu" className="w-[108px] bg-transparent outline-none" />
               </label>
-              <Link href="/account?tab=presentation" title="Tỉ lệ slide và lề trong cài đặt trình chiếu" className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold text-slate-600 transition hover:border-violet-300 hover:text-violet-700">
-                <Monitor className="size-3.5 text-violet-600" /> {mass.aspectRatio}
+              <Link href="/account?tab=presentation" title="Tỷ lệ & lề slide trong cài đặt trình chiếu" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold whitespace-nowrap text-slate-600 transition hover:border-violet-300 hover:text-violet-700">
+                <Monitor className="size-3.5 shrink-0 text-violet-600" /> {mass.aspectRatio}
               </Link>
             </div>
-            <div className="hidden items-center gap-1 sm:flex">
+            <div className="flex shrink-0 items-center gap-1">
               <button type="button" disabled={!historyAvailability.canUndo} onClick={undoMassChange} title="Hoàn tác" aria-label="Hoàn tác" className="focus-toolbar-button"><Undo2 className="size-4" /></button>
               <button type="button" disabled={!historyAvailability.canRedo} onClick={redoMassChange} title="Làm lại" aria-label="Làm lại" className="focus-toolbar-button"><Redo2 className="size-4" /></button>
             </div>
-            <button type="button" onClick={openPresentationModal} disabled={totalDeckItems === 0} className="hidden h-9 items-center gap-1.5 rounded-lg bg-violet-700 px-3 text-xs font-bold text-white transition hover:bg-violet-800 disabled:opacity-50 md:inline-flex"><Play className="size-3.5 fill-current" /> Trình chiếu</button>
-            <button type="button" disabled={isSavingSlide} onClick={() => void handleSaveSlide()} className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-bold text-violet-800 transition hover:bg-violet-100 disabled:opacity-50"><Save className="size-3.5" /><span className="hidden sm:inline">Lưu</span></button>
-            <div className="relative">
-              <button type="button" onClick={() => setFocusActionsOpen((open) => !open)} aria-label="Tùy chọn Focus" title="Tùy chọn Focus" className="focus-toolbar-button"><MoreHorizontal className="size-4" /></button>
-              {focusActionsOpen && <div className="absolute right-0 top-11 z-50 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl">
-                <button type="button" onClick={() => { setFocusActionsOpen(false); undoMassChange(); }} disabled={!historyAvailability.canUndo} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50 disabled:opacity-40"><Undo2 className="size-3.5" /> Hoàn tác</button>
-                <button type="button" onClick={() => { setFocusActionsOpen(false); redoMassChange(); }} disabled={!historyAvailability.canRedo} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50 disabled:opacity-40"><Redo2 className="size-3.5" /> Làm lại</button>
-                <button type="button" onClick={() => { setFocusActionsOpen(false); openPresentationModal(); }} disabled={totalDeckItems === 0} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50 disabled:opacity-40"><Play className="size-3.5" /> Trình chiếu</button>
-                <label className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-violet-50"><CalendarDays className="size-3.5" /> Ngày trình chiếu<input type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} className="ml-auto w-28 bg-transparent text-[10px] outline-none" /></label>
-                <Link href="/account?tab=presentation" onClick={() => setFocusActionsOpen(false)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-violet-50"><Monitor className="size-3.5" /> Tỷ lệ &amp; lề slide: {mass.aspectRatio}</Link>
-                <div className="my-1 border-t border-slate-100" />
-                <div className="px-2 py-1">{userMenu}</div>
-                <div className="my-1 border-t border-slate-100" />
-                <button type="button" onClick={() => { setFocusActionsOpen(false); addSection("text", mass.sections.length); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Plus className="size-3.5" /> Thêm slide trắng</button>
-                <button type="button" onClick={() => { setFocusActionsOpen(false); addSection("image", mass.sections.length); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Plus className="size-3.5" /> Thêm slide ảnh</button>
-                <button type="button" onClick={() => { setFocusActionsOpen(false); setShowSongLibraryModal(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Plus className="size-3.5" /> Bài hát có sẵn</button>
-                <button type="button" onClick={() => { setFocusActionsOpen(false); setSavedPickerQuery(""); setShowSavedSectionPicker(true); }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Layers className="size-3.5" /> Chèn slide đã lưu</button>
-                <Link href="/sections" onClick={() => setFocusActionsOpen(false)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-violet-50"><Layers className="size-3.5" /> Quản lý thư viện slide</Link>
-                <div className="my-1 border-t border-slate-100" />
-                <button type="button" onClick={() => { setFocusActionsOpen(false); handleExportPptx(); }} disabled={isExporting} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-violet-50"><Download className="size-3.5" /> Xuất PowerPoint</button>
-              </div>}
-            </div>
+            <button type="button" onClick={openPresentationModal} disabled={totalDeckItems === 0} title="Trình chiếu" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-violet-700 px-3 text-xs font-bold whitespace-nowrap text-white transition hover:bg-violet-800 disabled:opacity-50"><Play className="size-3.5 shrink-0 fill-current" /> <span>Trình chiếu</span></button>
+            <button type="button" disabled={isSavingSlide} onClick={() => void handleSaveSlide()} title={pendingImageCount > 0 ? `Lưu bài và ${pendingImageCount} ảnh mới` : "Lưu bài trình chiếu"} className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-bold whitespace-nowrap text-violet-800 transition hover:bg-violet-100 disabled:opacity-50">
+              {isSavingSlide ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Save className="size-3.5 shrink-0" />}
+              <span>Lưu</span>
+            </button>
+            <button type="button" disabled={isExporting} onClick={handleExportPptx} title="Xuất tệp PowerPoint (.pptx)" aria-label="Xuất PowerPoint" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold whitespace-nowrap text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-700 disabled:opacity-50">
+              {isExporting ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Download className="size-3.5 shrink-0" />}
+              <span>{isExporting ? "Đang xuất..." : "Xuất PPTX"}</span>
+            </button>
+            <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
+            <div className="flex shrink-0 items-center">{userMenu}</div>
           </div>
         ) : (
         <>
@@ -1296,7 +1289,7 @@ export default function MassEditor({
                 >
                   <SortableContext items={mass.sections.map((section) => section.id)} strategy={verticalListSortingStrategy}>
                     <div className="space-y-1.5">
-                      {mass.sections.map((section, index) => (
+                      {mass.sections.map((section) => (
                         <SortableSectionRow
                           key={section.id}
                           section={section}
@@ -1308,7 +1301,6 @@ export default function MassEditor({
                           isSaving={savingSectionId === section.id}
                           anyDragging={Boolean(activeDragId)}
                           onSelect={() => { setSelectedId(section.id); setActiveSlideIdxInSection(0); }}
-                          onInsertAfter={index < mass.sections.length - 1 ? () => addSection("text", index + 1) : undefined}
                           onDuplicate={() => duplicateSection(section.id)}
                           onSave={() => openSaveSectionPrompt(section)}
                           onDelete={() => removeSection(section.id)}
@@ -1316,15 +1308,66 @@ export default function MassEditor({
                       ))}
                     </div>
                   </SortableContext>
-                  <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
-                    {activeDragId ? (() => {
-                      const dragged = mass.sections.find((item) => item.id === activeDragId);
-                      return dragged ? <SectionRowOverlay section={dragged} slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0} /> : null;
-                    })() : null}
-                  </DragOverlay>
+                  {typeof document !== "undefined" &&
+                    createPortal(
+                      <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+                        {activeDragId ? (() => {
+                          const dragged = mass.sections.find((item) => item.id === activeDragId);
+                          return dragged ? <SectionRowOverlay section={dragged} slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0} /> : null;
+                        })() : null}
+                      </DragOverlay>,
+                      document.body,
+                    )}
                 </DndContext>
               </div>
-              <div className="mt-2 flex items-center justify-between border-t border-slate-200/80 px-1 pt-2 text-[10px] text-slate-500"><span className="truncate">{selectedSection?.title || "Chọn một mục"}</span><Link href="/sections" className="shrink-0 font-semibold text-violet-700 hover:text-violet-900">Thư viện slide</Link></div>
+              {!readOnly && (
+                <div className="mt-2 shrink-0 space-y-1.5 border-t border-slate-200/80 pt-2">
+                  <p className="px-0.5 text-[10px] font-bold text-slate-500">Thêm vào trình tự</p>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => addSection("text", mass.sections.length)}
+                      title="Thêm mục văn bản mới vào trình tự"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-1.5 text-[10px] font-bold text-violet-700 transition hover:bg-violet-50"
+                    >
+                      <Plus className="size-3 shrink-0" /> <span>Văn bản</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => addSection("image", mass.sections.length)}
+                      title="Thêm mục ảnh toàn màn hình vào trình tự"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1.5 text-[10px] font-bold text-amber-700 transition hover:bg-amber-100/70"
+                    >
+                      <Plus className="size-3 shrink-0" /> <span>Ảnh</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowSongLibraryModal(true)}
+                      title="Thêm mục bài hát có sẵn vào trình tự"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2 py-1.5 text-[10px] font-bold text-rose-700 transition hover:bg-rose-100/70"
+                    >
+                      <Plus className="size-3 shrink-0" /> <span>Bài hát</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavedPickerQuery("");
+                        setShowSavedSectionPicker(true);
+                      }}
+                      title="Thêm mục đã lưu từ thư viện vào trình tự"
+                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-violet-50/70 px-2 py-1.5 text-[10px] font-bold text-violet-700 transition hover:bg-violet-100/70"
+                    >
+                      <Layers className="size-3 shrink-0" /> <span>Mục đã lưu</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 px-1 pt-2 text-[10px] text-slate-500">
+                <span className="truncate">{selectedSection?.title || "Chọn một mục"}</span>
+                <Link href="/sections" className="inline-flex shrink-0 items-center gap-1 font-semibold text-violet-700 hover:text-violet-900">
+                  <Layers className="size-3" /> Quản lý thư viện
+                </Link>
+              </div>
             </>
           ) : leftSidebarCollapsed ? (
             <div className="hidden w-full flex-col items-center gap-2 lg:flex">
@@ -1434,20 +1477,24 @@ export default function MassEditor({
                   </div>
                 </SortableContext>
 
-                <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
-                  {activeDragId
-                    ? (() => {
-                        const dragged = mass.sections.find((sec) => sec.id === activeDragId);
-                        if (!dragged) return null;
-                        return (
-                          <SectionRowOverlay
-                            section={dragged}
-                            slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0}
-                          />
-                        );
-                      })()
-                    : null}
-                </DragOverlay>
+                {typeof document !== "undefined" &&
+                  createPortal(
+                    <DragOverlay dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }}>
+                      {activeDragId
+                        ? (() => {
+                            const dragged = mass.sections.find((sec) => sec.id === activeDragId);
+                            if (!dragged) return null;
+                            return (
+                              <SectionRowOverlay
+                                section={dragged}
+                                slideCount={sectionSlidesMap.get(dragged.id)?.length ?? 0}
+                              />
+                            );
+                          })()
+                        : null}
+                    </DragOverlay>,
+                    document.body,
+                  )}
               </DndContext>
             </div>
 
@@ -1762,9 +1809,11 @@ export default function MassEditor({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <div className="min-h-0 flex-1 overflow-hidden">
               <SectionStudioEditor
                 key={studioModal.savedId}
+                workspaceMode
+                focusMode
                 section={studioModal.draft}
                 savedSectionTitle={studioModal.savedTitle}
                 onSavedSectionTitleChange={(nextSavedTitle) =>

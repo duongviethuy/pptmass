@@ -21,7 +21,7 @@ import {
 import { useState, type ReactNode, type RefObject } from "react";
 
 import { ImageLibraryModal } from "@/components/editor/image-library-modal";
-import { IMAGE_CATEGORY_OPTIONS } from "@/components/editor/section-meta";
+import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, IMAGE_CATEGORY_OPTIONS } from "@/components/editor/section-meta";
 import type {
   CustomSlideTheme,
   ImageFitMode,
@@ -63,6 +63,12 @@ type SlideInspectorPanelProps = {
   workspaceMode: boolean;
   /** Giới hạn các nhóm cài đặt được hiển thị khi inspector mở theo công cụ Focus. */
   focusCategory?: "content" | "design" | "images";
+  /** Slide hiện tại có đang hiển thị tiêu đề trên canvas hay không. */
+  showHeadingOnActiveSlide?: boolean;
+  /** Có cho phép bật/tắt hiển thị tiêu đề cho slide hiện tại (tắt nếu là slide chỉ có tiêu đề). */
+  canToggleActiveSlideHeading?: boolean;
+  /** Bật/tắt hiển thị tiêu đề trên slide hiện tại. */
+  onToggleActiveSlideHeading?: () => void;
   effectiveTarget: "title" | "body";
   effectiveThemeId: MassThemeId;
   effectiveCustomTheme: CustomSlideTheme;
@@ -115,6 +121,9 @@ export function SlideInspectorPanel({
   readOnly,
   workspaceMode,
   focusCategory,
+  showHeadingOnActiveSlide,
+  canToggleActiveSlideHeading,
+  onToggleActiveSlideHeading,
   effectiveTarget,
   effectiveThemeId,
   effectiveCustomTheme,
@@ -181,7 +190,10 @@ export function SlideInspectorPanel({
       className={cn(
         "flex flex-col bg-white",
         workspaceMode
-          ? "min-h-0 overflow-y-auto p-4 sm:p-5 lg:border-l lg:border-slate-200"
+          ? cn(
+              "min-h-0 flex-1 overflow-y-auto p-4 sm:p-5",
+              !focusCategory && "lg:border-l lg:border-slate-200",
+            )
           : "rounded-2xl border border-slate-200/90 p-4 shadow-2xs sm:p-5",
       )}
     >
@@ -218,11 +230,46 @@ export function SlideInspectorPanel({
         )}
 
         {/* 1. Tiêu đề slide / Tên mục (đồng bộ trực tiếp với tiêu đề trên slide) */}
-        <label className="block text-[11px] font-bold text-slate-500">
-          {section.kind === "image" ? "Tên mục" : "Tiêu đề slide"}
-          <div className="mt-1 flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 focus-within:border-violet-400 focus-within:bg-white">
+        <div className={cn("space-y-1.5", focusCategory && focusCategory !== "content" && section.kind !== "image" && "hidden")}>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="inspector-section-title" className="text-[11px] font-bold text-slate-500">
+              {section.kind === "image" ? "Tên mục" : "Tiêu đề slide"}
+            </label>
+            {section.kind !== "image" && !readOnly && canToggleActiveSlideHeading && onToggleActiveSlideHeading && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={Boolean(showHeadingOnActiveSlide)}
+                onClick={onToggleActiveSlideHeading}
+                className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 transition hover:text-violet-700"
+                title={showHeadingOnActiveSlide ? "Ẩn tiêu đề trên slide này" : "Hiện tiêu đề trên slide này"}
+              >
+                <span>{showHeadingOnActiveSlide ? "Đang hiện" : "Đang ẩn"}</span>
+                <span
+                  className={cn(
+                    "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                    showHeadingOnActiveSlide ? "bg-violet-600" : "bg-slate-300",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
+                      showHeadingOnActiveSlide ? "translate-x-3.5" : "translate-x-0.5",
+                    )}
+                  />
+                </span>
+              </button>
+            )}
+          </div>
+          <div
+            className={cn(
+              "flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 focus-within:border-violet-400 focus-within:bg-white",
+              section.kind !== "image" && showHeadingOnActiveSlide === false && "opacity-65",
+            )}
+          >
             <Type className="size-3.5 shrink-0 text-violet-600" />
             <input
+              id="inspector-section-title"
               value={section.title}
               disabled={readOnly}
               onChange={(event) => onChangeSection({ ...section, title: event.target.value })}
@@ -230,7 +277,12 @@ export function SlideInspectorPanel({
               className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
             />
           </div>
-        </label>
+          {section.kind !== "image" && showHeadingOnActiveSlide === false && (
+            <p className="text-[10px] leading-4 text-slate-400">
+              Tiêu đề đang ẩn trên slide này để mở rộng phần nội dung. Bật công tắc phía trên để hiện lại.
+            </p>
+          )}
+        </div>
 
         {section.kind === "image" ? (
           imageInspectorSlot ? (
@@ -257,7 +309,19 @@ export function SlideInspectorPanel({
                       key={cat.value}
                       type="button"
                       disabled={readOnly}
-                      onClick={() => onChangeSection({ ...section, imageCategory: cat.value })}
+                      onClick={() => {
+                        const shouldUpdateTitle = !section.title.trim() || DEFAULT_IMAGE_TITLES.has(section.title.trim());
+                        onChangeSection({
+                          ...section,
+                          imageCategory: cat.value,
+                          title:
+                            cat.value === "cover"
+                              ? "ẢNH BÌA LỄ"
+                              : shouldUpdateTitle
+                                ? IMAGE_CATEGORY_LABELS[cat.value]
+                                : section.title,
+                        });
+                      }}
                       className={cn(
                         "rounded-lg px-2 py-1.5 text-[11px] font-semibold transition",
                         (section.imageCategory ?? "cover") === cat.value

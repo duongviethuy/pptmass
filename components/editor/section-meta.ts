@@ -24,6 +24,13 @@ export const IMAGE_CATEGORY_LABELS: Record<ImageCategory, string> = {
   other: "Ảnh khác",
 };
 
-export const DEFAULT_IMAGE_TITLES = new Set(["Ảnh Thánh lễ", "Ảnh bìa lễ", "Ảnh bài đọc", "Ảnh khác"]);
+export const DEFAULT_IMAGE_TITLES = new Set([
+  "Ảnh toàn màn",
+  "Ảnh Thánh lễ",
+  "Ảnh bìa lễ",
+  "ẢNH BÌA LỄ",
+  "Ảnh bài đọc",
+  "Ảnh khác",
+]);
 
 export type SongFilterScope = "all" | "mine" | "public";
