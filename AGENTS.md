@@ -31,3 +31,21 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 2. Khi mã thay đổi, cập nhật JSDoc hoặc [từ điển](memory-bank/purposes.md) theo **hành vi**, chạy `node memory-bank/index.mjs` rồi `node memory-bank/index.mjs --check` từ gốc. Không sửa tay ba tệp tự sinh. Sửa tài liệu nghiệp vụ nếu hợp đồng, quyết định, cấu hình hay cách chạy thay đổi.
 3. Mỗi đợt có thay đổi: thêm mục mới vào [nhật ký](memory-bank/CHANGELOG.md), cập nhật [bàn giao](memory-bank/activeContext.md) và [tiến độ](memory-bank/progress.md) nếu trạng thái đổi. Không xóa lịch sử, không tự bịa ngày/commit/kết quả. Tác vụ chỉ đọc không cần sửa log. Dừng giữa chừng thì ghi việc còn dở và bước tiếp theo an toàn.
 4. Tóm tắt thay đổi, kiểm tra đã thực hiện, hạn chế còn lại và cách hoàn tác khi cần. Không đánh dấu hoàn tất nếu kiểm tra bắt buộc chưa đạt.
+
+
+## File Editing Rules
+
+1. Always read the latest file content before editing.
+2. Never reconstruct or guess oldString from memory.
+3. Copy oldString directly from the latest Read tool output.
+4. Keep edit operations small and targeted.
+5. Avoid replacing large blocks when a smaller unique anchor works.
+6. If an edit fails with "Could not find oldString":
+   - Stop retrying the same edit.
+   - Read the file again.
+   - Recalculate the exact replacement.
+   - Retry only once with the updated content.
+7. Never use broad replacements that may affect unrelated code.
+8. Verify the file after every successful edit.
+9. Do not let multiple agents modify the same file simultaneously.
+
