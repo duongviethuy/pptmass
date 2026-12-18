@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isAdminUser, isModeratorOrAdmin } from "@/lib/auth";
+import { isModeratorOrAdmin } from "@/lib/auth";
 import { isValidUuid } from "@/lib/format";
 import {
   buildLibraryImageUrl,
@@ -31,7 +31,7 @@ const PRESIGNED_URL_TTL_SECONDS = 300;
 /**
  * Cổng phục vụ ảnh có kiểm quyền:
  * - Ảnh `public`: mọi người đều xem được, chuyển hướng sang R2 Presigned URL ngắn hạn.
- * - Ảnh `private`: chỉ chủ sở hữu (hoặc admin) đã đăng nhập mới truy cập được; người ngoài nhận 401/404.
+ * - Ảnh `private`: CHỈ chính chủ sở hữu đã đăng nhập mới truy cập được (kể cả admin cũng không xem ảnh riêng tư của người khác qua luồng người dùng).
  */
 export async function GET(
   _request: NextRequest,
@@ -74,9 +74,7 @@ export async function GET(
       if (!user) {
         return NextResponse.json({ error: "Vui lòng đăng nhập để xem hình ảnh riêng tư." }, { status: 401 });
       }
-      const isOwner = row.owner_id === user.id;
-      const isAdmin = isOwner ? false : await isAdminUser(user.id);
-      if (!isOwner && !isAdmin) {
+      if (row.owner_id !== user.id) {
         return NextResponse.json({ error: "Bạn không có quyền truy cập hình ảnh riêng tư này." }, { status: 403 });
       }
     }
@@ -101,7 +99,8 @@ export async function GET(
 
 /**
  * Cập nhật tên hiển thị (`displayName`) hoặc chế độ hiển thị (`visibility`: `private` | `public`).
- * Chỉ `admin` và `moderator` mới được phép chuyển ảnh sang `public` hoặc sửa ảnh `public` của người khác.
+ * Chỉ CHÍNH NGƯỜI TẢI ẢNH LÊN (`owner_id === user.id`) mới có quyền đổi tên;
+ * và chỉ khi chủ sở hữu đồng thời là `admin` hoặc `moderator` mới được chuyển chế độ `private ↔ public`.
  */
 export async function PATCH(
   request: NextRequest,
@@ -153,13 +152,10 @@ export async function PATCH(
     }
 
     const isOwner = row.owner_id === user.id;
-    const canManagePublic = await isModeratorOrAdmin(user.id);
-    const isAdmin = await isAdminUser(user.id);
-
-    const canEditRow = isOwner || (row.visibility === "public" && canManagePublic) || isAdmin;
-    if (!canEditRow) {
-      return NextResponse.json({ error: "Bạn không có quyền chỉnh sửa hình ảnh này." }, { status: 403 });
+    if (!isOwner) {
+      return NextResponse.json({ error: "Chỉ người tải ảnh lên mới có quyền chỉnh sửa hình ảnh này." }, { status: 403 });
     }
+    const canManagePublic = await isModeratorOrAdmin(user.id);
 
     const updates: Partial<Pick<LibraryImageRow, "display_name" | "visibility">> = {};
 
@@ -215,7 +211,7 @@ export async function PATCH(
   }
 }
 
-/** Xóa ảnh khỏi DB và Cloudflare R2 (chỉ chủ sở hữu, moderator đối với ảnh công khai, hoặc admin). */
+/** Xóa ảnh khỏi DB và Cloudflare R2 (chỉ CHÍNH NGƯỜI TẢI ẢNH LÊN mới có quyền xóa ở kho ảnh). */
 export async function DELETE(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> },
@@ -253,11 +249,8 @@ export async function DELETE(
       return NextResponse.json({ error: "Không tìm thấy hình ảnh." }, { status: 404 });
     }
 
-    const isOwner = row.owner_id === user.id;
-    const canManagePublic = await isModeratorOrAdmin(user.id);
-    const isAdmin = await isAdminUser(user.id);
-    if (!isOwner && !(row.visibility === "public" && canManagePublic) && !isAdmin) {
-      return NextResponse.json({ error: "Bạn không có quyền xóa hình ảnh này." }, { status: 403 });
+    if (row.owner_id !== user.id) {
+      return NextResponse.json({ error: "Chỉ người tải ảnh lên mới có quyền xóa hình ảnh này." }, { status: 403 });
     }
 
     const deletedR2 = await deleteFromR2Storage(row.object_path);

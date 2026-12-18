@@ -919,7 +919,6 @@ create policy "Users can read public or own library images"
   using (
     visibility = 'public'
     or owner_id = (select auth.uid())
-    or public.is_admin()
   );
 
 drop policy if exists "Users can insert library images with visibility check" on public.library_images;
@@ -942,14 +941,9 @@ create policy "Owners and moderators can update library images"
   to authenticated
   using (
     owner_id = (select auth.uid())
-    or (visibility = 'public' and public.is_moderator_or_admin())
-    or public.is_admin()
   )
   with check (
-    (
-      owner_id = (select auth.uid())
-      or public.is_moderator_or_admin()
-    )
+    owner_id = (select auth.uid())
     and (
       visibility = 'private'
       or public.is_moderator_or_admin()
@@ -963,8 +957,6 @@ create policy "Owners and moderators can delete library images"
   to authenticated
   using (
     owner_id = (select auth.uid())
-    or (visibility = 'public' and public.is_moderator_or_admin())
-    or public.is_admin()
   );
 
 -- Buộc PostgREST tải lại schema cache ngay lập tức sau khi thay đổi cột / hàm

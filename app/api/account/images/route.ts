@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { getUserRole, type UserRole } from "@/lib/auth";
+import { getCurrentUser, getUserRole, resolveProfileDisplayNames } from "@/lib/auth";
 import { formatDateTimeVi } from "@/lib/format";
 import {
   buildLibraryImageUrl,
@@ -18,6 +18,7 @@ export type UserLibraryImageItem = {
   fileName: string;
   displayName: string;
   visibility: ImageVisibility;
+  ownerName: string;
   isOwner: boolean;
   canRename: boolean;
   canChangeVisibility: boolean;
@@ -53,9 +54,16 @@ export async function GET() {
       return NextResponse.json({ error: "Vui lòng đăng nhập để xem thư viện ảnh." }, { status: 401 });
     }
 
-    const role: UserRole = await getUserRole(user.id);
+    const [role, currentUserProfile] = await Promise.all([
+      getUserRole(user.id),
+      getCurrentUser(),
+    ]);
+    const currentDisplayName =
+      currentUserProfile?.name?.trim() ||
+      (typeof user.user_metadata?.display_name === "string" ? user.user_metadata.display_name.trim() : "") ||
+      user.email?.split("@")[0] ||
+      "Thành viên";
     const canUploadPublic = role === "admin" || role === "moderator";
-    const isAdmin = role === "admin";
 
     if (!isR2StorageConfigured()) {
       return NextResponse.json({
@@ -66,9 +74,11 @@ export async function GET() {
       });
     }
 
+    // Chỉ lấy ảnh Công khai hoặc ảnh Riêng tư do chính người dùng hiện tại tải lên (kể cả admin cũng không trộn ảnh riêng tư của người khác vào kho cá nhân)
     const { data: dbRows, error: dbError } = await supabase
       .from("library_images")
       .select("id, owner_id, object_path, display_name, visibility, size_bytes, created_at, updated_at")
+      .or(`visibility.eq.public,owner_id.eq.${user.id}`)
       .order("created_at", { ascending: false });
 
     // Dự phòng nếu bảng `library_images` chưa được chạy SQL migration trên Supabase
@@ -94,6 +104,7 @@ export async function GET() {
           fileName: item.fileName,
           displayName: item.fileName,
           visibility: "private",
+          ownerName: currentDisplayName,
           isOwner: true,
           canRename: false,
           canChangeVisibility: false,
@@ -145,11 +156,16 @@ export async function GET() {
       }
     }
 
+    const ownerNamesMap = await resolveProfileDisplayNames(
+      rows.map((row) => row.owner_id),
+      [{ id: user.id, name: currentDisplayName }],
+    );
+
     const images: UserLibraryImageItem[] = rows.map((row) => {
       const isOwner = row.owner_id === user.id;
-      const canEdit = isOwner || (row.visibility === "public" && canUploadPublic) || isAdmin;
       const fileName = row.object_path.split("/").pop() ?? row.display_name;
       const timestamp = row.updated_at || row.created_at;
+      const ownerName = ownerNamesMap.get(row.owner_id) || (isOwner ? currentDisplayName : "Quản trị viên");
 
       return {
         id: row.id,
@@ -158,10 +174,11 @@ export async function GET() {
         fileName,
         displayName: row.display_name,
         visibility: row.visibility,
+        ownerName,
         isOwner,
-        canRename: canEdit,
-        canChangeVisibility: canUploadPublic && canEdit,
-        canDelete: canEdit,
+        canRename: isOwner,
+        canChangeVisibility: isOwner && canUploadPublic,
+        canDelete: isOwner,
         sizeBytes: Number(row.size_bytes) || 0,
         lastChanged: timestamp,
         lastChangedLabel: timestamp ? formatDateTimeVi(timestamp) : "",

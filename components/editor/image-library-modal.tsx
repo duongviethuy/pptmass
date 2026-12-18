@@ -65,7 +65,7 @@ export function ImageLibraryModal({
     return images.filter((item) => {
       if (visibilityFilter !== "all" && item.visibility !== visibilityFilter) return false;
       if (!keyword) return true;
-      return [item.displayName, item.fileName, item.lastChangedLabel]
+      return [item.displayName, item.fileName, item.ownerName, item.lastChangedLabel]
         .join(" ")
         .toLocaleLowerCase("vi-VN")
         .includes(keyword);
@@ -232,7 +232,9 @@ export function ImageLibraryModal({
                         {item.displayName}
                       </p>
                       {item.lastChangedLabel && (
-                        <p className="mt-0.5 text-[10px] text-slate-400">{item.lastChangedLabel}</p>
+                        <p className="mt-0.5 truncate text-[10px] text-slate-400">
+                          {item.ownerName} · {item.lastChangedLabel}
+                        </p>
                       )}
                     </div>
                   </button>

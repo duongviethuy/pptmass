@@ -2,16 +2,18 @@
 
 import {
   Check,
-  Copy,
+  Eye,
   Globe,
   Image as ImageIcon,
   Loader2,
   Lock,
+  LockOpen,
   Pencil,
   RefreshCw,
   Search,
   Trash2,
   Upload,
+  User,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
@@ -66,7 +68,7 @@ export default function ImageStorage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [previewItem, setPreviewItem] = useState<UserLibraryImageItem | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
@@ -129,7 +131,7 @@ export default function ImageStorage() {
     return images.filter((item) => {
       if (visibilityFilter !== "all" && item.visibility !== visibilityFilter) return false;
       if (!needle) return true;
-      return [item.displayName, item.fileName].join(" ").toLocaleLowerCase("vi").includes(needle);
+      return [item.displayName, item.fileName, item.ownerName].join(" ").toLocaleLowerCase("vi").includes(needle);
     });
   }, [images, query, visibilityFilter]);
 
@@ -282,23 +284,17 @@ export default function ImageStorage() {
     }
   }
 
-  async function handleCopy(item: UserLibraryImageItem) {
-    try {
-      const fullUrl =
-        item.publicUrl.startsWith("/") && typeof window !== "undefined"
-          ? `${window.location.origin}${item.publicUrl}`
-          : item.publicUrl;
-      await navigator.clipboard.writeText(fullUrl);
-      setCopiedKey(item.id ?? item.objectPath);
-      setNotice(
-        item.visibility === "private"
-          ? "Đã sao chép địa chỉ ảnh (chỉ tài khoản của bạn mới xem được khi đăng nhập)."
-          : "Đã sao chép địa chỉ ảnh công khai.",
-      );
-    } catch {
-      setError("Không thể sao chép địa chỉ ảnh. Vui lòng kiểm tra quyền truy cập clipboard.");
-    }
-  }
+  useEffect(() => {
+    if (!previewItem) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setPreviewItem(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [previewItem]);
 
   return (
     <main className="mx-auto max-w-[1320px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
@@ -529,20 +525,22 @@ export default function ImageStorage() {
                   <p className="mt-0.5 text-xs text-slate-500">
                     {formatFileSize(item.sizeBytes)} · {item.lastChangedLabel}
                   </p>
+                  <p className="mt-1 flex items-center gap-1 truncate text-[11px] text-slate-500" title={`Đăng bởi ${item.ownerName}`}>
+                    <User className="size-3 shrink-0 text-slate-400" aria-hidden />
+                    <span className="truncate">
+                      Đăng bởi: <span className="font-semibold text-slate-700">{item.ownerName}</span>
+                    </span>
+                  </p>
 
                   <div className="mt-3 flex gap-1.5">
                     <button
                       type="button"
-                      onClick={() => void handleCopy(item)}
-                      title={
-                        item.visibility === "private"
-                          ? "Sao chép đường dẫn riêng tư (chỉ tài khoản của bạn xem được)"
-                          : "Sao chép đường dẫn ảnh công khai"
-                      }
-                      className="ui-touch inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:border-violet-300"
+                      onClick={() => setPreviewItem(item)}
+                      title="Xem trước ảnh kích thước lớn"
+                      className="ui-touch inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700"
                     >
-                      {copiedKey === key ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-                      {copiedKey === key ? "Đã copy" : item.visibility === "private" ? "Link riêng" : "Copy URL"}
+                      <Eye className="size-3.5" />
+                      Xem trước
                     </button>
 
                     {item.canChangeVisibility && item.id && (
@@ -550,15 +548,28 @@ export default function ImageStorage() {
                         type="button"
                         disabled={isToggling}
                         onClick={() => void handleToggleVisibility(item)}
-                        title={item.visibility === "public" ? "Chuyển sang Riêng tư" : "Chuyển sang Công khai"}
-                        className="ui-touch inline-flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-60"
+                        title={item.visibility === "public" ? "Đang Công khai — bấm để chuyển sang Riêng tư" : "Đang Riêng tư — bấm để chuyển sang Công khai"}
+                        className="group/vis ui-touch inline-flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-60"
                       >
                         {isToggling ? (
                           <Loader2 className="size-4 animate-spin" />
                         ) : item.visibility === "public" ? (
-                          <Lock className="size-4" />
+                          <span className="relative inline-flex size-4 items-center justify-center" aria-hidden>
+                            <Globe className="size-4" />
+                            <svg
+                              viewBox="0 0 24 24"
+                              className="pointer-events-none absolute inset-0 size-4 opacity-0 transition-opacity duration-150 group-hover/vis:opacity-100"
+                              fill="none"
+                            >
+                              <line x1="3" y1="3" x2="21" y2="21" stroke="white" strokeWidth="4.2" strokeLinecap="round" />
+                              <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                            </svg>
+                          </span>
                         ) : (
-                          <Globe className="size-4" />
+                          <>
+                            <Lock className="size-4 group-hover/vis:hidden" aria-hidden />
+                            <LockOpen className="hidden size-4 group-hover/vis:block" aria-hidden />
+                          </>
                         )}
                       </button>
                     )}
@@ -579,6 +590,44 @@ export default function ImageStorage() {
               </article>
             );
           })}
+        </div>
+      )}
+      {previewItem && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Xem trước ${previewItem.displayName}`}
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setPreviewItem(null);
+          }}
+        >
+          <div className="relative flex max-h-[92vh] max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-slate-900 shadow-2xl">
+            <div className="flex items-center justify-between gap-4 border-b border-white/10 px-4 py-3 text-white">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold">{previewItem.displayName}</p>
+                <p className="mt-0.5 text-xs text-slate-300">
+                  Đăng bởi {previewItem.ownerName} · {formatFileSize(previewItem.sizeBytes)} · {previewItem.lastChangedLabel}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewItem(null)}
+                aria-label="Đóng xem trước"
+                className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-300 transition hover:bg-white/10 hover:text-white"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="flex flex-1 items-center justify-center bg-slate-950/60 p-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={previewItem.publicUrl}
+                alt={previewItem.displayName}
+                className="max-h-[78vh] max-w-[88vw] rounded-lg object-contain"
+              />
+            </div>
+          </div>
         </div>
       )}
     </main>
