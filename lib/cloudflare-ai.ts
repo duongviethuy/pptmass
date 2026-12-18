@@ -247,23 +247,15 @@ export function parseAiExtractedSongJson(rawText: string, model = DEFAULT_CLOUDF
     const kind = normalizePartKind(rec.kind, rawLabel);
 
     let label = rawLabel;
-    if (!label) {
-      if (kind === "verse") {
-        verseCount += 1;
-        label = `Phiên khúc ${verseCount}`;
-      } else if (kind === "chorus") {
-        chorusCount += 1;
-        label = chorusCount === 1 ? "Điệp khúc" : `Điệp khúc ${chorusCount}`;
-      } else {
-        bridgeCount += 1;
-        label = bridgeCount === 1 ? "Coda" : `Coda ${bridgeCount}`;
-      }
-    } else if (kind === "verse") {
+    if (kind === "verse") {
       verseCount += 1;
+      label = `Phiên khúc ${verseCount}`;
     } else if (kind === "chorus") {
       chorusCount += 1;
+      label = !label || /^(đk|dk)\.?\s*\d*$/i.test(label) ? (chorusCount === 1 ? "Điệp khúc" : `Điệp khúc ${chorusCount}`) : label;
     } else {
       bridgeCount += 1;
+      label = !label ? (bridgeCount === 1 ? "Coda" : `Coda ${bridgeCount}`) : label;
     }
 
     parts.push({ kind, label, lyrics: rawLyrics });

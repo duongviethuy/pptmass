@@ -63,13 +63,26 @@ const INITIAL_PARTS: SongPart[] = [
   { id: "part-2", kind: "chorus", label: "Điệp khúc", lyrics: "" },
 ];
 
-const DEFAULT_LABEL_PATTERN = /^(Phiên khúc|Điệp khúc|Coda(\s*\/\s*Kết)?|Đoạn chuyển)(\s+\d+)?$/i;
+/** Tự động đánh số lại nhãn chuẩn cho toàn bộ phần lời (Phiên khúc 1, 2, 3...; Điệp khúc; Coda). */
+function relabelSongParts(parts: SongPart[]): SongPart[] {
+  const chorusTotal = parts.filter((p) => p.kind === "chorus").length;
+  const bridgeTotal = parts.filter((p) => p.kind === "bridge").length;
+  let verseIdx = 0;
+  let chorusIdx = 0;
+  let bridgeIdx = 0;
 
-function suggestPartLabel(parts: SongPart[], kind: SongPartKind, excludeId?: string): string {
-  const count = parts.filter((part) => part.kind === kind && part.id !== excludeId).length;
-  if (kind === "verse") return `Phiên khúc ${count + 1}`;
-  if (kind === "chorus") return count === 0 ? "Điệp khúc" : `Điệp khúc ${count + 1}`;
-  return count === 0 ? "Coda" : `Coda ${count + 1}`;
+  return parts.map((part) => {
+    if (part.kind === "verse") {
+      verseIdx += 1;
+      return { ...part, label: `Phiên khúc ${verseIdx}` };
+    }
+    if (part.kind === "chorus") {
+      chorusIdx += 1;
+      return { ...part, label: chorusTotal > 1 ? `Điệp khúc ${chorusIdx}` : "Điệp khúc" };
+    }
+    bridgeIdx += 1;
+    return { ...part, label: bridgeTotal > 1 ? `Coda ${bridgeIdx}` : "Coda" };
+  });
 }
 
 function countWords(text: string): number {
@@ -108,7 +121,7 @@ export default function SongForm({
 
   const [parts, setParts] = useState<SongPart[]>(() =>
     initialSong && initialSong.parts.length > 0
-      ? initialSong.parts.map((part) => ({ ...part, lyrics: normalizeSongLyrics(part.lyrics) }))
+      ? relabelSongParts(initialSong.parts.map((part) => ({ ...part, lyrics: normalizeSongLyrics(part.lyrics) })))
       : INITIAL_PARTS.map((part) => ({ ...part })),
   );
   const [rightPanelTab, setRightPanelTab] = useState<"pdf" | "summary">(() =>
@@ -131,11 +144,17 @@ export default function SongForm({
     };
   }, [localPdfPreviewUrl]);
 
-  const activePdfUrl = localPdfPreviewUrl ?? (!removeExistingPdf ? existingPdfUrl : null);
+  const savedPdfProxyUrl =
+    !removeExistingPdf && existingPdfUrl && initialSong?.id
+      ? `/api/download-song-pdf?id=${encodeURIComponent(initialSong.id)}&inline=1`
+      : !removeExistingPdf
+        ? existingPdfUrl
+        : null;
+  const activePdfUrl = localPdfPreviewUrl ?? savedPdfProxyUrl;
   const activePdfName = selectedPdfFile
     ? selectedPdfFile.name
-    : activePdfUrl
-      ? getFileNameFromUrl(activePdfUrl)
+    : !removeExistingPdf && existingPdfUrl
+      ? getFileNameFromUrl(existingPdfUrl)
       : null;
   const hasPdf = Boolean(activePdfUrl);
   const effectiveRightTab: "pdf" | "summary" = hasPdf ? rightPanelTab : "summary";
@@ -218,7 +237,9 @@ export default function SongForm({
 
   function addPart(kind: SongPartKind) {
     setFeedback(null);
-    setParts((current) => [...current, { id: `part-${generateUuid()}`, kind, label: suggestPartLabel(current, kind), lyrics: "" }]);
+    setParts((current) =>
+      relabelSongParts([...current, { id: `part-${generateUuid()}`, kind, label: "", lyrics: "" }]),
+    );
   }
 
   function updatePart(id: string, patch: Partial<SongPart>) {
@@ -235,18 +256,17 @@ export default function SongForm({
 
   function changePartKind(part: SongPart, nextKind: SongPartKind) {
     if (part.kind === nextKind) return;
-    const trimmedLabel = part.label.trim();
-    const shouldUpdateLabel = trimmedLabel === "" || DEFAULT_LABEL_PATTERN.test(trimmedLabel);
-    updatePart(part.id, {
-      kind: nextKind,
-      ...(shouldUpdateLabel ? { label: suggestPartLabel(parts, nextKind, part.id) } : {}),
-    });
+    setFeedback(null);
+    setErrors((current) => ({ ...current, parts: undefined }));
+    setParts((current) =>
+      relabelSongParts(current.map((item) => (item.id === part.id ? { ...item, kind: nextKind } : item))),
+    );
   }
 
   function removePart(id: string) {
     if (parts.length <= 1) return;
     setFeedback(null);
-    setParts((current) => current.filter((part) => part.id !== id));
+    setParts((current) => relabelSongParts(current.filter((part) => part.id !== id)));
   }
 
   /** Nhập nhanh lời bài hát từ tệp PowerPoint (.pptx) thay thế cho nút điền bài mẫu. */
@@ -357,12 +377,14 @@ export default function SongForm({
         setTopics(data.topics);
       }
       setParts(
-        data.parts.map((part) => ({
-          id: `part-${generateUuid()}`,
-          kind: part.kind,
-          label: part.label || SONG_PART_KIND_META[part.kind].label,
-          lyrics: normalizeSongLyrics(part.lyrics),
-        })),
+        relabelSongParts(
+          data.parts.map((part) => ({
+            id: `part-${generateUuid()}`,
+            kind: part.kind,
+            label: part.label || SONG_PART_KIND_META[part.kind].label,
+            lyrics: normalizeSongLyrics(part.lyrics),
+          })),
+        ),
       );
       setErrors({});
       setAiAnalyzeMessage(
@@ -385,12 +407,14 @@ export default function SongForm({
       setAuthor((current) => (current.trim() ? current : (parsed.author ?? "")));
     }
     setParts(
-      parsed.parts.map((part) => ({
-        id: `part-${generateUuid()}`,
-        kind: part.kind,
-        label: part.label || SONG_PART_KIND_META[part.kind].label,
-        lyrics: normalizeSongLyrics(part.lyrics),
-      })),
+      relabelSongParts(
+        parsed.parts.map((part) => ({
+          id: `part-${generateUuid()}`,
+          kind: part.kind,
+          label: part.label || SONG_PART_KIND_META[part.kind].label,
+          lyrics: normalizeSongLyrics(part.lyrics),
+        })),
+      ),
     );
   }
 
@@ -821,6 +845,7 @@ export default function SongForm({
               <SongPdfUploader
                 value={selectedPdfFile}
                 existingPdfUrl={existingPdfUrl}
+                existingPdfViewUrl={savedPdfProxyUrl}
                 removeExistingPdf={removeExistingPdf}
                 saveActionLabel={isEditMode ? "Lưu thay đổi" : "Lưu bài hát"}
                 disabled={isPending}
@@ -927,27 +952,21 @@ export default function SongForm({
                       })}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => removePart(part.id)}
-                      disabled={parts.length <= 1}
-                      className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
-                      aria-label="Xóa phần này"
-                      title="Xóa phần này"
-                    >
-                      <Trash2 className="size-4" />
-                    </button>
-                  </div>
-
-                  <div className="mt-3">
-                    <input
-                      value={part.label}
-                      autoComplete="off"
-                      onChange={(event) => updatePart(part.id, { label: event.target.value })}
-                      placeholder={`Tên phần (VD: ${SONG_PART_KIND_META[part.kind].defaultLabel})`}
-                      aria-label="Tên hiển thị của phần"
-                      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-1.5 text-sm font-semibold text-slate-800 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100 sm:max-w-xs"
-                    />
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-700">
+                        {part.label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removePart(part.id)}
+                        disabled={parts.length <= 1}
+                        className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-30"
+                        aria-label="Xóa phần này"
+                        title="Xóa phần này"
+                      >
+                        <Trash2 className="size-4" />
+                      </button>
+                    </div>
                   </div>
 
                   <textarea

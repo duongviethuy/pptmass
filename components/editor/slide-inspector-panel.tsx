@@ -229,13 +229,19 @@ export function SlideInspectorPanel({
           </label>
         )}
 
-        {/* 1. Tiêu đề slide / Tên mục (đồng bộ trực tiếp với tiêu đề trên slide) */}
-        <div className={cn("space-y-1.5", focusCategory && focusCategory !== "content" && section.kind !== "image" && "hidden")}>
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="inspector-section-title" className="text-[11px] font-bold text-slate-500">
-              {section.kind === "image" ? "Tên mục" : "Tiêu đề slide"}
-            </label>
-            {section.kind !== "image" && !readOnly && canToggleActiveSlideHeading && onToggleActiveSlideHeading && (
+        {/* 1. Tiêu đề slide / Tên mục: khi sửa mẫu đã lưu chỉ cần lưu tên mẫu, không lặp lại ô nhập tiêu đề */}
+        {savedSectionTitle !== undefined && onSavedSectionTitleChange ? (
+          section.kind !== "image" &&
+          !readOnly &&
+          canToggleActiveSlideHeading &&
+          onToggleActiveSlideHeading && (
+            <div
+              className={cn(
+                "flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2",
+                focusCategory && focusCategory !== "content" && "hidden",
+              )}
+            >
+              <span className="text-[11px] font-bold text-slate-600">Tiêu đề trên slide này</span>
               <button
                 type="button"
                 role="switch"
@@ -259,30 +265,63 @@ export function SlideInspectorPanel({
                   />
                 </span>
               </button>
+            </div>
+          )
+        ) : (
+          <div className={cn("space-y-1.5", focusCategory && focusCategory !== "content" && section.kind !== "image" && "hidden")}>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="inspector-section-title" className="text-[11px] font-bold text-slate-500">
+                {section.kind === "image" ? "Tên mục" : "Tiêu đề slide"}
+              </label>
+              {section.kind !== "image" && !readOnly && canToggleActiveSlideHeading && onToggleActiveSlideHeading && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(showHeadingOnActiveSlide)}
+                  onClick={onToggleActiveSlideHeading}
+                  className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 transition hover:text-violet-700"
+                  title={showHeadingOnActiveSlide ? "Ẩn tiêu đề trên slide này" : "Hiện tiêu đề trên slide này"}
+                >
+                  <span>{showHeadingOnActiveSlide ? "Đang hiện" : "Đang ẩn"}</span>
+                  <span
+                    className={cn(
+                      "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                      showHeadingOnActiveSlide ? "bg-violet-600" : "bg-slate-300",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
+                        showHeadingOnActiveSlide ? "translate-x-3.5" : "translate-x-0.5",
+                      )}
+                    />
+                  </span>
+                </button>
+              )}
+            </div>
+            <div
+              className={cn(
+                "flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 focus-within:border-violet-400 focus-within:bg-white",
+                section.kind !== "image" && showHeadingOnActiveSlide === false && "opacity-65",
+              )}
+            >
+              <Type className="size-3.5 shrink-0 text-violet-600" />
+              <input
+                id="inspector-section-title"
+                value={section.title}
+                disabled={readOnly}
+                onChange={(event) => onChangeSection({ ...section, title: event.target.value })}
+                placeholder={section.kind === "image" ? "Nhập tên mục..." : "Nhập tiêu đề slide..."}
+                className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
+              />
+            </div>
+            {section.kind !== "image" && showHeadingOnActiveSlide === false && (
+              <p className="text-[10px] leading-4 text-slate-400">
+                Tiêu đề đang ẩn trên slide này để mở rộng phần nội dung. Bật công tắc phía trên để hiện lại.
+              </p>
             )}
           </div>
-          <div
-            className={cn(
-              "flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 focus-within:border-violet-400 focus-within:bg-white",
-              section.kind !== "image" && showHeadingOnActiveSlide === false && "opacity-65",
-            )}
-          >
-            <Type className="size-3.5 shrink-0 text-violet-600" />
-            <input
-              id="inspector-section-title"
-              value={section.title}
-              disabled={readOnly}
-              onChange={(event) => onChangeSection({ ...section, title: event.target.value })}
-              placeholder={section.kind === "image" ? "Nhập tên mục..." : "Nhập tiêu đề slide..."}
-              className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
-            />
-          </div>
-          {section.kind !== "image" && showHeadingOnActiveSlide === false && (
-            <p className="text-[10px] leading-4 text-slate-400">
-              Tiêu đề đang ẩn trên slide này để mở rộng phần nội dung. Bật công tắc phía trên để hiện lại.
-            </p>
-          )}
-        </div>
+        )}
 
         {section.kind === "image" ? (
           imageInspectorSlot ? (

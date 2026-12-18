@@ -18,6 +18,7 @@ export function formatPdfBytes(bytes: number): string {
 export function SongPdfUploader({
   value,
   existingPdfUrl,
+  existingPdfViewUrl,
   removeExistingPdf = false,
   saveActionLabel = "Lưu bài hát",
   disabled = false,
@@ -32,6 +33,7 @@ export function SongPdfUploader({
 }: {
   value: File | null;
   existingPdfUrl?: string | null;
+  existingPdfViewUrl?: string | null;
   removeExistingPdf?: boolean;
   saveActionLabel?: string;
   disabled?: boolean;
@@ -216,7 +218,7 @@ export function SongPdfUploader({
 
             <div className="flex shrink-0 items-center gap-1.5">
               <a
-                href={existingPdfUrl}
+                href={existingPdfViewUrl || existingPdfUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-50"

@@ -64,24 +64,79 @@ async function EditorLoader({
 
 function EditorSkeleton() {
   return (
-    <div className="min-h-screen bg-background">
-      <div className="skeleton h-16 border-b border-slate-200" />
-      <div className="grid min-h-[calc(100vh-64px)] grid-cols-1 lg:grid-cols-[220px_208px_minmax(0,1fr)_56px]">
-        <div className="hidden border-r border-violet-100 bg-slate-50 p-3 lg:block">
-          <div className="skeleton h-8 rounded-xl" />
-          <div className="mt-3 space-y-2">{Array.from({ length: 8 }, (_, index) => <div key={index} className="skeleton h-12 rounded-xl" />)}</div>
+    <div className="flex h-dvh flex-col overflow-hidden bg-background">
+      {/* Header cố định 64px */}
+      <div className="flex h-16 shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4">
+        <div className="flex items-center gap-3">
+          <div className="skeleton h-8 w-28 rounded-lg" />
+          <div className="skeleton h-8 w-44 rounded-lg" />
         </div>
-        <div className="hidden border-r border-violet-100 bg-white p-3 lg:block">
-          <div className="skeleton h-8 rounded-xl" />
-          <div className="mt-3 space-y-2">{Array.from({ length: 6 }, (_, index) => <div key={index} className="skeleton h-14 rounded-xl" />)}</div>
+        <div className="flex items-center gap-2">
+          <div className="skeleton hidden h-8 w-24 rounded-lg sm:block" />
+          <div className="skeleton h-9 w-24 rounded-lg" />
+          <div className="skeleton h-9 w-16 rounded-lg" />
+          <div className="skeleton hidden h-9 w-24 rounded-lg sm:block" />
+          <div className="skeleton h-10 w-36 rounded-full" />
         </div>
-        <div className="p-4 sm:p-6">
-          <div className="skeleton mx-auto aspect-video max-h-[78vh] max-w-[900px] rounded-2xl" />
+      </div>
+
+      {/* Fixed 3-column Workspace: Trình tự | Canvas + Filmstrip ngang | Inspector */}
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[224px_minmax(0,1fr)_336px] xl:grid-cols-[240px_minmax(0,1fr)_360px]">
+        {/* Cột trái: Trình tự */}
+        <div className="hidden min-h-0 flex-col border-r border-slate-200 bg-slate-50/75 p-3 lg:flex">
+          <div className="flex items-center justify-between">
+            <div className="skeleton h-7 w-24 rounded-lg" />
+            <div className="skeleton size-8 rounded-lg" />
+          </div>
+          <div className="mt-3 space-y-2">
+            {Array.from({ length: 5 }, (_, index) => (
+              <div key={index} className="skeleton h-12 rounded-xl" />
+            ))}
+            <div className="skeleton h-10 rounded-xl" />
+          </div>
         </div>
-        <div className="hidden border-l border-slate-200 bg-slate-50 p-2 lg:block">
-          <div className="skeleton mx-auto size-10 rounded-xl" />
-          <div className="skeleton mx-auto mt-2 size-10 rounded-xl" />
-          <div className="skeleton mx-auto mt-2 size-10 rounded-xl" />
+
+        {/* Vùng giữa: Header bar + Canvas auto-fit + Dải slide ngang ở đáy */}
+        <div className="flex min-h-0 flex-col bg-slate-100/75">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200/80 bg-white/90 px-4">
+            <div className="skeleton h-5 w-40 rounded-lg" />
+            <div className="skeleton h-7 w-36 rounded-lg" />
+          </div>
+          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+            <div className="skeleton aspect-video w-full max-w-[720px] rounded-2xl shadow-sm" />
+          </div>
+          <div className="flex h-[192px] shrink-0 flex-col border-t border-slate-200/90 bg-white px-3 py-2.5">
+            <div className="mb-2.5 flex items-center justify-between">
+              <div className="skeleton h-5 w-32 rounded-md" />
+              <div className="skeleton h-7 w-24 rounded-lg" />
+            </div>
+            <div className="flex items-center gap-2.5 overflow-hidden">
+              {Array.from({ length: 5 }, (_, index) => (
+                <div key={index} className="skeleton aspect-video w-[136px] shrink-0 rounded-xl" />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Cột phải: Inspector với thanh 3 tab ở đầu */}
+        <div className="hidden min-h-0 flex-col border-l border-slate-200 bg-white lg:flex">
+          <div className="border-b border-slate-200/80 bg-slate-50/80 p-2">
+            <div className="grid grid-cols-3 gap-1">
+              <div className="skeleton h-8 rounded-lg" />
+              <div className="skeleton h-8 rounded-lg" />
+              <div className="skeleton h-8 rounded-lg" />
+            </div>
+          </div>
+          <div className="space-y-4 p-4">
+            <div className="skeleton h-10 rounded-xl" />
+            <div className="skeleton h-10 rounded-xl" />
+            <div className="grid grid-cols-2 gap-2">
+              <div className="skeleton h-10 rounded-xl" />
+              <div className="skeleton h-10 rounded-xl" />
+            </div>
+            <div className="skeleton h-10 rounded-xl" />
+            <div className="skeleton h-10 rounded-xl" />
+          </div>
         </div>
       </div>
     </div>
