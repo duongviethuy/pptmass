@@ -421,9 +421,9 @@ export default function ImageStorage() {
       {error && <p className="mb-4 rounded-xl bg-rose-50 px-4 py-2.5 text-sm font-semibold text-rose-800">{error}</p>}
 
       {isLoading ? (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {Array.from({ length: 8 }, (_, index) => (
-            <div key={index} className="skeleton h-60 rounded-2xl border border-slate-200" />
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          {Array.from({ length: 10 }, (_, index) => (
+            <div key={index} className="skeleton h-48 rounded-xl border border-slate-200" />
           ))}
         </div>
       ) : filtered.length === 0 ? (
@@ -439,7 +439,7 @@ export default function ImageStorage() {
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
           {filtered.map((item) => {
             const key = item.id ?? item.objectPath;
             const isEditing = Boolean(item.id && editingId === item.id);
@@ -447,24 +447,24 @@ export default function ImageStorage() {
             const isToggling = Boolean(item.id && togglingId === item.id);
 
             return (
-              <article key={key} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+              <article key={key} className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs transition hover:border-violet-300">
                 <div className="relative aspect-video bg-slate-100">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={item.publicUrl} alt={item.displayName} className="size-full object-cover" />
                   <span
                     className={cn(
-                      "absolute top-2 left-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-xs",
+                      "absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold shadow-xs backdrop-blur-xs",
                       item.visibility === "public"
                         ? "bg-violet-600/90 text-white"
                         : "bg-slate-900/75 text-white",
                     )}
                   >
-                    {item.visibility === "public" ? <Globe className="size-3" /> : <Lock className="size-3" />}
+                    {item.visibility === "public" ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
                     {item.visibility === "public" ? "Công khai" : "Riêng tư"}
                   </span>
                 </div>
 
-                <div className="p-3">
+                <div className="p-2.5">
                   {isEditing ? (
                     <div className="flex items-center gap-1">
                       <input
@@ -532,12 +532,12 @@ export default function ImageStorage() {
                     </span>
                   </p>
 
-                  <div className="mt-3 flex gap-1.5">
+                  <div className="mt-2.5 flex gap-1">
                     <button
                       type="button"
                       onClick={() => setPreviewItem(item)}
                       title="Xem trước ảnh kích thước lớn"
-                      className="ui-touch inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700"
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/50 hover:text-violet-700"
                     >
                       <Eye className="size-3.5" />
                       Xem trước
@@ -549,16 +549,16 @@ export default function ImageStorage() {
                         disabled={isToggling}
                         onClick={() => void handleToggleVisibility(item)}
                         title={item.visibility === "public" ? "Đang Công khai — bấm để chuyển sang Riêng tư" : "Đang Riêng tư — bấm để chuyển sang Công khai"}
-                        className="group/vis ui-touch inline-flex size-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-60"
+                        className="group/vis inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-60"
                       >
                         {isToggling ? (
-                          <Loader2 className="size-4 animate-spin" />
+                          <Loader2 className="size-3.5 animate-spin" />
                         ) : item.visibility === "public" ? (
-                          <span className="relative inline-flex size-4 items-center justify-center" aria-hidden>
-                            <Globe className="size-4" />
+                          <span className="relative inline-flex size-3.5 items-center justify-center" aria-hidden>
+                            <Globe className="size-3.5" />
                             <svg
                               viewBox="0 0 24 24"
-                              className="pointer-events-none absolute inset-0 size-4 opacity-0 transition-opacity duration-150 group-hover/vis:opacity-100"
+                              className="pointer-events-none absolute inset-0 size-3.5 opacity-0 transition-opacity duration-150 group-hover/vis:opacity-100"
                               fill="none"
                             >
                               <line x1="3" y1="3" x2="21" y2="21" stroke="white" strokeWidth="4.2" strokeLinecap="round" />
@@ -567,8 +567,8 @@ export default function ImageStorage() {
                           </span>
                         ) : (
                           <>
-                            <Lock className="size-4 group-hover/vis:hidden" aria-hidden />
-                            <LockOpen className="hidden size-4 group-hover/vis:block" aria-hidden />
+                            <Lock className="size-3.5 group-hover/vis:hidden" aria-hidden />
+                            <LockOpen className="hidden size-3.5 group-hover/vis:block" aria-hidden />
                           </>
                         )}
                       </button>
@@ -579,10 +579,10 @@ export default function ImageStorage() {
                         type="button"
                         onClick={() => void handleDelete(item)}
                         disabled={deletingKey === key}
-                        className="ui-touch inline-flex size-9 items-center justify-center rounded-lg border border-rose-100 text-rose-600 hover:bg-rose-50 disabled:opacity-60"
+                        className="inline-flex size-8 items-center justify-center rounded-lg border border-rose-100 text-rose-600 hover:bg-rose-50 disabled:opacity-60"
                         title="Xóa ảnh"
                       >
-                        {deletingKey === key ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                        {deletingKey === key ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
                       </button>
                     )}
                   </div>

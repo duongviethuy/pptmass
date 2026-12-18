@@ -1832,7 +1832,7 @@ function SectionStudioEditorInner({
     return () => window.removeEventListener("paste", handleWindowPasteImage);
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!workspaceMode) return;
     const el = canvasStageRef.current;
     if (!el) return;
@@ -1864,11 +1864,12 @@ function SectionStudioEditorInner({
   const computedFitWidth = useMemo(() => {
     if (!workspaceMode || !stageSize) return canvasBaseWidth;
     const slideRatio = aspectRatio === "4:3" ? 4 / 3 : 16 / 9;
-    const navReserve = section.kind !== "image" && editableSlides.length > 1 ? 104 : 0;
+    // Giữ vùng đệm ngang cố định cho mọi loại slide (văn bản 1/nhiều slide & slide ảnh) để canvas không nhảy kích thước khi chuyển mục
+    const navReserve = 104;
     const availW = Math.max(220, stageSize.width - navReserve - 40);
     const availH = Math.max(150, stageSize.height - 28);
     return Math.min(availW, availH * slideRatio);
-  }, [workspaceMode, stageSize, canvasBaseWidth, aspectRatio, section.kind, editableSlides.length]);
+  }, [workspaceMode, stageSize, canvasBaseWidth, aspectRatio]);
   const canvasMaxWidth = Math.max(200, Math.round((computedFitWidth * canvasZoom) / 100));
 
   return (
@@ -1902,13 +1903,13 @@ function SectionStudioEditorInner({
             workspaceMode ? "min-h-0 overflow-hidden" : "mx-auto max-w-[880px] gap-3",
           )}
         >
-          {/* Thanh trên cùng của vùng giữa: tiêu đề mục + zoom/Fit + bật/tắt dải slide */}
+          {/* Thanh trên cùng của vùng giữa: cố định chiều cao 44px cho cả văn bản và ảnh để không nhảy layout */}
           <div
             className={cn(
-              "flex shrink-0 flex-wrap items-center justify-between gap-2",
+              "flex shrink-0 items-center justify-between gap-2",
               workspaceMode
-                ? "border-b border-slate-200/80 bg-white/90 px-3.5 py-2 backdrop-blur-xs"
-                : "gap-2.5",
+                ? "h-11 flex-nowrap border-b border-slate-200/80 bg-white/90 px-3.5 backdrop-blur-xs"
+                : "flex-wrap gap-2.5",
             )}
           >
             {headerSlot ? (
@@ -1970,22 +1971,20 @@ function SectionStudioEditorInner({
                 >
                   <Maximize2 className="size-3" /> Fit
                 </button>
-                {section.kind !== "image" && (
-                  <button
-                    type="button"
-                    onClick={() => setShowFilmstrip((v) => !v)}
-                    title={showFilmstrip ? "Thu gọn dải slide để mở rộng canvas" : "Hiện dải slide bên dưới"}
-                    className={cn(
-                      "ml-1 inline-flex h-7 items-center gap-1 rounded-lg border px-2 transition",
-                      showFilmstrip
-                        ? "border-violet-200 bg-violet-50 text-violet-700"
-                        : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:text-violet-700",
-                    )}
-                  >
-                    <Film className="size-3.5" />
-                    <span className="hidden sm:inline">{showFilmstrip ? "Ẩn dải slide" : "Hiện dải slide"}</span>
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowFilmstrip((v) => !v)}
+                  title={showFilmstrip ? "Thu gọn dải slide để mở rộng canvas" : "Hiện dải slide bên dưới"}
+                  className={cn(
+                    "ml-1 inline-flex h-7 items-center gap-1 rounded-lg border px-2 transition",
+                    showFilmstrip
+                      ? "border-violet-200 bg-violet-50 text-violet-700"
+                      : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:text-violet-700",
+                  )}
+                >
+                  <Film className="size-3.5" />
+                  <span className="hidden sm:inline">{showFilmstrip ? "Ẩn dải slide" : "Hiện dải slide"}</span>
+                </button>
                 {!focusMode && onToggleInspector && (
                   <button
                     type="button"
@@ -2438,13 +2437,57 @@ function SectionStudioEditorInner({
             )}
           </div>
 
-          {/* Dải hình thu nhỏ (Thumbnail Filmstrip) gắn cố định ở đáy Center Workspace, không bị đẩy khỏi viewport */}
+          {/* Dải hình thu nhỏ (Thumbnail Filmstrip) đồng nhất chiều cao cho cả slide ảnh và bộ slide văn bản */}
+          {section.kind === "image" && showFilmstrip && (
+            <div
+              className={cn(
+                "flex min-w-0 shrink-0 flex-col bg-white",
+                workspaceMode
+                  ? "h-[192px] border-t border-slate-200/90 px-3 py-2"
+                  : "rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs",
+              )}
+            >
+              <div className="mb-2 flex items-center justify-between gap-2 px-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-800">Slide ảnh (1 / 1)</span>
+                  <span className="hidden text-[11px] text-slate-400 sm:inline">
+                    Ảnh toàn màn hình · Kéo thả hoặc Ctrl+V ảnh trực tiếp vào khung xem trước
+                  </span>
+                </div>
+              </div>
+              <div className="flex min-h-0 flex-1 items-center gap-2 overflow-x-auto pb-1">
+                <div className="relative flex w-[136px] shrink-0 flex-col overflow-hidden rounded-xl border-2 border-violet-600 bg-slate-50 shadow-xs">
+                  <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
+                    {section.imageUrl ? (
+                      /* eslint-disable-next-line @next/next/no-img-element */
+                      <img
+                        src={section.imageUrl}
+                        alt={section.title || "Ảnh toàn màn hình"}
+                        className="size-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex size-full items-center justify-center text-slate-300">
+                        <ImageIcon className="size-6" />
+                      </div>
+                    )}
+                    <span className="absolute top-1 left-1 rounded bg-violet-600 px-1.5 py-0.5 text-[9px] font-bold text-white">
+                      1
+                    </span>
+                  </div>
+                  <div className="truncate bg-white px-2 py-1 text-[10px] font-semibold text-slate-700">
+                    {section.title || "Ảnh toàn màn"}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {section.kind !== "image" && showFilmstrip && (
             <div
               className={cn(
-                "min-w-0 shrink-0 bg-white",
+                "flex min-w-0 shrink-0 flex-col bg-white",
                 workspaceMode
-                  ? "border-t border-slate-200/90 px-3 py-2"
+                  ? "h-[192px] border-t border-slate-200/90 px-3 py-2"
                   : "rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs",
               )}
             >

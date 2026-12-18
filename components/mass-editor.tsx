@@ -22,9 +22,6 @@ import {
   LayoutList,
   Loader2,
   Monitor,
-  PanelLeft,
-  PanelLeftOpen,
-  PanelRight,
   Pencil,
   Play,
   Plus,
@@ -41,6 +38,7 @@ import { createPortal } from "react-dom";
 
 import { saveMassSlide } from "@/app/editor/actions";
 import { deleteSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
+import { AddSequenceModal } from "@/components/editor/add-sequence-modal";
 import { EditorHeaderNav } from "@/components/editor/editor-header-nav";
 import { NavbarBrand } from "@/components/navigation/navbar-brand";
 import { ImageSectionUploader } from "@/components/editor/image-section-uploader";
@@ -164,8 +162,7 @@ export default function MassEditor({
   const [savingSlideStage, setSavingSlideStage] = useState<"uploading" | "saving" | null>(null);
   const [selectedId, setSelectedId] = useState<string>(() => (initialMass ?? mass).sections[0]?.id ?? "");
   const [activeSlideIdxInSection, setActiveSlideIdxInSection] = useState(0);
-  const [leftSidebarCollapsed, setLeftSidebarCollapsed] = useState(false);
-  const [hideInspector, setHideInspector] = useState(false);
+  const [showAddSequenceModal, setShowAddSequenceModal] = useState(false);
   const focusMode = true;
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [historyAvailability, setHistoryAvailability] = useState({ canUndo: false, canRedo: false });
@@ -516,16 +513,21 @@ export default function MassEditor({
     setShowSongLibraryModal(false);
   }
 
-  function addSection(kind: "text" | "image", targetIndex: number | null = mass.sections.length) {
+  function addSection(
+    kind: "text" | "image",
+    targetIndex: number | null = mass.sections.length,
+    customTitle?: string,
+  ) {
     if (readOnly) return;
     const id = `${kind}-${generateUuid()}`;
+    const cleanedTitle = customTitle?.trim();
     const section: MassSection =
       kind === "image"
-        ? { id, kind, title: "ẢNH BÌA LỄ", imageCategory: "cover", imageFit: "cover" }
+        ? { id, kind, title: cleanedTitle || "ẢNH BÌA LỄ", imageCategory: "cover", imageFit: "cover" }
         : {
             id,
             kind: "text",
-            title: "NỘI DUNG MỚI",
+            title: cleanedTitle || "NỘI DUNG MỚI",
             content: "Nhập nội dung hiển thị trên slide.",
             slides: [
               {
@@ -651,10 +653,14 @@ export default function MassEditor({
     }
   }
 
-  function insertSavedSection(saved: SavedSection) {
+  function insertSavedSection(saved: SavedSection, customTitle?: string) {
     if (readOnly) return;
     const newId = `${saved.kind}-${generateUuid()}`;
     const cloned = cloneSectionWithNewId(saved.sectionData, newId, { overrideSavedSectionId: saved.id });
+    const cleanedTitle = customTitle?.trim();
+    if (cleanedTitle) {
+      cloned.title = cleanedTitle;
+    }
     setMass((current) => ({ ...current, sections: [...current.sections, cloned] }));
     setSelectedId(newId);
     setActiveSlideIdxInSection(0);
@@ -1013,15 +1019,6 @@ export default function MassEditor({
       <header className={cn("sticky top-0 z-30 shrink-0 border-b border-slate-200/90 bg-white/95 backdrop-blur-xl", focusMode && "focus-topbar-in")}>
         {focusMode ? (
           <div className="flex h-16 w-full items-center gap-2 overflow-x-auto scrollbar-none px-3 sm:gap-2.5 sm:px-4 lg:px-5">
-            <button
-              type="button"
-              onClick={() => setLeftSidebarCollapsed((v) => !v)}
-              title={leftSidebarCollapsed ? "Mở rộng cột Trình tự" : "Thu gọn cột Trình tự"}
-              aria-label={leftSidebarCollapsed ? "Mở rộng cột Trình tự" : "Thu gọn cột Trình tự"}
-              className="hidden size-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 lg:inline-flex"
-            >
-              {leftSidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeft className="size-4" />}
-            </button>
             <NavbarBrand />
             <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
             <div className="min-w-[130px] flex-1">
@@ -1039,10 +1036,41 @@ export default function MassEditor({
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
-              <label className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-semibold text-slate-600 transition hover:border-violet-300" title="Ngày trình chiếu">
-                <CalendarDays className="size-3.5 shrink-0 text-violet-600" />
-                <input ref={dateInputRef} type="date" value={mass.celebrationDate} disabled={readOnly} onChange={(event) => updateMassField("celebrationDate", event.target.value)} aria-label="Ngày trình chiếu" className="w-[106px] bg-transparent outline-none" />
-              </label>
+              <div
+                onClick={() => {
+                  if (readOnly) return;
+                  const input = dateInputRef.current;
+                  if (!input) return;
+                  if (typeof input.showPicker === "function") {
+                    try {
+                      input.showPicker();
+                    } catch {
+                      input.focus();
+                    }
+                  } else {
+                    input.focus();
+                  }
+                }}
+                title="Ngày trình chiếu (dd/mm/yyyy)"
+                className={cn(
+                  "relative flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-[11px] font-semibold text-slate-700 transition focus-within:border-violet-400",
+                  readOnly ? "cursor-not-allowed opacity-70" : "cursor-pointer hover:border-violet-300",
+                )}
+              >
+                <CalendarDays className="pointer-events-none size-3.5 shrink-0 text-violet-600" />
+                <span className={cn("pointer-events-none select-none tabular-nums", !mass.celebrationDate && "text-slate-400")}>
+                  {mass.celebrationDate ? formatIsoDateVi(mass.celebrationDate) : "dd/mm/yyyy"}
+                </span>
+                <input
+                  ref={dateInputRef}
+                  type="date"
+                  value={mass.celebrationDate}
+                  disabled={readOnly}
+                  onChange={(event) => updateMassField("celebrationDate", event.target.value)}
+                  aria-label="Ngày trình chiếu"
+                  className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                />
+              </div>
               <Link href="/account?tab=presentation" title="Tỷ lệ & lề slide trong cài đặt trình chiếu" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold whitespace-nowrap text-slate-600 transition hover:border-violet-300 hover:text-violet-700">
                 <Monitor className="size-3.5 shrink-0 text-violet-600" /> {mass.aspectRatio}
               </Link>
@@ -1059,20 +1087,6 @@ export default function MassEditor({
             <button type="button" disabled={isExporting} onClick={handleExportPptx} title="Xuất tệp PowerPoint (.pptx)" aria-label="Xuất PowerPoint" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold whitespace-nowrap text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-700 disabled:opacity-50">
               {isExporting ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Download className="size-3.5 shrink-0" />}
               <span>{isExporting ? "Đang xuất..." : "Xuất PPTX"}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setHideInspector((v) => !v)}
-              title={hideInspector ? "Mở bảng Tùy chỉnh slide" : "Thu gọn bảng Tùy chỉnh slide"}
-              aria-label={hideInspector ? "Mở bảng Tùy chỉnh slide" : "Thu gọn bảng Tùy chỉnh slide"}
-              className={cn(
-                "hidden size-8 shrink-0 items-center justify-center rounded-lg border transition lg:inline-flex",
-                hideInspector
-                  ? "border-violet-200 bg-violet-50 text-violet-700"
-                  : "border-slate-200 bg-white text-slate-500 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
-              )}
-            >
-              <PanelRight className="size-4" />
             </button>
             <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
             <div className="flex shrink-0 items-center">{userMenu}</div>
@@ -1099,15 +1113,6 @@ export default function MassEditor({
         {/* Contextual toolbar riêng cho editor: gộp metadata + thao tác chính */}
         <div className="border-t border-slate-200/80 bg-slate-50/60">
           <div className="mx-auto flex max-w-[1320px] items-center gap-2 overflow-x-auto scrollbar-none px-3 py-1.5 sm:px-6 lg:gap-2.5 lg:px-8">
-            <button
-              type="button"
-              onClick={() => setLeftSidebarCollapsed((v) => !v)}
-              title={leftSidebarCollapsed ? "Mở rộng trình tự" : "Thu gọn trình tự"}
-              aria-label={leftSidebarCollapsed ? "Mở rộng trình tự" : "Thu gọn trình tự"}
-              className="hidden size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:text-violet-700 lg:inline-flex"
-            >
-              {leftSidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeft className="size-4" />}
-            </button>
             <input
               value={mass.title}
               disabled={readOnly}
@@ -1182,15 +1187,6 @@ export default function MassEditor({
             </span>
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setHideInspector((v) => !v)}
-                title={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
-                aria-label={hideInspector ? "Hiện bảng tùy chỉnh" : "Ẩn bảng tùy chỉnh"}
-                className="hidden size-9 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:text-violet-700 lg:inline-flex"
-              >
-                <PanelRight className="size-4" />
-              </button>
               <button
                 type="button"
                 disabled={totalDeckItems === 0}
@@ -1285,30 +1281,21 @@ export default function MassEditor({
         className={cn(
           "grid w-full min-w-0 flex-1 grid-cols-1 lg:min-h-0 lg:overflow-hidden",
           focusMode
-            ? cn(
-                "focus-workspace",
-                leftSidebarCollapsed
-                  ? "lg:grid-cols-[52px_minmax(0,1fr)]"
-                  : "lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]",
-              )
-            : leftSidebarCollapsed
-              ? "lg:h-[calc(100vh-110px)] lg:grid-cols-[56px_minmax(0,1fr)]"
-              : "lg:h-[calc(100vh-110px)] lg:grid-cols-[220px_minmax(0,1fr)]",
+            ? "focus-workspace lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]"
+            : "lg:h-[calc(100vh-110px)] lg:grid-cols-[220px_minmax(0,1fr)]",
         )}
       >
         <aside
           className={cn(
             "flex min-h-0 min-w-0 flex-col border-b border-slate-200 bg-white lg:h-full lg:overflow-hidden lg:border-r lg:border-b-0",
-            focusMode && !leftSidebarCollapsed && "focus-sequence-nav border-slate-200/90 bg-slate-50/75 p-3",
-            leftSidebarCollapsed && "hidden items-center bg-slate-50/75 px-1.5 py-3 lg:flex",
-            !focusMode && !leftSidebarCollapsed && "p-3 sm:p-4",
+            focusMode ? "focus-sequence-nav border-slate-200/90 bg-slate-50/75 p-3" : "p-3 sm:p-4",
           )}
         >
-          {focusMode && !leftSidebarCollapsed ? (
+          {focusMode ? (
             <>
               <div className="mb-3 flex items-center justify-between gap-2 px-1">
                 <div><h2 className="flex items-center gap-2 text-xs font-bold text-slate-800"><LayoutList className="size-3.5 text-violet-600" /> Trình tự</h2><p className="mt-1 text-[10px] text-slate-500">{mass.sections.length} mục · {totalSlides} slide</p></div>
-                {!readOnly && <button type="button" onClick={() => addSection("text", mass.sections.length)} title="Thêm trình tự" aria-label="Thêm trình tự" className="flex size-8 items-center justify-center rounded-lg border border-violet-200 bg-white text-violet-700 transition hover:bg-violet-50"><Plus className="size-4" /></button>}
+                {!readOnly && <button type="button" onClick={() => setShowAddSequenceModal(true)} title="Thêm vào trình tự" aria-label="Thêm vào trình tự" className="flex size-8 items-center justify-center rounded-lg border border-violet-200 bg-white text-violet-700 transition hover:bg-violet-50"><Plus className="size-4" /></button>}
               </div>
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-0.5 pb-1">
                 <DndContext
@@ -1352,101 +1339,24 @@ export default function MassEditor({
                       document.body,
                     )}
                 </DndContext>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAddSequenceModal(true)}
+                    className="mt-1.5 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300 bg-white/80 px-3 text-xs font-bold text-violet-700 transition hover:border-violet-400 hover:bg-violet-50"
+                  >
+                    <Plus className="size-4 shrink-0" />
+                    <span>Thêm vào trình tự</span>
+                  </button>
+                )}
               </div>
-              {!readOnly && (
-                <div className="mt-2 shrink-0 space-y-1.5 border-t border-slate-200/80 pt-2">
-                  <p className="px-0.5 text-[10px] font-bold text-slate-500">Thêm vào trình tự</p>
-                  <div className="grid grid-cols-2 gap-1">
-                    <button
-                      type="button"
-                      onClick={() => addSection("text", mass.sections.length)}
-                      title="Thêm mục văn bản mới vào trình tự"
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-white px-2 py-1.5 text-[10px] font-bold text-violet-700 transition hover:bg-violet-50"
-                    >
-                      <Plus className="size-3 shrink-0" /> <span>Văn bản</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => addSection("image", mass.sections.length)}
-                      title="Thêm mục ảnh toàn màn hình vào trình tự"
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-amber-200 bg-amber-50/70 px-2 py-1.5 text-[10px] font-bold text-amber-700 transition hover:bg-amber-100/70"
-                    >
-                      <Plus className="size-3 shrink-0" /> <span>Ảnh</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowSongLibraryModal(true)}
-                      title="Thêm mục bài hát có sẵn vào trình tự"
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-rose-200 bg-rose-50/70 px-2 py-1.5 text-[10px] font-bold text-rose-700 transition hover:bg-rose-100/70"
-                    >
-                      <Plus className="size-3 shrink-0" /> <span>Bài hát</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSavedPickerQuery("");
-                        setShowSavedSectionPicker(true);
-                      }}
-                      title="Thêm mục đã lưu từ thư viện vào trình tự"
-                      className="inline-flex items-center justify-center gap-1 rounded-lg border border-violet-200 bg-violet-50/70 px-2 py-1.5 text-[10px] font-bold text-violet-700 transition hover:bg-violet-100/70"
-                    >
-                      <Layers className="size-3 shrink-0" /> <span>Mục đã lưu</span>
-                    </button>
-                  </div>
-                </div>
-              )}
               <div className="mt-2 flex shrink-0 items-center justify-between gap-2 border-t border-slate-200/80 px-1 pt-2 text-[10px] text-slate-500">
                 <span className="truncate">{selectedSection?.title || "Chọn một mục"}</span>
                 <Link href="/sections" className="inline-flex shrink-0 items-center gap-1 font-semibold text-violet-700 hover:text-violet-900">
-                  <Layers className="size-3" /> Quản lý thư viện
+                  <Layers className="size-3" /> Slide nhỏ đã lưu
                 </Link>
               </div>
             </>
-          ) : leftSidebarCollapsed ? (
-            <div className="hidden w-full flex-col items-center gap-2 lg:flex">
-              <button
-                type="button"
-                onClick={() => setLeftSidebarCollapsed(false)}
-                title="Mở rộng trình tự Thánh lễ"
-                aria-label="Mở rộng trình tự Thánh lễ"
-                className="flex size-9 items-center justify-center rounded-lg border border-violet-200 bg-violet-50 text-violet-700 transition hover:bg-violet-100"
-              >
-                <PanelLeftOpen className="size-4" />
-              </button>
-              <div className="flex w-full min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
-                {mass.sections.map((section, index) => (
-                  <button
-                    key={section.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedId(section.id);
-                      setActiveSlideIdxInSection(0);
-                    }}
-                    title={section.title || `Slide ${index + 1}`}
-                    aria-label={`Chọn ${section.title || `slide ${index + 1}`}`}
-                    className={cn(
-                      "flex size-8 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold transition",
-                      section.id === selectedId
-                        ? "bg-violet-700 text-white"
-                        : "text-slate-500 hover:bg-slate-100 hover:text-violet-700",
-                    )}
-                  >
-                    {index + 1}
-                  </button>
-                ))}
-              </div>
-              {!readOnly && (
-                <button
-                  type="button"
-                  onClick={() => addSection("text", mass.sections.length)}
-                  title="Thêm slide trắng"
-                  aria-label="Thêm slide trắng"
-                  className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-violet-700 transition hover:border-violet-300 hover:bg-violet-50"
-                >
-                  <Plus className="size-4" />
-                </button>
-              )}
-            </div>
           ) : (
             <>
               <div className="flex min-h-0 flex-col lg:max-h-[55%]">
@@ -1701,8 +1611,6 @@ export default function MassEditor({
             onApplyStyleToAllSlides={applyStyleToAllNonImageSections}
             headerSlot={studioHeaderSlot}
             imageInspectorSlot={studioImageInspectorSlot}
-            hideInspector={hideInspector}
-            onToggleInspector={() => setHideInspector((v) => !v)}
           />
         ) : (
           <div className="flex items-center justify-center p-10 text-sm text-slate-400">
@@ -1710,6 +1618,16 @@ export default function MassEditor({
           </div>
         )}
       </div>
+
+      {showAddSequenceModal && (
+        <AddSequenceModal
+          savedSections={savedSections}
+          onAddText={(title) => addSection("text", mass.sections.length, title)}
+          onAddImage={(title) => addSection("image", mass.sections.length, title)}
+          onAddSaved={(saved, title) => insertSavedSection(saved, title)}
+          onClose={() => setShowAddSequenceModal(false)}
+        />
+      )}
 
       {showSavedSectionPicker && (
         <div

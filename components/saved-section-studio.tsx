@@ -392,13 +392,13 @@ export default function SavedSectionStudio({
             <span className="flex size-9 items-center justify-center rounded-lg bg-teal-50 text-teal-700">
               <Layers className="size-5" />
             </span>
-            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Slide đã lưu</h1>
+            <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Slide nhỏ đã lưu</h1>
             <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
               <Lock className="size-3" /> Riêng tư
             </span>
           </div>
           <p className="mt-1.5 text-sm text-slate-500">
-            Chọn một slide đã lưu để xem trước hoặc chỉnh sửa. Bài trình chiếu có thể gồm nhiều slide.
+            Chọn một slide nhỏ đã lưu để xem trước hoặc chỉnh sửa. Bài trình chiếu có thể gồm nhiều slide.
           </p>
         </div>
 
@@ -407,14 +407,14 @@ export default function SavedSectionStudio({
       {tableMissing && (
         <div className="mb-5 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
           <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600" />
-          <p>Không thể tải danh sách slide đã lưu. Vui lòng thử lại sau.</p>
+          <p>Không thể tải danh sách slide nhỏ đã lưu. Vui lòng thử lại sau.</p>
         </div>
       )}
 
       <div className="space-y-4">
         <section className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-slate-900">Slide đã lưu ({savedList.length})</h2>
+            <h2 className="text-sm font-bold text-slate-900">Slide nhỏ đã lưu ({savedList.length})</h2>
             <button
               type="button"
               onClick={() => setShowNewKindModal(true)}
@@ -429,17 +429,17 @@ export default function SavedSectionStudio({
             <input
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
-              placeholder="Tìm slide đã lưu..."
+              placeholder="Tìm slide nhỏ đã lưu..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pr-3 pl-8 text-xs text-slate-800 outline-none focus:border-violet-400 focus:bg-white"
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
             {filteredSections.length === 0 ? (
               <div className="col-span-full rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-3 py-8 text-center text-xs text-slate-400">
                 {savedList.length === 0
-                  ? "Chưa có slide nào được lưu. Tạo slide, soạn nội dung rồi lưu để dùng lại."
-                  : "Không tìm thấy slide phù hợp."}
+                  ? "Chưa có slide nhỏ nào được lưu. Tạo slide nhỏ, soạn nội dung rồi lưu để dùng lại."
+                  : "Không tìm thấy slide nhỏ phù hợp."}
               </div>
             ) : (
               filteredSections.map((item) => {
@@ -454,51 +454,47 @@ export default function SavedSectionStudio({
                 return (
                   <div
                     key={item.id}
-                    className="group overflow-hidden rounded-xl border border-slate-200/70 bg-white transition-colors hover:border-violet-300 hover:shadow-sm"
+                    className="group overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs transition hover:border-violet-300 hover:shadow-sm"
                   >
                     <button
                       type="button"
                       onClick={() => selectSaved(item)}
                       aria-label={`Xem trước và sửa slide ${item.title}`}
-                      className="block w-full text-left"
+                      className="block w-full overflow-hidden bg-slate-100 text-left"
                     >
-                      <div className="p-2.5">
-                        <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                          {preview ? (
-                            <PresentationSlideStage
-                              slide={preview}
-                              aspectRatio={aspectRatio}
-                              slidePadding={currentSlidePadding}
-                            />
-                          ) : (
-                            <div className="flex aspect-video items-center justify-center text-xs text-slate-400">
-                              Slide trống
-                            </div>
-                          )}
+                      {preview ? (
+                        <PresentationSlideStage
+                          slide={preview}
+                          aspectRatio={aspectRatio}
+                          slidePadding={currentSlidePadding}
+                        />
+                      ) : (
+                        <div className="flex aspect-video items-center justify-center text-xs text-slate-400">
+                          Slide trống
                         </div>
-                      </div>
+                      )}
                     </button>
 
-                    <div className="flex min-w-0 items-center justify-between gap-2 border-t border-slate-100 px-2.5 py-2">
+                    <div className="flex min-w-0 items-center justify-between gap-1.5 border-t border-slate-100 px-2.5 py-2">
                       <div className="flex min-w-0 flex-1 items-center gap-2">
-                        <span title={itemMeta.label} className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", itemMeta.color)}>
-                          <ItemIcon className="size-3.5" />
+                        <span title={itemMeta.label} className={cn("flex size-6 shrink-0 items-center justify-center rounded-md", itemMeta.color)}>
+                          <ItemIcon className="size-3" />
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-bold text-slate-800" title={item.title}>{item.title}</p>
                           <p className="truncate text-[10px] text-slate-400">{itemMeta.label} · {item.updatedAtLabel}</p>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-0.5">
                         <button
                           type="button"
                           disabled={isPending}
                           onClick={() => selectSaved(item)}
                           title={`Sửa ${item.title}`}
                           aria-label={`Sửa ${item.title}`}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+                          className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
                         >
-                          <Pencil className="size-3.5" /> Sửa
+                          <Pencil className="size-3.5" />
                         </button>
                         <button
                           type="button"
@@ -506,9 +502,9 @@ export default function SavedSectionStudio({
                           onClick={() => handleDuplicate(item)}
                           title={`Nhân bản ${item.title}`}
                           aria-label={`Nhân bản ${item.title}`}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-slate-600 transition hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+                          className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
                         >
-                          <Copy className="size-3.5" /> Nhân bản
+                          <Copy className="size-3.5" />
                         </button>
                         <button
                           type="button"
@@ -516,7 +512,7 @@ export default function SavedSectionStudio({
                           onClick={() => handleDelete(item.id)}
                           title={`Xóa ${item.title}`}
                           aria-label={`Xóa ${item.title}`}
-                          className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
+                          className="inline-flex size-7 items-center justify-center rounded-md text-slate-500 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50"
                         >
                           <Trash2 className="size-3.5" />
                         </button>

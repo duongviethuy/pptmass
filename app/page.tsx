@@ -45,7 +45,7 @@ const workspaceLinks: WorkspaceLink[] = [
   },
   {
     href: "/sections",
-    title: "Slide đã lưu",
+    title: "Slide nhỏ đã lưu",
     description: "Lưu các mục thường dùng để chèn nhanh vào Thánh lễ.",
     icon: Layers3,
     tone: "bg-teal-50 text-teal-700",
