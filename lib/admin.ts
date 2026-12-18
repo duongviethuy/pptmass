@@ -66,6 +66,12 @@ export type AdminAuditLogItem = {
   createdAtLabel: string;
 };
 
+export type AdminSignupTrendPoint = {
+  date: string;
+  label: string;
+  count: number;
+};
+
 export type AdminSystemStats = {
   totalUsers: number;
   activeUsers: number;
@@ -74,6 +80,7 @@ export type AdminSystemStats = {
   moderatorUsers: number;
   memberUsers: number;
   newUsersLast7Days: number;
+  newUsersLast30Days: number;
   totalSongs: number;
   publicSongs: number;
   totalSlides: number;
@@ -81,6 +88,7 @@ export type AdminSystemStats = {
   totalPrayers: number;
   totalStorageBytes: number;
   totalStorageFiles: number;
+  signupTrend: AdminSignupTrendPoint[];
 };
 
 export type AdminOverviewResult =
@@ -223,6 +231,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         moderatorUsers: 0,
         memberUsers: 0,
         newUsersLast7Days: 0,
+        newUsersLast30Days: 0,
         totalSongs: publicSongs.length,
         publicSongs: publicSongs.filter((s) => s.isPublic).length,
         totalSlides: 0,
@@ -230,6 +239,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         totalPrayers: prayers.length,
         totalStorageBytes: 0,
         totalStorageFiles: 0,
+        signupTrend: [],
       },
       rpcMissing: false,
       storageConfigured: false,
@@ -399,9 +409,26 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
   let moderatorUsers = 0;
   let memberUsers = 0;
   let newUsersLast7Days = 0;
+  let newUsersLast30Days = 0;
   let totalSongs = 0;
   let totalSlides = 0;
   let totalSections = 0;
+  const thirtyDaysAgo = Date.now() - 30 * 24 * 60 * 60 * 1000;
+
+  // Chuỗi tăng trưởng đăng ký thực tế 14 ngày gần nhất theo múi giờ Việt Nam
+  const dayBuckets = new Map<string, number>();
+  const signupTrend: AdminSignupTrendPoint[] = [];
+  for (let offset = 13; offset >= 0; offset -= 1) {
+    const d = new Date(Date.now() - offset * 24 * 60 * 60 * 1000);
+    const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(d);
+    const shortLabel = new Intl.DateTimeFormat("vi-VN", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      day: "2-digit",
+      month: "2-digit",
+    }).format(d);
+    dayBuckets.set(isoDay, 0);
+    signupTrend.push({ date: isoDay, label: shortLabel, count: 0 });
+  }
 
   for (const u of users) {
     if (u.isActive) activeUsers += 1;
@@ -409,10 +436,22 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     if (u.role === "admin") adminUsers += 1;
     else if (u.role === "moderator") moderatorUsers += 1;
     else memberUsers += 1;
-    if (Date.parse(u.createdAt) >= sevenDaysAgo) newUsersLast7Days += 1;
+    const createdMs = Date.parse(u.createdAt);
+    if (createdMs >= sevenDaysAgo) newUsersLast7Days += 1;
+    if (createdMs >= thirtyDaysAgo) newUsersLast30Days += 1;
+    if (Number.isFinite(createdMs)) {
+      const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(createdMs));
+      if (dayBuckets.has(isoDay)) {
+        dayBuckets.set(isoDay, (dayBuckets.get(isoDay) ?? 0) + 1);
+      }
+    }
     totalSongs += u.songsCount;
     totalSlides += u.slidesCount;
     totalSections += u.sectionsCount;
+  }
+
+  for (const point of signupTrend) {
+    point.count = dayBuckets.get(point.date) ?? 0;
   }
 
   return {
@@ -432,6 +471,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       moderatorUsers,
       memberUsers,
       newUsersLast7Days,
+      newUsersLast30Days,
       totalSongs,
       publicSongs: publicSongs.filter((s) => s.isPublic).length,
       totalSlides,
@@ -439,9 +479,142 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       totalPrayers: prayers.length,
       totalStorageBytes,
       totalStorageFiles,
+      signupTrend,
     },
     rpcMissing,
     storageConfigured,
     serviceRoleConfigured,
+  };
+}
+
+export type AdminUsersPageQuery = {
+  search?: string;
+  role?: "all" | UserRole;
+  status?: "all" | "active" | "disabled";
+  sort?: "newest" | "oldest" | "name_asc";
+  page?: number;
+  pageSize?: number;
+};
+
+/**
+ * Truy vấn danh sách người dùng có tìm kiếm, lọc và phân trang ở phía server (Postgres RPC `admin_query_users`),
+ * kèm fallback an toàn về `admin_list_users` nếu DB chưa chạy migration mới.
+ */
+export async function queryAdminUsersPage(query: AdminUsersPageQuery): Promise<{
+  users: AdminUserRecord[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+}> {
+  const search = (query.search ?? "").trim();
+  const role = query.role && ["all", "admin", "moderator", "member"].includes(query.role) ? query.role : "all";
+  const status = query.status && ["all", "active", "disabled"].includes(query.status) ? query.status : "all";
+  const sort = query.sort && ["newest", "oldest", "name_asc"].includes(query.sort) ? query.sort : "newest";
+  const pageSize = Math.max(5, Math.min(100, Math.round(query.pageSize ?? 15)));
+  const page = Math.max(1, Math.round(query.page ?? 1));
+
+  const supabase = await createClient();
+  const storageConfigured = isR2StorageConfigured();
+
+  const [rpcRes, allUserFiles] = await Promise.all([
+    supabase.rpc("admin_query_users", {
+      p_search: search,
+      p_role: role,
+      p_status: status,
+      p_sort: sort,
+      p_page: page,
+      p_page_size: pageSize,
+    }),
+    storageConfigured ? listR2FilesRecursive("users", 5) : Promise.resolve([]),
+  ]);
+
+  const storageByUser = new Map<string, { bytes: number; count: number }>();
+  for (const file of allUserFiles) {
+    const ownerId = extractOwnerIdFromR2Path(file.objectPath);
+    if (ownerId) {
+      const prev = storageByUser.get(ownerId) ?? { bytes: 0, count: 0 };
+      prev.bytes += file.sizeBytes;
+      prev.count += 1;
+      storageByUser.set(ownerId, prev);
+    }
+  }
+
+  const mapRow = (row: AdminUserRpcRow): AdminUserRecord => {
+    const storageUsage = storageByUser.get(row.id) ?? { bytes: 0, count: 0 };
+    const normalizedRole: UserRole =
+      row.role === "admin" ? "admin" : row.role === "moderator" ? "moderator" : "member";
+    return {
+      id: row.id,
+      email: row.email || "",
+      displayName: row.display_name || "Thành viên",
+      saintName: row.saint_name ?? "",
+      dateOfBirth: row.date_of_birth ?? "",
+      phone: row.phone ?? "",
+      parishName: row.parish_name ?? "",
+      dioceseName: row.diocese_name ?? "",
+      ministryRole: row.ministry_role ?? "",
+      avatarUrl: normalizeAvatarDisplayUrl(row.avatar_url),
+      bio: row.bio ?? "",
+      role: normalizedRole,
+      favoriteColor: normalizeFavoriteColor(row.favorite_color),
+      adminNote: row.admin_note ?? "",
+      isActive: row.is_active !== false,
+      emailConfirmed: Boolean(row.email_confirmed_at),
+      createdAt: row.created_at,
+      createdAtLabel: formatDateTimeVi(row.created_at),
+      lastSignInAt: row.last_sign_in_at ?? null,
+      lastSignInLabel: row.last_sign_in_at ? formatDateTimeVi(row.last_sign_in_at) : "Chưa ghi nhận",
+      songsCount: toNumber(row.songs_count),
+      slidesCount: toNumber(row.slides_count),
+      sectionsCount: toNumber(row.sections_count),
+      prayersCount: toNumber(row.prayers_count),
+      usedStorageBytes: storageUsage.bytes,
+      usedFilesCount: storageUsage.count,
+    };
+  };
+
+  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+    const typedRows = rpcRes.data as Array<AdminUserRpcRow & { total_count?: number | string | null }>;
+    const totalCount = typedRows.length > 0 ? toNumber(typedRows[0].total_count) : 0;
+    return {
+      users: typedRows.map(mapRow),
+      totalCount,
+      page,
+      pageSize,
+    };
+  }
+
+  // Fallback server-side trên `admin_list_users` nếu DB chưa chạy migration `admin_query_users`
+  const fallbackRes = await supabase.rpc("admin_list_users");
+  const allRows: AdminUserRpcRow[] = Array.isArray(fallbackRes.data)
+    ? (fallbackRes.data as AdminUserRpcRow[])
+    : [];
+
+  const needle = search.toLocaleLowerCase("vi");
+  const filtered = allRows
+    .map(mapRow)
+    .filter((u) => {
+      if (role !== "all" && u.role !== role) return false;
+      if (status === "active" && !u.isActive) return false;
+      if (status === "disabled" && u.isActive) return false;
+      if (!needle) return true;
+      return (
+        u.displayName.toLocaleLowerCase("vi").includes(needle) ||
+        u.email.toLocaleLowerCase("vi").includes(needle) ||
+        u.parishName.toLocaleLowerCase("vi").includes(needle)
+      );
+    })
+    .sort((a, b) => {
+      if (sort === "oldest") return a.createdAt.localeCompare(b.createdAt);
+      if (sort === "name_asc") return a.displayName.localeCompare(b.displayName, "vi");
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+
+  const start = (page - 1) * pageSize;
+  return {
+    users: filtered.slice(start, start + pageSize),
+    totalCount: filtered.length,
+    page,
+    pageSize,
   };
 }

@@ -8,33 +8,43 @@ import {
   sanitizeImageDisplayName,
   type ImageVisibility,
 } from "@/lib/library-images";
-import { createR2PresignedGetUrl, deleteFromR2Storage } from "@/lib/r2-storage";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import {
+  buildSafeStorageSlug,
+  createR2PresignedGetUrl,
+  deleteFromR2Storage,
+  downloadFromR2Storage,
+} from "@/lib/r2-storage";
+import { buildAttachmentHeaders, isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export const maxDuration = 30;
 
+const STORAGE_BUCKET = "mass-images";
+const PRESIGNED_URL_TTL_SECONDS = 300;
+
 type LibraryImageRow = {
   id: string;
   owner_id: string;
+  folder_id?: string | null;
   object_path: string;
   display_name: string;
   visibility: ImageVisibility;
+  is_favorite?: boolean | null;
+  storage_provider?: "r2" | "supabase" | null;
   size_bytes: number;
   mime_type: string;
   created_at: string;
   updated_at: string;
 };
 
-const PRESIGNED_URL_TTL_SECONDS = 300;
-
 /**
  * Cổng phục vụ ảnh có kiểm quyền:
- * - Ảnh `public`: mọi người đều xem được, chuyển hướng sang R2 Presigned URL ngắn hạn.
- * - Ảnh `private`: CHỈ chính chủ sở hữu đã đăng nhập mới truy cập được (kể cả admin cũng không xem ảnh riêng tư của người khác qua luồng người dùng).
+ * - Ảnh `public`: mọi người đều xem được, chuyển hướng sang Presigned URL ngắn hạn (R2 hoặc Supabase Private Storage).
+ * - Ảnh `private`: CHỈ chính chủ sở hữu đã đăng nhập mới truy cập được.
+ * - Hỗ trợ `?download=1` để tải tệp ảnh trực tiếp về máy với đúng tên hiển thị.
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
   try {
@@ -43,26 +53,45 @@ export async function GET(
       return NextResponse.json({ error: "Mã hình ảnh không hợp lệ." }, { status: 400 });
     }
 
+    const wantDownload = request.nextUrl.searchParams.get("download") === "1";
     const supabase = await createClient();
     const {
       data: { user },
     } = await supabase.auth.getUser();
 
-    const { data, error } = await supabase
+    type GetLibraryImageRow = Pick<
+      LibraryImageRow,
+      "id" | "owner_id" | "object_path" | "display_name" | "visibility" | "storage_provider" | "mime_type"
+    >;
+    let row: GetLibraryImageRow | null = null;
+
+    const fullRes = await supabase
       .from("library_images")
-      .select("id, owner_id, object_path, visibility")
+      .select("id, owner_id, object_path, display_name, visibility, storage_provider, mime_type")
       .eq("id", id)
       .maybeSingle();
 
-    if (error) {
-      if (isMissingTableError(error)) {
-        return NextResponse.json({ error: "Hệ thống kho ảnh chưa được khởi tạo trên cơ sở dữ liệu." }, { status: 503 });
+    if (!fullRes.error) {
+      row = fullRes.data as GetLibraryImageRow | null;
+    } else if (isMissingColumnError(fullRes.error)) {
+      const legacyRes = await supabase
+        .from("library_images")
+        .select("id, owner_id, object_path, display_name, visibility, mime_type")
+        .eq("id", id)
+        .maybeSingle();
+      if (legacyRes.error) {
+        return NextResponse.json({ error: "Không thể truy cập hình ảnh." }, { status: 500 });
       }
-      console.error("[api/images/[id]] Failed to query image:", error.code, error.message);
+      row = legacyRes.data
+        ? { ...(legacyRes.data as Omit<GetLibraryImageRow, "storage_provider">), storage_provider: "r2" }
+        : null;
+    } else if (isMissingTableError(fullRes.error)) {
+      return NextResponse.json({ error: "Hệ thống kho ảnh chưa được khởi tạo trên cơ sở dữ liệu." }, { status: 503 });
+    } else {
+      console.error("[api/images/[id]] Failed to query image:", fullRes.error.code, fullRes.error.message);
       return NextResponse.json({ error: "Không thể truy cập hình ảnh." }, { status: 500 });
     }
 
-    const row = data as Pick<LibraryImageRow, "id" | "owner_id" | "object_path" | "visibility"> | null;
     if (!row) {
       return NextResponse.json(
         { error: user ? "Không tìm thấy hình ảnh hoặc bạn không có quyền xem." : "Vui lòng đăng nhập để xem hình ảnh này." },
@@ -79,9 +108,56 @@ export async function GET(
       }
     }
 
-    const signedUrl = createR2PresignedGetUrl(row.object_path, PRESIGNED_URL_TTL_SECONDS);
+    const provider = row.storage_provider === "supabase" ? "supabase" : "r2";
+
+    if (wantDownload) {
+      const ext = row.object_path.split(".").pop()?.toLowerCase() || "jpg";
+      const baseName = row.display_name.replace(/\.[a-z0-9]{2,5}$/i, "").trim() || "hinh-anh";
+      const fileName = `${baseName}.${ext}`;
+      const asciiFallback = `${buildSafeStorageSlug(baseName, "hinh-anh")}.${ext}`;
+
+      if (provider === "supabase") {
+        const dl = await supabase.storage.from(STORAGE_BUCKET).download(row.object_path);
+        if (dl.error || !dl.data) {
+          return NextResponse.json({ error: "Không thể tải tệp ảnh từ kho lưu trữ." }, { status: 502 });
+        }
+        const buf = Buffer.from(await dl.data.arrayBuffer());
+        return new NextResponse(new Uint8Array(buf), {
+          status: 200,
+          headers: buildAttachmentHeaders({
+            contentType: row.mime_type || "image/jpeg",
+            fileName,
+            asciiFallback,
+          }),
+        });
+      }
+
+      const downloaded = await downloadFromR2Storage(row.object_path);
+      if (!downloaded) {
+        return NextResponse.json({ error: "Không thể tải tệp ảnh từ Cloudflare R2." }, { status: 502 });
+      }
+      return new NextResponse(new Uint8Array(downloaded.buffer), {
+        status: 200,
+        headers: buildAttachmentHeaders({
+          contentType: downloaded.contentType || row.mime_type || "image/jpeg",
+          fileName,
+          asciiFallback,
+        }),
+      });
+    }
+
+    let signedUrl: string | null = null;
+    if (provider === "supabase") {
+      const signed = await supabase.storage
+        .from(STORAGE_BUCKET)
+        .createSignedUrl(row.object_path, PRESIGNED_URL_TTL_SECONDS);
+      signedUrl = signed.data?.signedUrl ?? null;
+    } else {
+      signedUrl = createR2PresignedGetUrl(row.object_path, PRESIGNED_URL_TTL_SECONDS);
+    }
+
     if (!signedUrl) {
-      return NextResponse.json({ error: "Chưa cấu hình kho lưu trữ Cloudflare R2." }, { status: 503 });
+      return NextResponse.json({ error: "Chưa cấu hình kho lưu trữ hình ảnh." }, { status: 503 });
     }
 
     const response = NextResponse.redirect(signedUrl, 302);
@@ -98,9 +174,9 @@ export async function GET(
 }
 
 /**
- * Cập nhật tên hiển thị (`displayName`) hoặc chế độ hiển thị (`visibility`: `private` | `public`).
- * Chỉ CHÍNH NGƯỜI TẢI ẢNH LÊN (`owner_id === user.id`) mới có quyền đổi tên;
- * và chỉ khi chủ sở hữu đồng thời là `admin` hoặc `moderator` mới được chuyển chế độ `private ↔ public`.
+ * Cập nhật thông tin hình ảnh (`displayName`, `visibility`, `folderId`, `isFavorite`).
+ * Chỉ CHÍNH NGƯỜI TẢI ẢNH LÊN (`owner_id === user.id`) mới có quyền cập nhật;
+ * đổi chế độ sang `public` bắt buộc chủ sở hữu là `admin` hoặc `moderator`.
  */
 export async function PATCH(
   request: NextRequest,
@@ -124,9 +200,17 @@ export async function PATCH(
     const body = (await request.json().catch(() => null)) as {
       displayName?: unknown;
       visibility?: unknown;
+      folderId?: unknown;
+      isFavorite?: unknown;
     } | null;
 
-    if (!body || (body.displayName === undefined && body.visibility === undefined)) {
+    if (
+      !body ||
+      (body.displayName === undefined &&
+        body.visibility === undefined &&
+        body.folderId === undefined &&
+        body.isFavorite === undefined)
+    ) {
       return NextResponse.json({ error: "Không có thông tin cần cập nhật." }, { status: 400 });
     }
 
@@ -151,13 +235,12 @@ export async function PATCH(
       return NextResponse.json({ error: "Không tìm thấy hình ảnh." }, { status: 404 });
     }
 
-    const isOwner = row.owner_id === user.id;
-    if (!isOwner) {
+    if (row.owner_id !== user.id) {
       return NextResponse.json({ error: "Chỉ người tải ảnh lên mới có quyền chỉnh sửa hình ảnh này." }, { status: 403 });
     }
-    const canManagePublic = await isModeratorOrAdmin(user.id);
 
-    const updates: Partial<Pick<LibraryImageRow, "display_name" | "visibility">> = {};
+    const canManagePublic = await isModeratorOrAdmin(user.id);
+    const updates: Record<string, unknown> = {};
 
     if (body.displayName !== undefined) {
       if (typeof body.displayName !== "string") {
@@ -184,6 +267,31 @@ export async function PATCH(
       updates.visibility = nextVisibility;
     }
 
+    if (body.folderId !== undefined) {
+      if (body.folderId === null || body.folderId === "") {
+        updates.folder_id = null;
+      } else if (typeof body.folderId === "string" && isValidUuid(body.folderId)) {
+        const { data: targetFolder, error: folderErr } = await supabase
+          .from("library_folders")
+          .select("id, owner_id")
+          .eq("id", body.folderId)
+          .maybeSingle();
+        if (folderErr || !targetFolder || targetFolder.owner_id !== user.id) {
+          return NextResponse.json({ error: "Thư mục đích không tồn tại hoặc không thuộc quyền của bạn." }, { status: 403 });
+        }
+        updates.folder_id = targetFolder.id;
+      } else {
+        return NextResponse.json({ error: "Mã thư mục không hợp lệ." }, { status: 400 });
+      }
+    }
+
+    if (body.isFavorite !== undefined) {
+      if (typeof body.isFavorite !== "boolean") {
+        return NextResponse.json({ error: "Trạng thái yêu thích không hợp lệ." }, { status: 400 });
+      }
+      updates.is_favorite = body.isFavorite;
+    }
+
     const { data: updated, error: updateError } = await supabase
       .from("library_images")
       .update(updates)
@@ -192,6 +300,12 @@ export async function PATCH(
       .single();
 
     if (updateError || !updated) {
+      if (updateError && isMissingColumnError(updateError)) {
+        return NextResponse.json(
+          { error: "Cơ sở dữ liệu chưa chạy migration thư mục/yêu thích mới nhất. Vui lòng chạy file migration trong supabase/migrations." },
+          { status: 503 },
+        );
+      }
       console.error("[api/images/[id]] Failed to update image:", updateError?.code, updateError?.message);
       return NextResponse.json({ error: "Không thể cập nhật thông tin hình ảnh." }, { status: 500 });
     }
@@ -202,6 +316,8 @@ export async function PATCH(
         objectPath: updated.object_path,
         displayName: updated.display_name,
         visibility: updated.visibility,
+        folderId: updates.folder_id !== undefined ? updates.folder_id : undefined,
+        isFavorite: updates.is_favorite !== undefined ? updates.is_favorite : undefined,
         url: buildLibraryImageUrl(updated.id),
       },
     });
@@ -211,7 +327,7 @@ export async function PATCH(
   }
 }
 
-/** Xóa ảnh khỏi DB và Cloudflare R2 (chỉ CHÍNH NGƯỜI TẢI ẢNH LÊN mới có quyền xóa ở kho ảnh). */
+/** Xóa ảnh khỏi DB và kho lưu trữ vật lý (chỉ CHÍNH NGƯỜI TẢI ẢNH LÊN mới có quyền xóa ở kho ảnh). */
 export async function DELETE(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> },
@@ -231,20 +347,37 @@ export async function DELETE(
       return NextResponse.json({ error: "Vui lòng đăng nhập để xóa hình ảnh." }, { status: 401 });
     }
 
-    const { data: existing, error: fetchError } = await supabase
+    type DeleteLibraryImageRow = Pick<
+      LibraryImageRow,
+      "id" | "owner_id" | "object_path" | "visibility" | "storage_provider"
+    >;
+    let row: DeleteLibraryImageRow | null = null;
+    const fullFetch = await supabase
       .from("library_images")
-      .select("id, owner_id, object_path, visibility")
+      .select("id, owner_id, object_path, visibility, storage_provider")
       .eq("id", id)
       .maybeSingle();
 
-    if (fetchError) {
-      if (isMissingTableError(fetchError)) {
-        return NextResponse.json({ error: "Bảng quản lý kho ảnh chưa được khởi tạo." }, { status: 503 });
+    if (!fullFetch.error) {
+      row = fullFetch.data as DeleteLibraryImageRow | null;
+    } else if (isMissingColumnError(fullFetch.error)) {
+      const legacyFetch = await supabase
+        .from("library_images")
+        .select("id, owner_id, object_path, visibility")
+        .eq("id", id)
+        .maybeSingle();
+      if (legacyFetch.error) {
+        return NextResponse.json({ error: "Không thể kiểm tra hình ảnh cần xóa." }, { status: 500 });
       }
+      row = legacyFetch.data
+        ? { ...(legacyFetch.data as Omit<DeleteLibraryImageRow, "storage_provider">), storage_provider: "r2" }
+        : null;
+    } else if (isMissingTableError(fullFetch.error)) {
+      return NextResponse.json({ error: "Bảng quản lý kho ảnh chưa được khởi tạo." }, { status: 503 });
+    } else {
       return NextResponse.json({ error: "Không thể kiểm tra hình ảnh cần xóa." }, { status: 500 });
     }
 
-    const row = existing as Pick<LibraryImageRow, "id" | "owner_id" | "object_path" | "visibility"> | null;
     if (!row) {
       return NextResponse.json({ error: "Không tìm thấy hình ảnh." }, { status: 404 });
     }
@@ -253,14 +386,22 @@ export async function DELETE(
       return NextResponse.json({ error: "Chỉ người tải ảnh lên mới có quyền xóa hình ảnh này." }, { status: 403 });
     }
 
-    const deletedR2 = await deleteFromR2Storage(row.object_path);
-    if (!deletedR2) {
-      return NextResponse.json({ error: "Không thể xóa tệp ảnh trên Cloudflare R2. Vui lòng thử lại." }, { status: 502 });
+    const provider = row.storage_provider === "supabase" ? "supabase" : "r2";
+    let storageDeleted = false;
+    if (provider === "supabase") {
+      const rm = await supabase.storage.from(STORAGE_BUCKET).remove([row.object_path]);
+      storageDeleted = !rm.error;
+    } else {
+      storageDeleted = await deleteFromR2Storage(row.object_path);
+    }
+
+    if (!storageDeleted) {
+      return NextResponse.json({ error: "Không thể xóa tệp ảnh trên kho lưu trữ. Vui lòng thử lại." }, { status: 502 });
     }
 
     const { error: deleteDbError } = await supabase.from("library_images").delete().eq("id", id);
     if (deleteDbError) {
-      console.error("[api/images/[id]] Deleted R2 object but failed DB row delete:", deleteDbError.code, deleteDbError.message);
+      console.error("[api/images/[id]] Deleted storage object but failed DB row delete:", deleteDbError.code, deleteDbError.message);
       return NextResponse.json({ error: "Đã xóa tệp nhưng chưa cập nhật được danh sách." }, { status: 500 });
     }
 

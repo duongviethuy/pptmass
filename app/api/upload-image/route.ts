@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
 import { isModeratorOrAdmin } from "@/lib/auth";
+import { isValidUuid } from "@/lib/format";
 import {
   buildAvatarProxyUrl,
   buildLibraryImageUrl,
@@ -14,7 +15,8 @@ import {
   isR2StorageConfigured,
   uploadToR2Storage,
 } from "@/lib/r2-storage";
-import { isMissingTableError } from "@/lib/supabase/errors";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import {
   IMAGE_ALLOWED_MIME_TYPES,
   IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
@@ -42,6 +44,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Vui lòng đăng nhập để tải hình ảnh lên." }, { status: 401 });
     }
 
+    const rate = checkRateLimit(`upload-image:${user.id}`, { limit: 45, windowMs: 60_000 });
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { error: `Bạn đang tải ảnh lên quá nhanh. Vui lòng thử lại sau ${rate.retryAfterSeconds} giây.` },
+        { status: 429 },
+      );
+    }
+
     const formData = await request.formData();
     const entry = formData.get("file");
     const rawSlideId = String(formData.get("slideId") ?? "").trim();
@@ -50,6 +60,24 @@ export async function POST(request: NextRequest) {
       rawScope === "avatar" ? "avatar" : rawScope === "section" ? "section" : rawScope === "library" ? "library" : "slide";
     const requestedVisibility = normalizeImageVisibility(String(formData.get("visibility") ?? "private").trim());
     const rawDisplayName = String(formData.get("displayName") ?? "").trim();
+    const rawFolderId = String(formData.get("folderId") ?? "").trim();
+    let validatedFolderId: string | null = null;
+
+    if (rawFolderId && scope !== "avatar") {
+      if (!isValidUuid(rawFolderId)) {
+        return NextResponse.json({ error: "Thư mục đích không hợp lệ." }, { status: 400 });
+      }
+      const { data: folderRow, error: folderErr } = await supabase
+        .from("library_folders")
+        .select("id, owner_id")
+        .eq("id", rawFolderId)
+        .maybeSingle();
+      if (!folderErr && folderRow && folderRow.owner_id === user.id) {
+        validatedFolderId = folderRow.id;
+      } else if (!folderErr || !isMissingTableError(folderErr)) {
+        return NextResponse.json({ error: "Không tìm thấy thư mục đích hoặc bạn không có quyền ghi." }, { status: 403 });
+      }
+    }
 
     if (!(entry instanceof File)) {
       return NextResponse.json({ error: "Không tìm thấy tệp ảnh được gửi lên." }, { status: 400 });
@@ -107,6 +135,60 @@ export async function POST(request: NextRequest) {
             : `users/${user.id}/slides/${rawSlideId}/${buildDatedImageFileName(compressed.extension)}`;
     const objectPath = relativePath;
 
+    const recordLibraryMetadata = async (
+      provider: "r2" | "supabase",
+      savedObjectPath: string,
+    ): Promise<{ id?: string; displayName: string; tableMissing: boolean }> => {
+      const fallbackFileName = savedObjectPath.split("/").pop() ?? "Hinh-anh.jpg";
+      const cleanName = sanitizeImageDisplayName(rawDisplayName || entry.name, fallbackFileName);
+
+      const extendedPayload = {
+        owner_id: user.id,
+        folder_id: validatedFolderId,
+        object_path: savedObjectPath,
+        display_name: cleanName,
+        visibility: requestedVisibility,
+        storage_provider: provider,
+        size_bytes: compressed.compressedBytes,
+        mime_type: compressed.contentType,
+        width: compressed.width,
+        height: compressed.height,
+      };
+
+      const firstTry = await supabase.from("library_images").insert(extendedPayload).select("id").single();
+      if (!firstTry.error && firstTry.data?.id) {
+        return { id: firstTry.data.id, displayName: cleanName, tableMissing: false };
+      }
+
+      if (firstTry.error && isMissingTableError(firstTry.error)) {
+        return { displayName: cleanName, tableMissing: true };
+      }
+
+      // Dự phòng nếu DB chưa thêm các cột mới `folder_id` / `storage_provider`
+      if (firstTry.error && isMissingColumnError(firstTry.error)) {
+        const legacyTry = await supabase
+          .from("library_images")
+          .insert({
+            owner_id: user.id,
+            object_path: savedObjectPath,
+            display_name: cleanName,
+            visibility: requestedVisibility,
+            size_bytes: compressed.compressedBytes,
+            mime_type: compressed.contentType,
+            width: compressed.width,
+            height: compressed.height,
+          })
+          .select("id")
+          .single();
+
+        if (!legacyTry.error && legacyTry.data?.id) {
+          return { id: legacyTry.data.id, displayName: cleanName, tableMissing: false };
+        }
+      }
+
+      throw new Error("METADATA_INSERT_FAILED");
+    };
+
     if (isR2StorageConfigured()) {
       const uploaded = await uploadToR2Storage({
         buffer: compressed.buffer,
@@ -120,33 +202,26 @@ export async function POST(request: NextRequest) {
         scope === "avatar" ? buildAvatarProxyUrl(user.id, Date.now()) : uploaded.publicUrl;
 
       if (scope !== "avatar") {
-        const fallbackFileName = objectPath.split("/").pop() ?? "Hinh-anh.jpg";
-        displayName = sanitizeImageDisplayName(rawDisplayName || entry.name, fallbackFileName);
-        const { data: inserted, error: insertError } = await supabase
-          .from("library_images")
-          .insert({
-            owner_id: user.id,
-            object_path: uploaded.objectPath,
-            display_name: displayName,
-            visibility: requestedVisibility,
-            size_bytes: compressed.compressedBytes,
-            mime_type: compressed.contentType,
-            width: compressed.width,
-            height: compressed.height,
-          })
-          .select("id")
-          .single();
-
-        if (!insertError && inserted?.id) {
-          imageId = inserted.id;
-          resolvedUrl = buildLibraryImageUrl(inserted.id);
-        } else if (insertError && !isMissingTableError(insertError)) {
-          console.error("[api/upload-image] Failed to record library_images metadata:", insertError.code, insertError.message);
+        try {
+          const metaRes = await recordLibraryMetadata("r2", uploaded.objectPath);
+          displayName = metaRes.displayName;
+          if (metaRes.id) {
+            imageId = metaRes.id;
+            resolvedUrl = buildLibraryImageUrl(metaRes.id);
+          }
+        } catch {
+          // Chống sinh file mồ côi trên R2 khi ghi metadata DB thất bại
+          await deleteFromR2Storage(uploaded.objectPath).catch(() => false);
+          return NextResponse.json(
+            { error: "Không thể lưu thông tin ảnh vào cơ sở dữ liệu. Tệp tải lên đã được hoàn tác an toàn." },
+            { status: 500 },
+          );
         }
       }
 
       return NextResponse.json({
         id: imageId,
+        folderId: validatedFolderId,
         displayName,
         visibility: scope === "avatar" ? undefined : requestedVisibility,
         url: resolvedUrl,
@@ -161,7 +236,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Dự phòng sang Supabase Storage nếu chưa cấu hình R2_* (bucket `mass-images`)
+    // Dự phòng sang Supabase Storage riêng tư (`mass-images` private bucket + Signed URL qua /api/images/[id])
     const { error: uploadError } = await supabase.storage.from(STORAGE_BUCKET).upload(relativePath, compressed.buffer, {
       contentType: compressed.contentType,
       cacheControl: "3600",
@@ -169,21 +244,48 @@ export async function POST(request: NextRequest) {
     });
 
     if (!uploadError) {
-      const { data: publicUrlData } = supabase.storage.from(STORAGE_BUCKET).getPublicUrl(relativePath);
-      if (publicUrlData?.publicUrl) {
-        const publicUrl =
-          scope === "avatar" ? `${publicUrlData.publicUrl}?v=${Date.now()}` : publicUrlData.publicUrl;
-        return NextResponse.json({
-          url: publicUrl,
-          objectPath: relativePath,
-          storage: "supabase" as const,
-          width: compressed.width,
-          height: compressed.height,
-          sizeBytes: compressed.compressedBytes,
-          originalBytes: compressed.originalBytes,
-          savedPercent: compressed.savedPercent,
-          format: compressed.format,
-        });
+      if (scope === "avatar") {
+        const signed = await supabase.storage.from(STORAGE_BUCKET).createSignedUrl(relativePath, 3600);
+        if (signed.data?.signedUrl) {
+          return NextResponse.json({
+            url: signed.data.signedUrl,
+            objectPath: relativePath,
+            storage: "supabase" as const,
+            width: compressed.width,
+            height: compressed.height,
+            sizeBytes: compressed.compressedBytes,
+            originalBytes: compressed.originalBytes,
+            savedPercent: compressed.savedPercent,
+            format: compressed.format,
+          });
+        }
+      } else {
+        try {
+          const metaRes = await recordLibraryMetadata("supabase", relativePath);
+          if (metaRes.id) {
+            return NextResponse.json({
+              id: metaRes.id,
+              folderId: validatedFolderId,
+              displayName: metaRes.displayName,
+              visibility: requestedVisibility,
+              url: buildLibraryImageUrl(metaRes.id),
+              objectPath: relativePath,
+              storage: "supabase" as const,
+              width: compressed.width,
+              height: compressed.height,
+              sizeBytes: compressed.compressedBytes,
+              originalBytes: compressed.originalBytes,
+              savedPercent: compressed.savedPercent,
+              format: compressed.format,
+            });
+          }
+        } catch {
+          await supabase.storage.from(STORAGE_BUCKET).remove([relativePath]).catch(() => undefined);
+          return NextResponse.json(
+            { error: "Không thể lưu thông tin ảnh vào cơ sở dữ liệu. Tệp tải lên đã được hoàn tác an toàn." },
+            { status: 500 },
+          );
+        }
       }
     }
 

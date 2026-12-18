@@ -1,0 +1,829 @@
+"use client";
+
+import {
+  AlertTriangle,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  Mail,
+  Save,
+  ShieldCheck,
+  Trash2,
+  UserCog,
+  X,
+} from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+
+import {
+  adminDeleteUserAccount,
+  adminSendPasswordReset,
+  adminSetUserPasswordDirect,
+  adminSetUserRole,
+  adminToggleUserActive,
+  adminUpdateUserProfile,
+} from "@/app/admin/actions";
+import { ROLE_BADGE_META } from "@/components/admin/admin-types";
+import type { AdminUserRecord } from "@/lib/admin";
+import type { UserRole } from "@/lib/auth";
+import { formatFileSize } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+function useEscapeClose(onClose: () => void, disabled = false) {
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !disabled) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [onClose, disabled]);
+}
+
+export function UserEditDialog({
+  user,
+  onClose,
+  onSuccess,
+  onNotify,
+}: {
+  user: AdminUserRecord;
+  onClose: () => void;
+  onSuccess: (updated: Partial<AdminUserRecord>) => void;
+  onNotify: (type: "success" | "error", message: string) => void;
+}) {
+  const [displayName, setDisplayName] = useState(user.displayName);
+  const [saintName, setSaintName] = useState(user.saintName);
+  const [phone, setPhone] = useState(user.phone);
+  const [parishName, setParishName] = useState(user.parishName);
+  const [dioceseName, setDioceseName] = useState(user.dioceseName);
+  const [ministryRole, setMinistryRole] = useState(user.ministryRole);
+  const [adminNote, setAdminNote] = useState(user.adminNote);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEscapeClose(onClose, isSubmitting);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const res = await adminUpdateUserProfile({
+        targetUserId: user.id,
+        targetEmail: user.email,
+        displayName,
+        saintName,
+        phone,
+        parishName,
+        dioceseName,
+        ministryRole,
+        adminNote,
+      });
+      if (res.status === "error") {
+        setError(res.message);
+        return;
+      }
+      onSuccess({
+        displayName: displayName.trim(),
+        saintName: saintName.trim(),
+        phone: phone.trim(),
+        parishName: parishName.trim(),
+        dioceseName: dioceseName.trim(),
+        ministryRole: ministryRole.trim(),
+        adminNote: adminNote.trim(),
+      });
+      onNotify("success", res.message);
+      onClose();
+    } catch {
+      setError("Không thể kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-user-dialog-title"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="w-full max-w-lg overflow-hidden rounded-2xl border border-slate-800 bg-[#0f1624] text-slate-100 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300">
+              <UserCog className="size-4" />
+            </span>
+            <div>
+              <h3 id="edit-user-dialog-title" className="text-sm font-bold text-white">
+                Chỉnh sửa hồ sơ người dùng
+              </h3>
+              <p className="text-[11px] text-slate-400">{user.email}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            aria-label="Đóng"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="max-h-[72vh] space-y-3.5 overflow-y-auto p-5 text-xs">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Tên hiển thị *</label>
+              <input
+                required
+                minLength={2}
+                maxLength={80}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Tên Thánh</label>
+              <input
+                maxLength={60}
+                value={saintName}
+                onChange={(e) => setSaintName(e.target.value)}
+                placeholder="VD: Phêrô"
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Số điện thoại</label>
+              <input
+                maxLength={24}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Vai trò mục vụ</label>
+              <input
+                maxLength={80}
+                value={ministryRole}
+                onChange={(e) => setMinistryRole(e.target.value)}
+                placeholder="VD: Ca trưởng"
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Giáo xứ / Cộng đoàn</label>
+              <input
+                maxLength={120}
+                value={parishName}
+                onChange={(e) => setParishName(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Giáo phận</label>
+              <input
+                maxLength={120}
+                value={dioceseName}
+                onChange={(e) => setDioceseName(e.target.value)}
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block font-semibold text-slate-300">Ghi chú quản trị nội bộ</label>
+            <textarea
+              rows={3}
+              maxLength={400}
+              value={adminNote}
+              onChange={(e) => setAdminNote(e.target.value)}
+              placeholder="Chỉ Admin hệ thống nhìn thấy ghi chú này..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-slate-100 outline-none focus:border-violet-500"
+            />
+          </div>
+
+          {error && (
+            <p className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 font-medium text-rose-200">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/60 px-5 py-3">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-60"
+          >
+            {isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+            Lưu thay đổi
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function RoleChangeDialog({
+  user,
+  onClose,
+  onSuccess,
+  onNotify,
+}: {
+  user: AdminUserRecord;
+  onClose: () => void;
+  onSuccess: (nextRole: UserRole) => void;
+  onNotify: (type: "success" | "error", message: string) => void;
+}) {
+  const [nextRole, setNextRole] = useState<UserRole>(user.role);
+  const [adminPassword, setAdminPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEscapeClose(onClose, isSubmitting);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (isSubmitting || nextRole === user.role) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const res = await adminSetUserRole({
+        targetUserId: user.id,
+        targetEmail: user.email,
+        nextRole,
+        adminPassword,
+      });
+      if (res.status === "error") {
+        setError(res.message);
+        return;
+      }
+      onSuccess(nextRole);
+      onNotify("success", res.message);
+      onClose();
+    } catch {
+      setError("Không thể kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="role-dialog-title"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-800 bg-[#0f1624] text-slate-100 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-violet-500/15 text-violet-300">
+              <ShieldCheck className="size-4" />
+            </span>
+            <div>
+              <h3 id="role-dialog-title" className="text-sm font-bold text-white">
+                Thay đổi vai trò phân quyền
+              </h3>
+              <p className="text-[11px] text-slate-400">
+                {user.displayName} · {user.email}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            aria-label="Đóng"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5 text-xs">
+          <div className="space-y-2">
+            <p className="font-semibold text-slate-300">Chọn vai trò mới</p>
+            {(["member", "moderator", "admin"] as const).map((roleOption) => {
+              const meta = ROLE_BADGE_META[roleOption];
+              const selected = nextRole === roleOption;
+              return (
+                <button
+                  key={roleOption}
+                  type="button"
+                  onClick={() => setNextRole(roleOption)}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-xl border p-3 text-left transition",
+                    selected
+                      ? "border-violet-500 bg-violet-500/15"
+                      : "border-slate-800 bg-slate-900/70 hover:border-slate-700",
+                  )}
+                >
+                  <div>
+                    <p className="font-bold text-white">{meta.label}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      {roleOption === "admin"
+                        ? "Toàn quyền quản lý hệ thống, người dùng và nhật ký kiểm toán."
+                        : roleOption === "moderator"
+                          ? "Quản lý Kinh phụng vụ, ảnh công khai và kiểm duyệt bài hát."
+                          : "Sử dụng đầy đủ tính năng soạn trình chiếu và lưu trữ cá nhân."}
+                    </p>
+                  </div>
+                  <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-bold", meta.badgeClass)}>
+                    {meta.shortLabel}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div>
+            <label htmlFor="admin-reauth-pw" className="mb-1 flex items-center gap-1.5 font-semibold text-slate-300">
+              <Lock className="size-3.5 text-violet-400" />
+              Mật khẩu xác nhận của bạn (Admin hiện tại) *
+            </label>
+            <div className="relative">
+              <input
+                id="admin-reauth-pw"
+                type={showPassword ? "text" : "password"}
+                required
+                autoComplete="current-password"
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder="Nhập mật khẩu phiên Admin hiện tại..."
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 pr-9 pl-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                className="absolute top-1/2 right-2.5 -translate-y-1/2 text-slate-400 hover:text-slate-200"
+              >
+                {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <p className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 font-medium text-rose-200">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/60 px-5 py-3">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting || nextRole === user.role || !adminPassword.trim()}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-50"
+          >
+            {isSubmitting && <Loader2 className="size-3.5 animate-spin" />}
+            Xác nhận phân quyền
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function StatusConfirmDialog({
+  user,
+  onClose,
+  onSuccess,
+  onNotify,
+}: {
+  user: AdminUserRecord;
+  onClose: () => void;
+  onSuccess: (nextActive: boolean, reason?: string) => void;
+  onNotify: (type: "success" | "error", message: string) => void;
+}) {
+  const nextActive = !user.isActive;
+  const [reason, setReason] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEscapeClose(onClose, isSubmitting);
+
+  async function handleConfirm(e: FormEvent) {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const res = await adminToggleUserActive({
+        targetUserId: user.id,
+        targetEmail: user.email,
+        nextActive,
+        reason: reason.trim() || undefined,
+      });
+      if (res.status === "error") {
+        setError(res.message);
+        return;
+      }
+      onSuccess(nextActive, reason.trim() || undefined);
+      onNotify("success", res.message);
+      onClose();
+    } catch {
+      setError("Không thể kết nối máy chủ. Vui lòng thử lại.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="status-dialog-title"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <form
+        onSubmit={(e) => void handleConfirm(e)}
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-800 bg-[#0f1624] text-slate-100 shadow-2xl"
+      >
+        <div className="p-5">
+          <div className="flex items-start gap-3">
+            <span
+              className={cn(
+                "flex size-10 shrink-0 items-center justify-center rounded-xl",
+                nextActive ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300",
+              )}
+            >
+              <AlertTriangle className="size-5" />
+            </span>
+            <div>
+              <h3 id="status-dialog-title" className="text-sm font-bold text-white">
+                {nextActive ? "Mở khóa tài khoản người dùng?" : "Tạm khóa tài khoản người dùng?"}
+              </h3>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">
+                {nextActive
+                  ? `Khôi phục quyền đăng nhập và làm việc cho ${user.displayName} (${user.email}).`
+                  : `Tài khoản ${user.displayName} (${user.email}) sẽ bị thu hồi phiên và không thể đăng nhập cho đến khi được mở lại.`}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <label className="mb-1 block text-xs font-semibold text-slate-300">
+              Lý do / Ghi chú nhật ký (tùy chọn)
+            </label>
+            <input
+              maxLength={300}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="Ghi nhận lý do vào nhật ký quản trị..."
+              className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-xs text-slate-100 outline-none focus:border-violet-500"
+            />
+          </div>
+
+          {error && (
+            <p className="mt-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/60 px-5 py-3">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className={cn(
+              "inline-flex h-9 items-center gap-1.5 rounded-lg px-4 text-xs font-bold text-white disabled:opacity-60",
+              nextActive ? "bg-emerald-600 hover:bg-emerald-500" : "bg-amber-600 hover:bg-amber-500",
+            )}
+          >
+            {isSubmitting && <Loader2 className="size-3.5 animate-spin" />}
+            {nextActive ? "Xác nhận mở khóa" : "Xác nhận tạm khóa"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function PasswordManageDialog({
+  user,
+  serviceRoleConfigured,
+  onClose,
+  onNotify,
+}: {
+  user: AdminUserRecord;
+  serviceRoleConfigured: boolean;
+  onClose: () => void;
+  onNotify: (type: "success" | "error", message: string) => void;
+}) {
+  const [mode, setMode] = useState<"email" | "direct">("email");
+  const [newPassword, setNewPassword] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEscapeClose(onClose, isSubmitting);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const res =
+        mode === "email"
+          ? await adminSendPasswordReset({ targetUserId: user.id, targetEmail: user.email })
+          : await adminSetUserPasswordDirect({
+              targetUserId: user.id,
+              targetEmail: user.email,
+              newPassword,
+            });
+      if (res.status === "error") {
+        setError(res.message);
+        return;
+      }
+      onNotify("success", res.message);
+      onClose();
+    } catch {
+      setError("Không thể kết nối máy chủ.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="pw-dialog-title"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <form
+        onSubmit={(e) => void handleSubmit(e)}
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-800 bg-[#0f1624] text-slate-100 shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-8 items-center justify-center rounded-lg bg-sky-500/15 text-sky-300">
+              <KeyRound className="size-4" />
+            </span>
+            <div>
+              <h3 id="pw-dialog-title" className="text-sm font-bold text-white">
+                Cấp lại mật khẩu
+              </h3>
+              <p className="text-[11px] text-slate-400">{user.email}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white">
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5 text-xs">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setMode("email")}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg border py-2 font-semibold transition",
+                mode === "email"
+                  ? "border-violet-500 bg-violet-500/20 text-violet-200"
+                  : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <Mail className="size-3.5" /> Gửi email đặt lại
+            </button>
+            <button
+              type="button"
+              disabled={!serviceRoleConfigured || user.role === "admin"}
+              onClick={() => setMode("direct")}
+              className={cn(
+                "flex items-center justify-center gap-1.5 rounded-lg border py-2 font-semibold transition disabled:opacity-40",
+                mode === "direct"
+                  ? "border-violet-500 bg-violet-500/20 text-violet-200"
+                  : "border-slate-800 bg-slate-900 text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <KeyRound className="size-3.5" /> Đặt trực tiếp
+            </button>
+          </div>
+
+          {mode === "email" ? (
+            <p className="rounded-lg border border-slate-800 bg-slate-900/70 p-3 leading-relaxed text-slate-300">
+              Hệ thống sẽ gửi một liên kết khôi phục mật khẩu một lần tới <strong>{user.email}</strong>.
+            </p>
+          ) : (
+            <div>
+              <label className="mb-1 block font-semibold text-slate-300">Mật khẩu tạm mới (8–72 ký tự) *</label>
+              <input
+                type="text"
+                required
+                minLength={8}
+                maxLength={72}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder="Nhập mật khẩu tạm..."
+                className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 text-slate-100 outline-none focus:border-violet-500"
+              />
+            </div>
+          )}
+
+          {error && (
+            <p className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 font-medium text-rose-200">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/60 px-5 py-3">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting || (mode === "direct" && newPassword.trim().length < 8)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-violet-600 px-4 text-xs font-bold text-white hover:bg-violet-500 disabled:opacity-50"
+          >
+            {isSubmitting && <Loader2 className="size-3.5 animate-spin" />}
+            {mode === "email" ? "Gửi liên kết" : "Đặt mật khẩu"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function DeleteUserDialog({
+  user,
+  onClose,
+  onDeleted,
+  onNotify,
+}: {
+  user: AdminUserRecord;
+  onClose: () => void;
+  onDeleted: (deletedId: string) => void;
+  onNotify: (type: "success" | "error", message: string) => void;
+}) {
+  const [confirmEmail, setConfirmEmail] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEscapeClose(onClose, isSubmitting);
+
+  const emailMatches = confirmEmail.trim().toLowerCase() === user.email.trim().toLowerCase();
+
+  async function handleDelete(e: FormEvent) {
+    e.preventDefault();
+    if (isSubmitting || !emailMatches) return;
+    setIsSubmitting(true);
+    setError(null);
+    try {
+      const res = await adminDeleteUserAccount({
+        targetUserId: user.id,
+        confirmEmail: confirmEmail.trim(),
+      });
+      if (res.status === "error") {
+        setError(res.message);
+        return;
+      }
+      onDeleted(user.id);
+      onNotify("success", res.message);
+      onClose();
+    } catch {
+      setError("Không thể kết nối máy chủ.");
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="delete-user-dialog-title"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/75 p-4 backdrop-blur-xs"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !isSubmitting) onClose();
+      }}
+    >
+      <form
+        onSubmit={(e) => void handleDelete(e)}
+        className="w-full max-w-md overflow-hidden rounded-2xl border border-rose-500/35 bg-[#0f1624] text-slate-100 shadow-2xl"
+      >
+        <div className="p-5 text-xs">
+          <div className="flex items-start gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-rose-300">
+              <Trash2 className="size-5" />
+            </span>
+            <div>
+              <h3 id="delete-user-dialog-title" className="text-sm font-bold text-white">
+                Xóa vĩnh viễn tài khoản người dùng
+              </h3>
+              <p className="mt-1 leading-relaxed text-slate-400">
+                Hành động này sẽ xóa hoàn toàn <strong>{user.displayName}</strong> cùng{" "}
+                <strong>{user.slidesCount}</strong> bài trình chiếu, <strong>{user.songsCount}</strong> bài hát,{" "}
+                <strong>{user.sectionsCount}</strong> slide nhỏ và <strong>{user.usedFilesCount}</strong> tệp lưu trữ (
+                {formatFileSize(user.usedStorageBytes)}). <strong className="text-rose-300">Không thể hoàn tác.</strong>
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4">
+            <label className="mb-1 block font-semibold text-slate-300">
+              Nhập chính xác email <code className="font-mono text-rose-300">{user.email}</code> để xác nhận:
+            </label>
+            <input
+              required
+              value={confirmEmail}
+              onChange={(e) => setConfirmEmail(e.target.value)}
+              placeholder={user.email}
+              className="h-9 w-full rounded-lg border border-slate-700 bg-slate-900 px-3 font-mono text-slate-100 outline-none focus:border-rose-500"
+            />
+          </div>
+
+          {error && (
+            <p className="mt-3 rounded-lg border border-rose-500/35 bg-rose-500/10 px-3 py-2 font-medium text-rose-200">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 border-t border-slate-800 bg-slate-900/60 px-5 py-3">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            className="h-9 rounded-lg border border-slate-700 bg-slate-800 px-3.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting || !emailMatches}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-500 disabled:opacity-45"
+          >
+            {isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
+            Xóa vĩnh viễn
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

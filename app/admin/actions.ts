@@ -9,6 +9,7 @@ import {
   isR2StorageConfigured,
 } from "@/lib/r2-storage";
 import { isValidUuid } from "@/lib/format";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { deleteSongPdfFromR2, getRequestOrigin, requireAuthorizedUser } from "@/lib/server-actions";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { isMissingRpcError } from "@/lib/supabase/errors";
@@ -210,10 +211,10 @@ export async function adminSetUserPasswordDirect(input: {
   };
 }
 
-/** Xóa vĩnh viễn tài khoản thành viên thường cùng toàn bộ dữ liệu và tệp tin đã tải lên. */
+/** Xóa vĩnh viễn tài khoản thành viên thường cùng toàn bộ dữ liệu và tệp tin đã tải lên (xác minh email trực tiếp từ DB, xóa DB trước rồi mới dọn R2). */
 export async function adminDeleteUserAccount(input: {
   targetUserId: string;
-  targetEmail: string;
+  targetEmail?: string;
   confirmEmail: string;
 }): Promise<AdminActionResult> {
   const admin = await requireAdmin();
@@ -223,29 +224,34 @@ export async function adminDeleteUserAccount(input: {
     return { status: "error", message: "Không thể tự xóa tài khoản Admin của chính bạn." };
   }
 
-  const expectedEmail = (input.targetEmail ?? "").trim().toLowerCase();
-  const typedEmail = (input.confirmEmail ?? "").trim().toLowerCase();
-  if (!expectedEmail || typedEmail !== expectedEmail) {
-    return { status: "error", message: "Email xác nhận không khớp với tài khoản cần xóa." };
+  const rate = checkRateLimit(`admin-delete-user:${admin.id}`, { limit: 10, windowMs: 10 * 60_000 });
+  if (!rate.allowed) {
+    return { status: "error", message: `Thao tác quá nhanh. Vui lòng thử lại sau ${rate.retryAfterSeconds} giây.` };
   }
 
   const supabase = await createClient();
-  const { data: targetProfile } = await supabase
+  const { data: targetProfile, error: profileErr } = await supabase
     .from("profiles")
-    .select("role")
+    .select("id, email, role")
     .eq("id", input.targetUserId)
     .maybeSingle();
 
-  if (targetProfile?.role === "admin") {
+  if (profileErr || !targetProfile) {
+    return { status: "error", message: "Không tìm thấy tài khoản cần xóa trên hệ thống." };
+  }
+
+  if (targetProfile.role === "admin") {
     return { status: "error", message: "Không thể xóa tài khoản đang có quyền Admin." };
   }
 
-  // Bước 1: Xóa sạch toàn bộ thư mục `users/{targetUserId}/` (avatar, slide, section, library, PDF) trên Cloudflare R2
-  if (isR2StorageConfigured()) {
-    await deleteDirectoryFromR2Storage(`users/${input.targetUserId}`).catch(() => false);
+  // Luôn đối chiếu với email thực tế trong cơ sở dữ liệu, KHÔNG tin targetEmail từ client
+  const dbEmail = String(targetProfile.email ?? "").trim().toLowerCase();
+  const typedEmail = (input.confirmEmail ?? "").trim().toLowerCase();
+  if (!dbEmail || typedEmail !== dbEmail) {
+    return { status: "error", message: "Email xác nhận không khớp với email thực tế của tài khoản cần xóa." };
   }
 
-  // Bước 2: Xóa tài khoản khỏi auth.users (ưu tiên Admin API nếu có key, dự phòng RPC SECURITY DEFINER)
+  // Bước 1: Xóa tài khoản khỏi auth.users TRƯỚC (ưu tiên Admin API nếu có key, dự phòng RPC SECURITY DEFINER)
   const adminClient = createAdminClient();
   if (adminClient) {
     const { error: adminDeleteError } = await adminClient.auth.admin.deleteUser(input.targetUserId);
@@ -272,17 +278,24 @@ export async function adminDeleteUserAccount(input: {
     }
   }
 
+  // Bước 2: Sau khi xóa DB thành công mới dọn thư mục `users/{targetUserId}/` trên Cloudflare R2
+  let r2Cleaned = true;
+  if (isR2StorageConfigured()) {
+    r2Cleaned = await deleteDirectoryFromR2Storage(`users/${input.targetUserId}`).catch(() => false);
+  }
+
   await writeAuditLog(supabase, {
     actorId: admin.id,
     targetUserId: input.targetUserId,
-    targetLabel: expectedEmail,
+    targetLabel: dbEmail,
     action: "delete_user",
+    details: { r2Cleaned },
   });
 
   revalidatePath("/", "layout");
   return {
     status: "success",
-    message: `Đã xóa vĩnh viễn tài khoản ${expectedEmail} cùng toàn bộ bài trình chiếu, bài hát và tệp tin liên quan.`,
+    message: `Đã xóa vĩnh viễn tài khoản ${dbEmail} cùng toàn bộ bài trình chiếu, bài hát và tệp tin liên quan.`,
   };
 }
 
@@ -319,26 +332,133 @@ export async function adminUpdateUserNote(input: {
   return { status: "success", message: "Đã lưu ghi chú quản trị." };
 }
 
-async function verifyAdminPassword(email: string, password: string): Promise<boolean> {
+const adminEditProfileSchema = z.object({
+  targetUserId: z.string().refine(isValidUuid, { error: "Mã tài khoản không hợp lệ." }),
+  displayName: z
+    .string()
+    .trim()
+    .min(2, { error: "Tên hiển thị cần ít nhất 2 ký tự." })
+    .max(80, { error: "Tên hiển thị tối đa 80 ký tự." }),
+  saintName: z.string().trim().max(60, { error: "Tên Thánh tối đa 60 ký tự." }).optional(),
+  phone: z
+    .string()
+    .trim()
+    .max(24, { error: "Số điện thoại tối đa 24 ký tự." })
+    .refine((val) => val === "" || /^[0-9+\s().-]{7,24}$/.test(val), { error: "Số điện thoại chưa hợp lệ." })
+    .optional(),
+  parishName: z.string().trim().max(120, { error: "Tên giáo xứ tối đa 120 ký tự." }).optional(),
+  dioceseName: z.string().trim().max(120, { error: "Tên giáo phận tối đa 120 ký tự." }).optional(),
+  ministryRole: z.string().trim().max(80, { error: "Vai trò mục vụ tối đa 80 ký tự." }).optional(),
+  adminNote: z.string().trim().max(400, { error: "Ghi chú tối đa 400 ký tự." }).optional(),
+});
+
+/** Chỉnh sửa thông tin hồ sơ được phép của người dùng từ Admin Dashboard kèm ghi nhật ký quản trị. */
+export async function adminUpdateUserProfile(input: {
+  targetUserId: string;
+  targetEmail?: string;
+  displayName: string;
+  saintName?: string;
+  phone?: string;
+  parishName?: string;
+  dioceseName?: string;
+  ministryRole?: string;
+  adminNote?: string;
+}): Promise<AdminActionResult> {
+  const admin = await requireAdmin();
+  if (!admin) return { status: "error", message: "Chỉ Admin mới có quyền chỉnh sửa hồ sơ người dùng." };
+
+  const parsed = adminEditProfileSchema.safeParse(input);
+  if (!parsed.success) {
+    return { status: "error", message: parsed.error.issues[0]?.message ?? "Dữ liệu hồ sơ không hợp lệ." };
+  }
+
+  const supabase = await createClient();
+  const { error: rpcError } = await supabase.rpc("admin_update_user_profile", {
+    target_user_id: parsed.data.targetUserId,
+    next_display_name: parsed.data.displayName,
+    next_saint_name: parsed.data.saintName ?? "",
+    next_phone: parsed.data.phone ?? "",
+    next_parish_name: parsed.data.parishName ?? "",
+    next_diocese_name: parsed.data.dioceseName ?? "",
+    next_ministry_role: parsed.data.ministryRole ?? "",
+    next_note: parsed.data.adminNote ?? "",
+  });
+
+  if (rpcError) {
+    // Dự phòng nếu chưa chạy migration hàm `admin_update_user_profile` mới nhưng có SUPABASE_SERVICE_ROLE_KEY
+    const adminClient = createAdminClient();
+    if (isMissingRpcError(rpcError) && adminClient) {
+      const { error: directErr } = await adminClient
+        .from("profiles")
+        .update({
+          display_name: parsed.data.displayName,
+          saint_name: parsed.data.saintName || null,
+          phone: parsed.data.phone || null,
+          parish_name: parsed.data.parishName || null,
+          diocese_name: parsed.data.dioceseName || null,
+          ministry_role: parsed.data.ministryRole || null,
+          admin_note: parsed.data.adminNote || null,
+        })
+        .eq("id", parsed.data.targetUserId);
+      if (directErr) {
+        console.error("[admin] Fallback profile update failed:", directErr.code, directErr.message);
+        return { status: "error", message: "Không thể cập nhật thông tin người dùng." };
+      }
+    } else {
+      console.error("[admin] Failed to update user profile:", rpcError.code, rpcError.message);
+      return {
+        status: "error",
+        message: isMissingRpcError(rpcError)
+          ? "Hàm cập nhật hồ sơ chưa được tạo trên DB. Vui lòng chạy migration mới nhất trong supabase/schema.sql."
+          : "Không thể cập nhật hồ sơ người dùng.",
+      };
+    }
+  }
+
+  await writeAuditLog(supabase, {
+    actorId: admin.id,
+    targetUserId: parsed.data.targetUserId,
+    targetLabel: input.targetEmail || parsed.data.displayName,
+    action: "update_user_profile",
+    details: { displayName: parsed.data.displayName },
+  });
+
+  revalidatePath("/admin");
+  return { status: "success", message: `Đã cập nhật hồ sơ tài khoản ${parsed.data.displayName}.` };
+}
+
+/**
+ * Xác thực lại mật khẩu gắn chặt với đúng phiên Admin hiện tại (`user.id === adminId` và đúng `email`).
+ * Hủy ngay token tạm để không tạo phiên thừa.
+ */
+async function verifyAdminPassword(adminId: string, email: string, password: string): Promise<boolean> {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim();
-  if (!url || !publishableKey || !email || !password) return false;
+  if (!url || !publishableKey || !adminId || !email || !password) return false;
 
   const statelessClient = createSupabaseClient(url, publishableKey, {
     auth: {
       autoRefreshToken: false,
       persistSession: false,
+      detectSessionInUrl: false,
     },
   });
 
-  const { error } = await statelessClient.auth.signInWithPassword({
-    email,
+  const { data, error } = await statelessClient.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
     password,
   });
-  return !error;
+
+  if (error || !data.user) return false;
+  const matchesCurrentAdmin =
+    data.user.id === adminId &&
+    (data.user.email ?? "").trim().toLowerCase() === email.trim().toLowerCase();
+
+  await statelessClient.auth.signOut({ scope: "local" }).catch(() => undefined);
+  return matchesCurrentAdmin;
 }
 
-/** Cấp hoặc thay đổi quyền tài khoản (`member` / `moderator` / `admin`). Luôn yêu cầu xác nhận mật khẩu của Admin hiện tại. */
+/** Cấp hoặc thay đổi quyền tài khoản (`member` / `moderator` / `admin`). Luôn yêu cầu xác nhận mật khẩu của đúng Admin hiện tại. */
 export async function adminSetUserRole(input: {
   targetUserId: string;
   targetEmail: string;
@@ -355,23 +475,43 @@ export async function adminSetUserRole(input: {
     return { status: "error", message: "Vai trò phân quyền không hợp lệ." };
   }
 
+  const rate = checkRateLimit(`admin-reauth:${admin.id}`, { limit: 6, windowMs: 10 * 60_000 });
+  if (!rate.allowed) {
+    return {
+      status: "error",
+      message: `Bạn đã nhập sai hoặc thử quá nhiều lần. Vui lòng đợi ${rate.retryAfterSeconds} giây rồi thử lại.`,
+    };
+  }
+
   const password = input.adminPassword ?? "";
   if (!password.trim()) {
     return { status: "error", message: "Vui lòng nhập mật khẩu tài khoản Admin để xác nhận phân quyền." };
   }
 
-  const isPasswordValid = await verifyAdminPassword(admin.email, password);
+  const isPasswordValid = await verifyAdminPassword(admin.id, admin.email, password);
   if (!isPasswordValid) {
     return { status: "error", message: "Mật khẩu xác nhận không chính xác. Vui lòng kiểm tra lại." };
   }
 
   const supabase = await createClient();
+  const { data: targetRow } = await supabase
+    .from("profiles")
+    .select("email, role")
+    .eq("id", input.targetUserId)
+    .maybeSingle();
+
+  const previousRole = targetRow?.role ?? "member";
+  const resolvedEmail = String(targetRow?.email || input.targetEmail || input.targetUserId);
+
   const { error } = await supabase.rpc("admin_set_user_role", {
     target_user_id: input.targetUserId,
     next_role: input.nextRole,
   });
 
   if (error) {
+    if (error.message?.includes("last active admin")) {
+      return { status: "error", message: "Không thể hạ quyền tài khoản Admin đang hoạt động cuối cùng của hệ thống." };
+    }
     if (error.code === "22023") {
       return {
         status: "error",
@@ -392,8 +532,9 @@ export async function adminSetUserRole(input: {
   await writeAuditLog(supabase, {
     actorId: admin.id,
     targetUserId: input.targetUserId,
-    targetLabel: input.targetEmail || input.targetUserId,
+    targetLabel: resolvedEmail,
     action: auditAction,
+    details: { previousRole, nextRole: input.nextRole },
   });
 
   revalidatePath("/", "layout");
@@ -401,10 +542,10 @@ export async function adminSetUserRole(input: {
     status: "success",
     message:
       input.nextRole === "admin"
-        ? `Đã cấp quyền Admin tối cao cho ${input.targetEmail}.`
+        ? `Đã cấp quyền Admin tối cao cho ${resolvedEmail}.`
         : input.nextRole === "moderator"
-          ? `Đã cấp quyền Quản trị viên (kiểm duyệt nội dung) cho ${input.targetEmail}.`
-          : `Đã chuyển vai trò của ${input.targetEmail} về Thành viên thường.`,
+          ? `Đã cấp quyền Quản trị viên (kiểm duyệt nội dung) cho ${resolvedEmail}.`
+          : `Đã chuyển vai trò của ${resolvedEmail} về Thành viên thường.`,
   };
 }
 
