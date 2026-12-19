@@ -2,16 +2,17 @@
 
 import {
   Folder,
+  FolderInput,
   FolderOpen,
   Globe,
   Loader2,
   Lock,
   LockOpen,
+  MoreVertical,
   Pencil,
   Trash2,
-  User,
 } from "lucide-react";
-import { useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import {
   DRIVE_DRAG_MIME,
@@ -23,10 +24,10 @@ import {
 import { cn } from "@/lib/utils";
 
 /**
- * Hiển thị danh sách thư mục trực tiếp ở vùng nội dung chính (phong cách Google Drive):
- * - Bấm vào thẻ/hàng để mở vào bên trong thư mục.
- * - Hỗ trợ kéo-thả đầy đủ: kéo ảnh vào thư mục, kéo thư mục vào thư mục khác, hoặc kéo tệp ảnh từ máy tính thả trực tiếp vào thư mục.
- * - Nút chuyển Công khai/Riêng tư CHỈ hiển thị cho Admin / Quản trị viên sở hữu thư mục gốc; ẩn hoàn toàn với người dùng thường.
+ * Hiển thị danh sách thư mục trực tiếp ở vùng nội dung chính:
+ * - Thiết kế tối giản, không bày dày đặc nút icon; gom thao tác vào menu `...` rõ ràng.
+ * - Hỗ trợ cả kéo-thả (ảnh vào thư mục, thư mục vào thư mục, tệp từ máy tính vào thư mục) lẫn thao tác Di chuyển bằng menu.
+ * - Nút chuyển Công khai / Riêng tư CHỈ hiển thị cho Admin / Quản trị viên sở hữu thư mục gốc.
  */
 export function FolderGrid({
   folders,
@@ -36,6 +37,7 @@ export function FolderGrid({
   busyMap,
   onOpenFolder,
   onRequestRename,
+  onRequestMove,
   onRequestToggleVisibility,
   onRequestDelete,
   onDropImagesToFolder,
@@ -49,6 +51,7 @@ export function FolderGrid({
   busyMap: Record<string, boolean>;
   onOpenFolder: (folderId: string) => void;
   onRequestRename: (folder: UserLibraryFolderItem) => void;
+  onRequestMove: (folder: UserLibraryFolderItem) => void;
   onRequestToggleVisibility: (folder: UserLibraryFolderItem) => void;
   onRequestDelete: (folder: UserLibraryFolderItem) => void;
   onDropImagesToFolder: (imageIds: string[], targetFolderId: string) => void;
@@ -57,6 +60,26 @@ export function FolderGrid({
 }) {
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
   const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
+  const [openMenuFolderId, setOpenMenuFolderId] = useState<string | null>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!openMenuFolderId) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(e.target as Node)) {
+        setOpenMenuFolderId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenuFolderId(null);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenuFolderId]);
 
   if (folders.length === 0) return null;
 
@@ -66,6 +89,7 @@ export function FolderGrid({
     e.dataTransfer.setData(DRIVE_DRAG_MIME, JSON.stringify(payload));
     e.dataTransfer.effectAllowed = "move";
     setDraggingFolderId(folder.id);
+    setOpenMenuFolderId(null);
   }
 
   function handleFolderDragEnd() {
@@ -82,16 +106,12 @@ export function FolderGrid({
     e.preventDefault();
     e.stopPropagation();
     e.dataTransfer.dropEffect = hasInternal ? "move" : "copy";
-    if (dragOverFolderId !== folder.id) {
-      setDragOverFolderId(folder.id);
-    }
+    if (dragOverFolderId !== folder.id) setDragOverFolderId(folder.id);
   }
 
   function handleFolderDragLeave(e: DragEvent, folderId: string) {
     if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-    if (dragOverFolderId === folderId) {
-      setDragOverFolderId(null);
-    }
+    if (dragOverFolderId === folderId) setDragOverFolderId(null);
   }
 
   function handleFolderDrop(e: DragEvent, folder: UserLibraryFolderItem) {
@@ -119,144 +139,173 @@ export function FolderGrid({
     }
   }
 
+  function renderFolderMenu(folder: UserLibraryFolderItem, isBusy: boolean) {
+    if (!folder.canManage) return null;
+    const isOpen = openMenuFolderId === folder.id;
+    const isPublic = folder.visibility === "public";
+
+    return (
+      <div
+        ref={isOpen ? menuContainerRef : undefined}
+        className="relative shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => setOpenMenuFolderId((cur) => (cur === folder.id ? null : folder.id))}
+          aria-label={`Tùy chọn thư mục ${folder.name}`}
+          aria-expanded={isOpen}
+          aria-haspopup="menu"
+          className={cn(
+            "inline-flex size-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-800 disabled:opacity-50",
+            isOpen
+              ? "bg-slate-100 text-slate-900 opacity-100"
+              : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100",
+          )}
+        >
+          {isBusy ? <Loader2 className="size-4 animate-spin" /> : <MoreVertical className="size-4" />}
+        </button>
+
+        {isOpen && (
+          <div
+            role="menu"
+            className="animate-modal-panel absolute right-0 z-30 mt-1 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-xs shadow-xl"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuFolderId(null);
+                onRequestRename(folder);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Pencil className="size-3.5 text-slate-400" /> Đổi tên
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuFolderId(null);
+                onRequestMove(folder);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <FolderInput className="size-3.5 text-slate-400" /> Di chuyển...
+            </button>
+
+            {folder.canChangeVisibility && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuFolderId(null);
+                  onRequestToggleVisibility(folder);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {isPublic ? (
+                  <>
+                    <Lock className="size-3.5 text-slate-400" /> Chuyển sang Riêng tư
+                  </>
+                ) : (
+                  <>
+                    <LockOpen className="size-3.5 text-violet-600" /> Chia sẻ Công khai
+                  </>
+                )}
+              </button>
+            )}
+
+            <div className="my-1 border-t border-slate-100" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuFolderId(null);
+                onRequestDelete(folder);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-rose-600 hover:bg-rose-50"
+            >
+              <Trash2 className="size-3.5" /> Xóa thư mục
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   if (layoutMode === "list") {
     return (
       <section className="space-y-2">
-        <h2 className="px-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-          Thư mục ({folders.length})
-        </h2>
-        <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                  <th className="px-4 py-2.5">Tên thư mục</th>
-                  <th className="px-3 py-2.5">Chế độ</th>
-                  <th className="px-3 py-2.5">Nội dung</th>
-                  <th className="px-3 py-2.5">Chủ sở hữu</th>
-                  <th className="px-4 py-2.5 text-right">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {folders.map((folder) => {
-                  const isBusy = Boolean(busyMap[folder.id]);
-                  const imgCount = folderTotalImageCounts.get(folder.id) ?? 0;
-                  const subCount = folderSubfolderCounts.get(folder.id) ?? 0;
-                  const isPublic = folder.visibility === "public";
-                  const isDropTarget = dragOverFolderId === folder.id;
-                  const isDragging = draggingFolderId === folder.id;
+        <h3 className="px-1 text-xs font-semibold text-slate-500">Thư mục</h3>
+        <div className="divide-y divide-slate-100 overflow-visible rounded-2xl border border-slate-200/80 bg-white">
+          {folders.map((folder) => {
+            const isBusy = Boolean(busyMap[folder.id]);
+            const imgCount = folderTotalImageCounts.get(folder.id) ?? 0;
+            const subCount = folderSubfolderCounts.get(folder.id) ?? 0;
+            const isPublic = folder.visibility === "public";
+            const isDropTarget = dragOverFolderId === folder.id;
+            const isDragging = draggingFolderId === folder.id;
 
-                  return (
-                    <tr
-                      key={folder.id}
-                      draggable={folder.isOwner}
-                      onDragStart={(e) => handleFolderDragStart(e, folder)}
-                      onDragEnd={handleFolderDragEnd}
-                      onDragOver={(e) => handleFolderDragOver(e, folder)}
-                      onDragLeave={(e) => handleFolderDragLeave(e, folder.id)}
-                      onDrop={(e) => handleFolderDrop(e, folder)}
-                      onClick={() => onOpenFolder(folder.id)}
-                      className={cn(
-                        "cursor-pointer transition",
-                        isDropTarget
-                          ? "bg-violet-50 ring-2 ring-inset ring-violet-500"
-                          : "hover:bg-slate-50/80",
-                        isDragging && "opacity-50",
+            return (
+              <div
+                key={folder.id}
+                draggable={folder.isOwner}
+                onDragStart={(e) => handleFolderDragStart(e, folder)}
+                onDragEnd={handleFolderDragEnd}
+                onDragOver={(e) => handleFolderDragOver(e, folder)}
+                onDragLeave={(e) => handleFolderDragLeave(e, folder.id)}
+                onDrop={(e) => handleFolderDrop(e, folder)}
+                onClick={() => onOpenFolder(folder.id)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onOpenFolder(folder.id);
+                  }
+                }}
+                className={cn(
+                  "group flex cursor-pointer items-center justify-between gap-3 px-3.5 py-2.5 transition first:rounded-t-2xl last:rounded-b-2xl",
+                  isDropTarget ? "bg-violet-50 ring-2 ring-inset ring-violet-500" : "hover:bg-slate-50/80",
+                  isDragging && "opacity-45",
+                )}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <span
+                    className={cn(
+                      "flex size-9 shrink-0 items-center justify-center rounded-xl",
+                      isPublic ? "bg-violet-100/80 text-violet-700" : "bg-amber-50 text-amber-600",
+                    )}
+                  >
+                    {isDropTarget ? <FolderOpen className="size-4.5" /> : <Folder className="size-4.5 fill-current/15" />}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <p className="truncate text-sm font-semibold text-slate-900">{folder.name}</p>
+                      {isPublic && (
+                        <Globe className="size-3.5 shrink-0 text-violet-600" aria-label="Thư mục công khai" />
                       )}
-                    >
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-2.5">
-                          <span
-                            className={cn(
-                              "flex size-8 shrink-0 items-center justify-center rounded-lg",
-                              isPublic ? "bg-violet-100 text-violet-700" : "bg-amber-50 text-amber-600",
-                            )}
-                          >
-                            {isDropTarget ? (
-                              <FolderOpen className="size-4 fill-current/20" />
-                            ) : (
-                              <Folder className="size-4 fill-current/15" />
-                            )}
-                          </span>
-                          <span className="truncate font-bold text-slate-900">{folder.name}</span>
-                          {isDropTarget && (
-                            <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                              Thả vào đây
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <span
-                          className={cn(
-                            "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold",
-                            isPublic ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-600",
-                          )}
-                        >
-                          {isPublic ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
-                          {isPublic ? "Công khai" : "Riêng tư"}
+                      {isDropTarget && (
+                        <span className="rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                          Thả vào đây
                         </span>
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-2.5 text-slate-600">
-                        {imgCount} ảnh{subCount > 0 ? ` · ${subCount} thư mục con` : ""}
-                      </td>
-                      <td className="px-3 py-2.5 font-medium text-slate-600">{folder.ownerName}</td>
-                      <td
-                        className="whitespace-nowrap px-4 py-2.5 text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <div className="inline-flex items-center gap-1">
-                          {folder.canChangeVisibility && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => onRequestToggleVisibility(folder)}
-                              title={
-                                isPublic
-                                  ? "Đang Công khai — bấm để chuyển cả thư mục sang Riêng tư"
-                                  : "Đang Riêng tư — bấm để chia sẻ Công khai toàn bộ thư mục"
-                              }
-                              className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
-                            >
-                              {isBusy ? (
-                                <Loader2 className="size-3.5 animate-spin" />
-                              ) : isPublic ? (
-                                <Globe className="size-3.5 text-violet-700" />
-                              ) : (
-                                <LockOpen className="size-3.5" />
-                              )}
-                            </button>
-                          )}
-                          {folder.canManage && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => onRequestRename(folder)}
-                                title="Đổi tên thư mục"
-                                className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 transition hover:border-violet-300 hover:text-violet-700 disabled:opacity-50"
-                              >
-                                <Pencil className="size-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => onRequestDelete(folder)}
-                                title="Xóa thư mục"
-                                className="inline-flex size-7 items-center justify-center rounded-lg border border-rose-100 bg-white text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
-                              >
-                                <Trash2 className="size-3.5" />
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-500">
+                      {imgCount} ảnh{subCount > 0 ? ` · ${subCount} thư mục con` : ""}
+                      {!folder.isOwner ? ` · ${folder.ownerName}` : ""}
+                    </p>
+                  </div>
+                </div>
+
+                {renderFolderMenu(folder, isBusy)}
+              </div>
+            );
+          })}
         </div>
       </section>
     );
@@ -264,14 +313,7 @@ export function FolderGrid({
 
   return (
     <section className="space-y-2.5">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-          Thư mục ({folders.length})
-        </h2>
-        <span className="hidden text-[11px] text-slate-400 sm:inline">
-          Mẹo: Kéo thả ảnh hoặc thư mục khác vào thư mục để sắp xếp
-        </span>
-      </div>
+      <h3 className="px-1 text-xs font-semibold text-slate-500">Thư mục</h3>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4">
         {folders.map((folder) => {
           const isBusy = Boolean(busyMap[folder.id]);
@@ -300,12 +342,10 @@ export function FolderGrid({
                 }
               }}
               className={cn(
-                "group relative flex cursor-pointer items-center justify-between gap-2.5 rounded-xl border bg-white px-3.5 py-3 shadow-2xs transition",
+                "group relative flex cursor-pointer items-center justify-between gap-2.5 rounded-2xl border bg-white px-3.5 py-3 transition",
                 isDropTarget
-                  ? "scale-[1.01] border-violet-500 bg-violet-50/90 ring-2 ring-violet-500/30 shadow-md"
-                  : isPublic
-                    ? "border-violet-200/80 hover:border-violet-400 hover:bg-violet-50/30 hover:shadow-sm"
-                    : "border-slate-200/90 hover:border-violet-300 hover:bg-slate-50/60 hover:shadow-sm",
+                  ? "border-violet-500 bg-violet-50/90 ring-2 ring-violet-500/25"
+                  : "border-slate-200/80 hover:border-slate-300 hover:bg-slate-50/60",
                 isDragging && "opacity-45",
               )}
             >
@@ -316,109 +356,42 @@ export function FolderGrid({
                     isDropTarget
                       ? "bg-violet-600 text-white"
                       : isPublic
-                        ? "bg-violet-100 text-violet-700 group-hover:bg-violet-200/80"
-                        : "bg-amber-50 text-amber-600 group-hover:bg-amber-100/80",
+                        ? "bg-violet-100/80 text-violet-700"
+                        : "bg-amber-50 text-amber-600",
                   )}
                 >
                   {isDropTarget ? (
-                    <FolderOpen className="size-5 fill-current/20" />
+                    <FolderOpen className="size-5" />
                   ) : (
-                    <>
-                      <Folder className="size-5 fill-current/15 group-hover:hidden" />
-                      <FolderOpen className="hidden size-5 fill-current/15 group-hover:block" />
-                    </>
+                    <Folder className="size-5 fill-current/15" />
                   )}
                 </span>
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5">
-                    <p className="truncate text-xs font-extrabold text-slate-900" title={folder.name}>
+                    <p className="truncate text-[13px] font-semibold text-slate-900" title={folder.name}>
                       {folder.name}
                     </p>
+                    {isPublic && (
+                      <Globe
+                        className="size-3.5 shrink-0 text-violet-600"
+                        aria-label="Thư mục công khai"
+                      />
+                    )}
                   </div>
 
                   {isDropTarget ? (
-                    <p className="mt-1 text-[10px] font-bold text-violet-700">Thả vào thư mục này</p>
+                    <p className="mt-0.5 text-xs font-semibold text-violet-700">Thả vào thư mục này</p>
                   ) : (
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
-                      <span
-                        className={cn(
-                          "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-bold leading-none",
-                          isPublic ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-600",
-                        )}
-                      >
-                        {isPublic ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
-                        {isPublic ? "Công khai" : "Riêng tư"}
-                      </span>
-                      <span className="font-semibold tabular-nums text-slate-500">
-                        {imgCount} ảnh{subCount > 0 ? ` · ${subCount} mục con` : ""}
-                      </span>
-                    </div>
-                  )}
-
-                  {!folder.isOwner && !isDropTarget && (
-                    <p className="mt-0.5 flex items-center gap-1 truncate text-[10px] text-slate-400">
-                      <User className="size-2.5 shrink-0" />
-                      <span className="truncate">{folder.ownerName}</span>
+                    <p className="mt-0.5 truncate text-xs text-slate-500">
+                      {imgCount} ảnh{subCount > 0 ? ` · ${subCount} mục con` : ""}
+                      {!folder.isOwner ? ` · ${folder.ownerName}` : ""}
                     </p>
                   )}
                 </div>
               </div>
 
-              {/* Action buttons (only for owner; visibility toggle strictly Admin/Mod only) */}
-              {folder.canManage && !isDropTarget && (
-                <div
-                  className="flex shrink-0 items-center gap-1"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {folder.canChangeVisibility && (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => onRequestToggleVisibility(folder)}
-                      title={
-                        isPublic
-                          ? "Đang Công khai — bấm để chuyển cả thư mục sang Riêng tư"
-                          : "Đang Riêng tư — bấm để chia sẻ Công khai toàn bộ thư mục"
-                      }
-                      className={cn(
-                        "inline-flex size-7 items-center justify-center rounded-lg border transition disabled:opacity-50",
-                        isPublic
-                          ? "border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100"
-                          : "border-slate-200 bg-white text-slate-500 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700",
-                      )}
-                    >
-                      {isBusy ? (
-                        <Loader2 className="size-3.5 animate-spin" />
-                      ) : isPublic ? (
-                        <Globe className="size-3.5" />
-                      ) : (
-                        <LockOpen className="size-3.5" />
-                      )}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onRequestRename(folder)}
-                    title="Đổi tên thư mục"
-                    className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 opacity-0 transition group-hover:opacity-100 hover:border-violet-300 hover:text-violet-700 focus:opacity-100 disabled:opacity-50"
-                  >
-                    <Pencil className="size-3" />
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onRequestDelete(folder)}
-                    title="Xóa thư mục"
-                    className="inline-flex size-7 items-center justify-center rounded-lg border border-rose-100 bg-white text-rose-600 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 focus:opacity-100 disabled:opacity-50"
-                  >
-                    <Trash2 className="size-3" />
-                  </button>
-                </div>
-              )}
+              {!isDropTarget && renderFolderMenu(folder, isBusy)}
             </div>
           );
         })}

@@ -22,6 +22,7 @@ import { useState, type ReactNode, type RefObject } from "react";
 
 import { ImageLibraryModal } from "@/components/editor/image-library-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, IMAGE_CATEGORY_OPTIONS } from "@/components/editor/section-meta";
+import { CustomSelect } from "@/components/ui/custom-select";
 import type {
   CustomSlideTheme,
   ImageFitMode,
@@ -879,19 +880,14 @@ export function SlideInspectorPanel({
                 </span>
               </summary>
 
-              <select
+              <CustomSelect
                 value={ribbonFont}
                 disabled={readOnly}
-                onChange={(event) => onUpdateFont(event.target.value as SlideFontFamily)}
-                aria-label="Chọn phông chữ"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs font-semibold text-slate-800 outline-none focus:border-violet-400 focus:bg-white"
-              >
-                {SLIDE_FONT_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
+                ariaLabel="Chọn phông chữ"
+                onChange={(val) => onUpdateFont(val as SlideFontFamily)}
+                buttonClassName="h-8.5 bg-slate-50/70 font-semibold text-slate-800"
+                options={SLIDE_FONT_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+              />
 
               <div className="flex items-center justify-between gap-2">
                 <div>

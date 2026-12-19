@@ -2,12 +2,10 @@
 
 import {
   Clock,
-  FolderPlus,
+  FolderKanban,
   Globe,
-  Images,
+  HardDrive,
   Star,
-  Upload,
-  User,
   X,
 } from "lucide-react";
 
@@ -17,22 +15,30 @@ import type {
 } from "@/components/image-library/library-types";
 import { cn } from "@/lib/utils";
 
+const PRIMARY_SPACES: Array<{ id: LibraryViewId; label: string; icon: typeof HardDrive }> = [
+  { id: "all", label: "Tất cả", icon: FolderKanban },
+  { id: "mine", label: "Kho của tôi", icon: HardDrive },
+  { id: "public", label: "Kho công khai", icon: Globe },
+];
+
+const QUICK_VIEWS: Array<{ id: LibraryViewId; label: string; icon: typeof Clock }> = [
+  { id: "recent", label: "Gần đây", icon: Clock },
+  { id: "favorites", label: "Yêu thích", icon: Star },
+];
+
 /**
- * Sidebar điều hướng gọn gàng phong cách Google Drive:
- * - Cụm nút tạo nhanh (+ Thư mục mới / Tải ảnh lên) ở đầu cột trái.
- * - Các bộ sưu tập chính (Tất cả, Ảnh của tôi, Ảnh công khai, Gần đây, Yêu thích).
- * - Toàn bộ thư mục được hiển thị & kéo-thả trực tiếp trong vùng xem chính bên phải.
+ * Thanh điều hướng danh mục có đệm trắng đồng bộ toàn hệ thống PPTMass:
+ * - Chia rõ 2 nhóm hợp lý theo mô hình thư mục + ảnh:
+ *   1. Không gian lưu trữ: Tất cả, Kho của tôi, Kho công khai.
+ *   2. Truy cập nhanh: Gần đây, Yêu thích.
+ * - Dạng drawer trên mobile.
  */
 export function LibrarySidebar({
   activeView,
   onSelectView,
   selectedFolder,
   onSelectFolder,
-  foldersReady,
-  canCreateFolderHere,
   viewCounts,
-  onRequestCreateFolder,
-  onOpenUpload,
   mobileOpen,
   onCloseMobile,
 }: {
@@ -40,132 +46,113 @@ export function LibrarySidebar({
   onSelectView: (view: LibraryViewId) => void;
   selectedFolder: SelectedFolderScope;
   onSelectFolder: (folder: SelectedFolderScope) => void;
-  foldersReady: boolean;
-  canCreateFolderHere: boolean;
   viewCounts: Record<LibraryViewId, number>;
-  onRequestCreateFolder: () => void;
-  onOpenUpload: () => void;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }) {
-  const views: Array<{ id: LibraryViewId; label: string; icon: typeof Images }> = [
-    { id: "all", label: "Tất cả tài nguyên", icon: Images },
-    { id: "mine", label: "Ảnh của tôi", icon: User },
-    { id: "public", label: "Ảnh công khai", icon: Globe },
-    { id: "recent", label: "Tải lên gần đây", icon: Clock },
-    { id: "favorites", label: "Yêu thích", icon: Star },
-  ];
+  const renderList = (items: Array<{ id: LibraryViewId; label: string; icon: typeof HardDrive }>) => (
+    <div className="space-y-1">
+      {items.map((view) => {
+        const Icon = view.icon;
+        const active = activeView === view.id && selectedFolder === "all";
+        const count = viewCounts[view.id];
 
-  const sidebarBody = (
-    <div className="flex h-full flex-col bg-white">
-      <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3.5 lg:hidden">
-        <span className="text-sm font-extrabold text-slate-900">Kho hình ảnh</span>
-        <button
-          type="button"
-          onClick={onCloseMobile}
-          aria-label="Đóng danh mục"
-          className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
-        >
-          <X className="size-4" />
-        </button>
-      </div>
-
-      <div className="flex-1 space-y-4 overflow-y-auto p-3.5">
-        {/* Quick Actions (Google Drive style) */}
-        <div className="space-y-1.5">
+        return (
           <button
+            key={view.id}
             type="button"
+            aria-current={active ? "page" : undefined}
             onClick={() => {
-              onOpenUpload();
+              onSelectView(view.id);
+              onSelectFolder("all");
               onCloseMobile();
             }}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-violet-700 px-3 text-xs font-bold text-white shadow-xs transition hover:bg-violet-800"
+            className={cn(
+              "flex min-h-10 w-full items-center justify-between gap-2.5 rounded-xl px-3 text-left text-[13px] font-medium transition",
+              active
+                ? "bg-violet-50 font-semibold text-violet-800 ring-1 ring-violet-200/80"
+                : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
+            )}
           >
-            <Upload className="size-4" /> Tải ảnh lên
-          </button>
-
-          {foldersReady && canCreateFolderHere && (
-            <button
-              type="button"
-              onClick={() => {
-                onRequestCreateFolder();
-                onCloseMobile();
-              }}
-              className="flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-800"
+            <span className="flex min-w-0 items-center gap-2.5">
+              <Icon
+                className={cn(
+                  "size-[18px] shrink-0",
+                  active
+                    ? "text-violet-700"
+                    : view.id === "favorites"
+                      ? "text-amber-500"
+                      : "text-slate-400",
+                )}
+              />
+              <span className="truncate">{view.label}</span>
+            </span>
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-semibold tabular-nums",
+                active ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-500",
+              )}
             >
-              <FolderPlus className="size-3.5 text-amber-500" /> Thư mục mới
-            </button>
-          )}
-        </div>
-
-        {/* Collections */}
-        <div className="border-t border-slate-100 pt-3">
-          <p className="mb-1.5 px-2.5 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-            Bộ sưu tập
-          </p>
-          <div className="space-y-0.5">
-            {views.map((view) => {
-              const Icon = view.icon;
-              const active = activeView === view.id && selectedFolder === "all";
-              return (
-                <button
-                  key={view.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectView(view.id);
-                    onSelectFolder("all");
-                    onCloseMobile();
-                  }}
-                  className={cn(
-                    "flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-semibold transition",
-                    active
-                      ? "bg-violet-50 text-violet-800 ring-1 ring-violet-200/80"
-                      : "text-slate-600 hover:bg-slate-100/80 hover:text-slate-900",
-                  )}
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Icon
-                      className={cn(
-                        "size-4 shrink-0",
-                        active ? "text-violet-700" : view.id === "favorites" ? "text-amber-500" : "text-slate-400",
-                      )}
-                    />
-                    <span>{view.label}</span>
-                  </span>
-                  <span
-                    className={cn(
-                      "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                      active ? "bg-violet-100 text-violet-800" : "bg-slate-100 text-slate-500",
-                    )}
-                  >
-                    {viewCounts[view.id]}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      </div>
+              {count}
+            </span>
+          </button>
+        );
+      })}
     </div>
+  );
+
+  const navContent = (
+    <nav aria-label="Danh mục kho hình ảnh" className="space-y-4">
+      <div>
+        <p className="mb-1.5 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          Kho lưu trữ
+        </p>
+        {renderList(PRIMARY_SPACES)}
+      </div>
+
+      <div className="border-t border-slate-100 pt-3.5">
+        <p className="mb-1.5 px-3 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+          Truy cập nhanh
+        </p>
+        {renderList(QUICK_VIEWS)}
+      </div>
+    </nav>
   );
 
   return (
     <>
-      <aside className="hidden w-56 shrink-0 overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs lg:block">
-        {sidebarBody}
+      {/* Desktop Card Sidebar (đệm trắng đồng bộ) */}
+      <aside className="hidden w-56 shrink-0 lg:block">
+        <div className="sticky top-20 rounded-2xl border border-slate-200/90 bg-white p-3.5 shadow-2xs">
+          {navContent}
+        </div>
       </aside>
 
+      {/* Mobile Drawer */}
       {mobileOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Danh mục kho ảnh"
-          className="fixed inset-0 z-50 flex bg-slate-950/45 backdrop-blur-2xs lg:hidden"
+          aria-label="Danh mục kho hình ảnh"
+          className="animate-modal-backdrop fixed inset-0 z-50 flex bg-slate-950/45 backdrop-blur-2xs lg:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) onCloseMobile();
           }}
         >
-          <div className="h-full w-64 max-w-[84vw] shadow-2xl">{sidebarBody}</div>
+          <div className="flex h-full w-72 max-w-[84vw] flex-col bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3.5">
+              <span className="text-sm font-bold text-slate-900">Danh mục</span>
+              <button
+                type="button"
+                onClick={onCloseMobile}
+                aria-label="Đóng danh mục"
+                className="inline-flex size-10 items-center justify-center rounded-xl text-slate-500 hover:bg-slate-100"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-3.5">{navContent}</div>
+          </div>
         </div>
       )}
     </>

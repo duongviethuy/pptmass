@@ -26,6 +26,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { cleanupOrphanedFiles, deleteUploadedFile } from "@/app/account/actions";
+import { CustomSelect } from "@/components/ui/custom-select";
 import type { ManagedUploadedFile } from "@/lib/account";
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -326,16 +327,19 @@ export function AccountFileManager({
             />
           </div>
 
-          <select
+          <CustomSelect
             value={sortBy}
-            onChange={(event) => setSortBy(event.target.value as FileSort)}
-            aria-label="Sắp xếp tệp tin"
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-violet-400"
-          >
-            <option value="newest">Mới tải lên</option>
-            <option value="largest">Dung lượng lớn nhất</option>
-            <option value="name">Tên tệp (A–Z)</option>
-          </select>
+            ariaLabel="Sắp xếp tệp tin"
+            align="right"
+            onChange={(val) => setSortBy(val as FileSort)}
+            className="min-w-[148px]"
+            buttonClassName="h-8.5 rounded-lg font-semibold text-slate-700"
+            options={[
+              { value: "newest", label: "Mới tải lên" },
+              { value: "largest", label: "Dung lượng lớn nhất" },
+              { value: "name", label: "Tên tệp (A–Z)" },
+            ]}
+          />
         </div>
       </div>
 

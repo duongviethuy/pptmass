@@ -79,6 +79,39 @@ export async function POST(request: NextRequest) {
       } else if (!folderErr || !isMissingTableError(folderErr)) {
         return NextResponse.json({ error: "Không tìm thấy thư mục đích hoặc bạn không có quyền ghi." }, { status: 403 });
       }
+    } else if (!rawFolderId && (scope === "slide" || scope === "section")) {
+      // Ảnh tải lên từ trình soạn thảo slide/section tự động lưu vào thư mục mặc định "Ảnh tải lên"
+      const DEFAULT_UPLOAD_FOLDER_NAME = "Ảnh tải lên";
+      const { data: existingFolder, error: lookupErr } = await supabase
+        .from("library_folders")
+        .select("id, visibility")
+        .eq("owner_id", user.id)
+        .is("parent_id", null)
+        .eq("name", DEFAULT_UPLOAD_FOLDER_NAME)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+
+      if (!lookupErr && existingFolder) {
+        validatedFolderId = existingFolder.id;
+        effectiveVisibility = normalizeImageVisibility(existingFolder.visibility);
+      } else if (!lookupErr) {
+        const { data: createdFolder, error: createErr } = await supabase
+          .from("library_folders")
+          .insert({
+            owner_id: user.id,
+            parent_id: null,
+            name: DEFAULT_UPLOAD_FOLDER_NAME,
+            visibility: "private",
+          })
+          .select("id, visibility")
+          .single();
+
+        if (!createErr && createdFolder) {
+          validatedFolderId = createdFolder.id;
+          effectiveVisibility = normalizeImageVisibility(createdFolder.visibility);
+        }
+      }
     }
 
     if (!(entry instanceof File)) {

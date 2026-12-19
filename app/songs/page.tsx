@@ -61,16 +61,11 @@ async function SongLibrarySection({
 
 function SongLibrarySkeleton() {
   return (
-    <div className="ui-page-shell">
-      <div className="skeleton h-16 w-64 rounded-2xl" />
-      <div className="skeleton mt-6 h-24 rounded-2xl border border-slate-200" />
-      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-        <div className="space-y-3">
-          {[0, 1, 2].map((idx) => (
-            <div key={idx} className="skeleton h-32 rounded-2xl border border-slate-200" />
-          ))}
-        </div>
-        <div className="skeleton h-96 rounded-2xl border border-slate-200" />
+    <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      <div className="skeleton h-16 w-72 rounded-2xl" />
+      <div className="mt-6 flex items-start gap-5">
+        <div className="skeleton hidden h-80 w-56 shrink-0 rounded-2xl border border-slate-200 lg:block" />
+        <div className="skeleton h-[520px] min-w-0 flex-1 rounded-2xl border border-slate-200" />
       </div>
     </div>
   );

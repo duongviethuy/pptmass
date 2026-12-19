@@ -46,6 +46,8 @@ export function PresentationSlideStage({
       if (width <= 0) return;
       if (fillViewport && height > 0) {
         setScale(Math.min(width / dims.widthPx, height / dims.heightPx));
+      } else if (height > 0) {
+        setScale(Math.max(width / dims.widthPx, height / dims.heightPx));
       } else {
         setScale(width / dims.widthPx);
       }
@@ -91,7 +93,7 @@ export function PresentationSlideStage({
         "relative overflow-hidden select-none",
         fillViewport
           ? "flex h-full w-full items-center justify-center bg-black"
-          : cn("w-full bg-black", aspectRatio === "4:3" ? "aspect-[4/3]" : "aspect-video"),
+          : cn("w-full bg-white", aspectRatio === "4:3" ? "aspect-[4/3]" : "aspect-video"),
         className,
       )}
     >

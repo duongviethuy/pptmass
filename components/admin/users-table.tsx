@@ -13,6 +13,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ROLE_BADGE_META } from "@/components/admin/admin-types";
+import { CustomSelect } from "@/components/ui/custom-select";
 import type { AdminUserRecord } from "@/lib/admin";
 import type { UserRole } from "@/lib/auth";
 import { cn } from "@/lib/utils";
@@ -164,51 +165,58 @@ export function UsersTable({
           )}
         </div>
 
-        <select
+        <CustomSelect
           value={roleFilter}
-          aria-label="Lọc theo vai trò"
-          onChange={(e) => {
+          ariaLabel="Lọc theo vai trò"
+          onChange={(val) => {
             hasInteractedRef.current = true;
-            setRoleFilter(e.target.value as "all" | UserRole);
+            setRoleFilter(val as "all" | UserRole);
             setPage(1);
           }}
-          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-violet-400"
-        >
-          <option value="all">Mọi vai trò</option>
-          <option value="admin">Admin</option>
-          <option value="moderator">Moderator</option>
-          <option value="member">Member</option>
-        </select>
+          className="min-w-[132px]"
+          buttonClassName="h-9 rounded-lg font-semibold text-slate-700"
+          options={[
+            { value: "all", label: "Mọi vai trò" },
+            { value: "admin", label: "Admin" },
+            { value: "moderator", label: "Moderator" },
+            { value: "member", label: "Member" },
+          ]}
+        />
 
-        <select
+        <CustomSelect
           value={statusFilter}
-          aria-label="Lọc theo trạng thái"
-          onChange={(e) => {
+          ariaLabel="Lọc theo trạng thái"
+          onChange={(val) => {
             hasInteractedRef.current = true;
-            setStatusFilter(e.target.value as "all" | "active" | "disabled");
+            setStatusFilter(val as "all" | "active" | "disabled");
             setPage(1);
           }}
-          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-violet-400"
-        >
-          <option value="all">Mọi trạng thái</option>
-          <option value="active">Đang hoạt động</option>
-          <option value="disabled">Bị tạm khóa</option>
-        </select>
+          className="min-w-[152px]"
+          buttonClassName="h-9 rounded-lg font-semibold text-slate-700"
+          options={[
+            { value: "all", label: "Mọi trạng thái" },
+            { value: "active", label: "Đang hoạt động" },
+            { value: "disabled", label: "Bị tạm khóa" },
+          ]}
+        />
 
-        <select
+        <CustomSelect
           value={sortBy}
-          aria-label="Sắp xếp người dùng"
-          onChange={(e) => {
+          ariaLabel="Sắp xếp người dùng"
+          align="right"
+          onChange={(val) => {
             hasInteractedRef.current = true;
-            setSortBy(e.target.value as "newest" | "oldest" | "name_asc");
+            setSortBy(val as "newest" | "oldest" | "name_asc");
             setPage(1);
           }}
-          className="h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-violet-400"
-        >
-          <option value="newest">Mới nhất trước</option>
-          <option value="oldest">Cũ nhất trước</option>
-          <option value="name_asc">Tên A → Z</option>
-        </select>
+          className="min-w-[144px]"
+          buttonClassName="h-9 rounded-lg font-semibold text-slate-700"
+          options={[
+            { value: "newest", label: "Mới nhất trước" },
+            { value: "oldest", label: "Cũ nhất trước" },
+            { value: "name_asc", label: "Tên A → Z" },
+          ]}
+        />
 
         <button
           type="button"

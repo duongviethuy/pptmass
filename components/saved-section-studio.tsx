@@ -456,7 +456,7 @@ export default function SavedSectionStudio({
                       type="button"
                       onClick={() => selectSaved(item)}
                       aria-label={`Xem trước và sửa slide ${item.title}`}
-                      className="block w-full overflow-hidden bg-slate-100 text-left"
+                      className="block w-full overflow-hidden bg-white text-left"
                     >
                       {preview ? (
                         <PresentationSlideStage

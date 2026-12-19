@@ -23,6 +23,7 @@ import type {
   UserLibraryImageItem,
 } from "@/app/api/account/images/route";
 import { UploadDropzoneDialog } from "@/components/image-library/upload-dropzone-dialog";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -236,32 +237,37 @@ export function ImageLibraryModal({
             </div>
 
             {folders.length > 0 && (
-              <select
+              <CustomSelect
                 value={selectedFolderId}
-                aria-label="Lọc theo thư mục"
-                onChange={(e) => setSelectedFolderId(e.target.value)}
-                className="h-8.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-violet-400"
-              >
-                <option value="all">Mọi thư mục</option>
-                <option value="__root__">Chưa phân loại</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    📁 {f.name}
-                  </option>
-                ))}
-              </select>
+                ariaLabel="Lọc theo thư mục"
+                onChange={setSelectedFolderId}
+                className="min-w-[152px]"
+                buttonClassName="h-8.5 rounded-lg font-semibold text-slate-700"
+                options={[
+                  { value: "all", label: "Mọi thư mục" },
+                  { value: "__root__", label: "Chưa phân loại" },
+                  ...folders.map((f) => ({
+                    value: f.id,
+                    label: f.name,
+                    icon: <Folder className="size-3.5 text-amber-500" />,
+                  })),
+                ]}
+              />
             )}
 
-            <select
+            <CustomSelect
               value={sortBy}
-              aria-label="Sắp xếp"
-              onChange={(e) => setSortBy(e.target.value as "newest" | "name_asc" | "size_desc")}
-              className="h-8.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-700 outline-none focus:border-violet-400"
-            >
-              <option value="newest">Mới nhất</option>
-              <option value="name_asc">Tên A → Z</option>
-              <option value="size_desc">Dung lượng giảm dần</option>
-            </select>
+              ariaLabel="Sắp xếp"
+              align="right"
+              onChange={(val) => setSortBy(val as "newest" | "name_asc" | "size_desc")}
+              className="min-w-[144px]"
+              buttonClassName="h-8.5 rounded-lg font-semibold text-slate-700"
+              options={[
+                { value: "newest", label: "Mới nhất" },
+                { value: "name_asc", label: "Tên A → Z" },
+                { value: "size_desc", label: "Dung lượng giảm dần" },
+              ]}
+            />
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

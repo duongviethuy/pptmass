@@ -14,7 +14,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ### Trước khi sửa
 
-1. Đọc tài liệu nghiệp vụ liên quan nếu có. Kiểm tra `git status --short` và diff có sẵn; không ghi đè thay đổi của người khác.
+1. Đọc tài liệu nghiệp vụ liên quan nếu có. **Khi thêm hoặc sửa UI, bắt buộc đọc và tuân thủ [docs/ui-guidelines.md](docs/ui-guidelines.md)** (dùng `CustomSelect` thay `<select>`, dùng `PdfPreviewFrame` thay `<iframe>` PDF thô, đồng bộ layout/card nền trắng). Kiểm tra `git status --short` và diff có sẵn; không ghi đè thay đổi của người khác.
 2. Tìm mọi nơi gọi phần mã liên quan, đọc mã và kiểm tra dữ liệu vào/ra. Khi tài liệu khác mã, ghi nhận khác biệt; không coi log cũ là kết quả test hiện tại.
 3. Nêu phạm vi, tiêu chí đạt, việc sẽ kiểm thử. Không tự mở rộng sang đổi UI, nâng phiên bản, migration, xóa dữ liệu, commit, push hay deploy. Chỉ chạy tác vụ ghi lên hệ thống ngoài khi đã được cho phép.
 

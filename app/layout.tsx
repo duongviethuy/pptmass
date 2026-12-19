@@ -15,7 +15,7 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "pptmass | Trình soạn Thánh lễ",
+  title: "PPTMASS",
   description: "Tạo bài trình chiếu Thánh lễ.",
 };
 

@@ -3,22 +3,26 @@
 /* eslint-disable @next/next/no-img-element -- images served through authenticated /api/images/[id] proxy. */
 import {
   Check,
+  Download,
   Eye,
-  Folder,
+  FolderInput,
+  FolderOpen,
   FolderPlus,
   Globe,
   Image as ImageIcon,
+  ImageOff,
   Loader2,
   Lock,
   LockOpen,
+  MoreHorizontal,
   Pencil,
+  SearchX,
   Star,
   Trash2,
   Upload,
-  User,
   X,
 } from "lucide-react";
-import { useState, type DragEvent } from "react";
+import { useEffect, useRef, useState, type DragEvent } from "react";
 
 import {
   DRIVE_DRAG_MIME,
@@ -30,46 +34,113 @@ import {
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+export type EmptyStateKind = "empty-library" | "empty-folder" | "no-results";
+
+function AssetThumbnail({
+  src,
+  alt,
+  compact = false,
+}: {
+  src: string;
+  alt: string;
+  compact?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div className="flex size-full flex-col items-center justify-center gap-1 bg-slate-100 text-slate-400">
+        <ImageOff className={compact ? "size-4" : "size-6"} />
+        {!compact && <span className="text-[11px] font-medium">Không tải được ảnh</span>}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      className={cn(
+        "size-full transition duration-300",
+        compact ? "object-cover" : "object-contain p-1 group-hover:scale-[1.02]",
+      )}
+    />
+  );
+}
+
+/**
+ * Lưới và danh sách hình ảnh theo định hướng Visual-first:
+ * - Hình ảnh hiển thị trọn vẹn (object-contain) trên nền trung tính phù hợp cả ảnh PNG trong suốt, có fallback khi lỗi.
+ * - Chọn ảnh tự nhiên qua checkbox (hover/focus trên desktop, luôn sẵn sàng trên mobile) — click ảnh luôn mở xem trước.
+ * - Thao tác gom gọn trong menu `...` (xem trước, đổi tên, yêu thích, di chuyển, đổi quyền, tải xuống, xóa).
+ * - 3 trạng thái trống riêng biệt: thư viện mới, thư mục trống, không tìm thấy kết quả.
+ */
 export function AssetGrid({
   items,
-  totalCount,
   isLoading,
   layoutMode,
-  foldersById,
-  isSelectionMode,
   selectedIds,
+  emptyStateKind,
+  currentFolder,
+  canCreateFolderHere,
   onToggleSelect,
   onOpenPreview,
   onRename,
+  onRequestMove,
   onToggleFavorite,
   onToggleVisibility,
   onRequestDelete,
   onOpenUpload,
   onOpenCreateFolder,
-  canCreateFolderHere = false,
+  onClearFilters,
   busyMap,
 }: {
   items: UserLibraryImageItem[];
-  totalCount: number;
   isLoading: boolean;
   layoutMode: LibraryLayoutMode;
-  foldersById: Map<string, UserLibraryFolderItem>;
-  isSelectionMode: boolean;
   selectedIds: Set<string>;
+  emptyStateKind: EmptyStateKind;
+  currentFolder: UserLibraryFolderItem | null;
+  canCreateFolderHere: boolean;
   onToggleSelect: (id: string) => void;
   onOpenPreview: (item: UserLibraryImageItem) => void;
   onRename: (item: UserLibraryImageItem, nextName: string) => Promise<void>;
+  onRequestMove: (item: UserLibraryImageItem) => void;
   onToggleFavorite: (item: UserLibraryImageItem) => Promise<void>;
   onToggleVisibility: (item: UserLibraryImageItem) => Promise<void>;
   onRequestDelete: (item: UserLibraryImageItem) => void;
   onOpenUpload: () => void;
-  onOpenCreateFolder?: () => void;
-  canCreateFolderHere?: boolean;
+  onOpenCreateFolder: () => void;
+  onClearFilters: () => void;
   busyMap: Record<string, boolean>;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const hasAnySelection = selectedIds.size > 0;
+
+  useEffect(() => {
+    if (!openMenuKey) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setOpenMenuKey(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenMenuKey(null);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenuKey]);
 
   function handleImageDragStart(e: DragEvent, item: UserLibraryImageItem) {
     if (!item.isOwner || !item.id) return;
@@ -78,6 +149,7 @@ export function AssetGrid({
     e.dataTransfer.setData(DRIVE_DRAG_MIME, JSON.stringify(payload));
     e.dataTransfer.effectAllowed = "move";
     setDraggingId(item.id);
+    setOpenMenuKey(null);
   }
 
   function handleImageDragEnd() {
@@ -101,460 +173,585 @@ export function AssetGrid({
     setEditingId(null);
   }
 
-  if (isLoading) {
+  function renderActionMenu(item: UserLibraryImageItem, key: string, isBusy: boolean, alwaysVisible = false) {
+    const isOpen = openMenuKey === key;
+    const downloadHref = item.id ? `/api/images/${encodeURIComponent(item.id)}?download=1` : item.publicUrl;
+
     return (
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-        {Array.from({ length: 10 }, (_, idx) => (
-          <div key={idx} className="skeleton h-46 rounded-xl border border-slate-200" />
-        ))}
+      <div
+        ref={isOpen ? menuRef : undefined}
+        className="relative shrink-0"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => setOpenMenuKey((cur) => (cur === key ? null : key))}
+          aria-label={`Tùy chọn cho ${item.displayName}`}
+          aria-expanded={isOpen}
+          aria-haspopup="menu"
+          className={cn(
+            "inline-flex size-8 items-center justify-center rounded-lg transition disabled:opacity-50",
+            alwaysVisible
+              ? "text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              : cn(
+                "bg-white/95 text-slate-700 shadow-xs ring-1 ring-slate-200/80 hover:bg-white hover:text-slate-950",
+                isOpen
+                  ? "opacity-100"
+                  : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100",
+              ),
+          )}
+        >
+          {isBusy ? <Loader2 className="size-4 animate-spin" /> : <MoreHorizontal className="size-4" />}
+        </button>
+
+        {isOpen && (
+          <div
+            role="menu"
+            className="animate-modal-panel absolute right-0 z-30 mt-1 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white py-1 text-xs shadow-xl"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpenMenuKey(null);
+                onOpenPreview(item);
+              }}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Eye className="size-3.5 text-slate-400" /> Xem chi tiết
+            </button>
+
+            {item.canRename && item.id && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuKey(null);
+                  startInlineRename(item);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Pencil className="size-3.5 text-slate-400" /> Đổi tên
+              </button>
+            )}
+
+            {item.isOwner && item.id && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuKey(null);
+                  void onToggleFavorite(item);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <Star className={cn("size-3.5", item.isFavorite ? "fill-amber-400 text-amber-500" : "text-slate-400")} />
+                {item.isFavorite ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+              </button>
+            )}
+
+            {item.canMove && item.id && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuKey(null);
+                  onRequestMove(item);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FolderInput className="size-3.5 text-slate-400" /> Di chuyển vào thư mục
+              </button>
+            )}
+
+            {item.canChangeVisibility && item.id && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpenMenuKey(null);
+                  void onToggleVisibility(item);
+                }}
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+              >
+                {item.visibility === "public" ? (
+                  <>
+                    <Lock className="size-3.5 text-slate-400" /> Chuyển sang Riêng tư
+                  </>
+                ) : (
+                  <>
+                    <LockOpen className="size-3.5 text-violet-600" /> Chia sẻ Công khai
+                  </>
+                )}
+              </button>
+            )}
+
+            <a
+              role="menuitem"
+              href={downloadHref}
+              download={item.displayName}
+              onClick={() => setOpenMenuKey(null)}
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <Download className="size-3.5 text-slate-400" /> Tải xuống
+            </a>
+
+            {item.canDelete && (
+              <>
+                <div className="my-1 border-t border-slate-100" />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpenMenuKey(null);
+                    onRequestDelete(item);
+                  }}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-left font-medium text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="size-3.5" /> Xóa ảnh
+                </button>
+              </>
+            )}
+          </div>
+        )}
       </div>
     );
   }
 
-  if (items.length === 0) {
+  if (isLoading) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
-        <span className="flex size-12 items-center justify-center rounded-2xl bg-violet-50 text-violet-600">
-          <ImageIcon className="size-6" />
-        </span>
-        <p className="mt-3 text-sm font-extrabold text-slate-900">
-          {totalCount === 0 ? "Kho hình ảnh còn trống" : "Không tìm thấy hình ảnh phù hợp"}
-        </p>
-        <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-          {totalCount === 0
-            ? "Tải lên ảnh bìa lễ, tranh phụng vụ hoặc nền slide để quản lý tập trung và tái sử dụng nhanh trong trình soạn thảo."
-            : "Thử thay đổi bộ lọc thư mục, định dạng hoặc từ khóa tìm kiếm."}
-        </p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {canCreateFolderHere && onOpenCreateFolder && (
-            <button
-              type="button"
-              onClick={onOpenCreateFolder}
-              className="inline-flex h-9.5 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 shadow-2xs transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-800"
-            >
-              <FolderPlus className="size-3.5 text-amber-500" /> Tạo thư mục mới
-            </button>
+        <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+          {Array.from({ length: 10 }, (_, idx) => (
+          <div key={idx} className="skeleton skeleton-static aspect-[4/3.6] rounded-2xl border border-slate-200/70" />
+          ))}
+        </div>
+        );
+  }
+
+        if (items.length === 0) {
+    if (emptyStateKind === "no-results") {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white/80 px-6 py-14 text-center">
+          <span className="flex size-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500">
+            <SearchX className="size-6" />
+          </span>
+          <h3 className="mt-3.5 text-base font-bold text-slate-900">Không tìm thấy hình ảnh phù hợp</h3>
+          <p className="mt-1 max-w-sm text-xs leading-relaxed text-slate-500">
+            Thử tìm bằng từ khóa ngắn hơn hoặc bỏ bớt các bộ lọc đang áp dụng.
+          </p>
+          <button
+            type="button"
+            onClick={onClearFilters}
+            className="mt-4 inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+          >
+            <X className="size-3.5" /> Xóa bộ lọc
+          </button>
+        </div>
+        );
+    }
+
+        if (emptyStateKind === "empty-folder" && currentFolder) {
+      return (
+        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white/80 px-6 py-14 text-center">
+          <span
+            className={cn(
+              "flex size-12 items-center justify-center rounded-2xl",
+              currentFolder.visibility === "public"
+                ? "bg-violet-100 text-violet-700"
+                : "bg-amber-50 text-amber-600",
+            )}
+          >
+            <FolderOpen className="size-6" />
+          </span>
+          <h3 className="mt-3.5 text-base font-bold text-slate-900">Thư mục &ldquo;{currentFolder.name}&rdquo; chưa có ảnh</h3>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+            {currentFolder.visibility === "public"
+              ? "Thư mục này đang ở chế độ Công khai — mọi ảnh tải vào đây sẽ tự động chia sẻ cho mọi người dùng."
+              : "Thư mục này đang ở chế độ Riêng tư — chỉ mình bạn nhìn thấy các ảnh bên trong."}
+          </p>
+          {currentFolder.isOwner && (
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenUpload}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white transition hover:bg-violet-800"
+              >
+                <Upload className="size-3.5" /> Tải ảnh vào thư mục này
+              </button>
+              {canCreateFolderHere && (
+                <button
+                  type="button"
+                  onClick={onOpenCreateFolder}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <FolderPlus className="size-3.5 text-amber-500" /> Tạo thư mục con
+                </button>
+              )}
+            </div>
           )}
+        </div>
+        );
+    }
+
+        // empty-library (Onboarding cho người mới)
+        return (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300/90 bg-white px-6 py-14 text-center">
+              <span className="flex size-14 items-center justify-center rounded-2xl bg-violet-50 text-violet-700">
+                <ImageIcon className="size-7" />
+              </span>
+              <h3 className="mt-4 text-base font-bold text-slate-900">Bắt đầu xây dựng thư viện hình ảnh</h3>
+              <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
+                Lưu sẵn ảnh bìa lễ, tranh phụng vụ hoặc ảnh nền để tìm và chèn nhanh khi soạn bài trình chiếu.
+              </p>
+
+        <div className="mt-5 grid w-full max-w-lg grid-cols-1 gap-2 text-left sm:grid-cols-3">
+          {[
+            { step: "1", text: "Tải ảnh từ máy tính" },
+            { step: "2", text: "Sắp xếp vào thư mục" },
+            { step: "3", text: "Dùng lại khi tạo slide" },
+          ].map((item) => (
+            <div
+              key={item.step}
+              className="flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700"
+            >
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-violet-100 text-[11px] font-bold text-violet-700">
+                {item.step}
+              </span>
+              <span>{item.text}</span>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5">
           <button
             type="button"
             onClick={onOpenUpload}
-            className="inline-flex h-9.5 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white shadow-xs hover:bg-violet-800"
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-violet-700 px-5 text-xs font-bold text-white shadow-xs transition hover:bg-violet-800"
           >
-            <Upload className="size-3.5" /> {totalCount === 0 ? "Tải ảnh đầu tiên" : "Tải ảnh lên"}
+            <Upload className="size-4" /> Tải ảnh đầu tiên
           </button>
+          {canCreateFolderHere && (
+            <button
+              type="button"
+              onClick={onOpenCreateFolder}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+            >
+              <FolderPlus className="size-4 text-amber-500" /> Tạo thư mục
+            </button>
+          )}
         </div>
       </div>
-    );
+              );
   }
 
-  if (layoutMode === "list") {
+              if (layoutMode === "list") {
     return (
-      <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xs">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[740px] border-collapse text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                {isSelectionMode && <th className="w-10 px-3 py-3 text-center">Chọn</th>}
-                <th className="px-3 py-3">Tài nguyên</th>
-                <th className="px-3 py-3">Định dạng</th>
-                <th className="px-3 py-3">Dung lượng</th>
-                <th className="px-3 py-3">Thư mục</th>
-                <th className="px-3 py-3">Người tải</th>
-                <th className="px-3 py-3">Cập nhật</th>
-                <th className="px-4 py-3 text-right">Thao tác</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {items.map((item) => {
-                const key = item.id ?? item.objectPath;
-                const isSelected = Boolean(item.id && selectedIds.has(item.id));
-                const isBusy = Boolean(busyMap[key]);
-                const folderName = item.folderId ? foldersById.get(item.folderId)?.name : null;
+                        <div className="divide-y divide-slate-100 rounded-2xl border border-slate-200/80 bg-white">
+                          {items.map((item) => {
+                            const key = item.id ?? item.objectPath;
+                            const isSelected = Boolean(item.id && selectedIds.has(item.id));
+                            const isBusy = Boolean(busyMap[key]);
+                            const isEditing = Boolean(item.id && editingId === item.id);
 
-                return (
-                  <tr
-                    key={key}
-                    draggable={Boolean(item.isOwner && item.id)}
-                    onDragStart={(e) => handleImageDragStart(e, item)}
-                    onDragEnd={handleImageDragEnd}
-                    className={cn(
-                      "transition",
-                      item.isOwner && item.id && "cursor-grab active:cursor-grabbing",
-                      isSelected ? "bg-violet-50/60" : "hover:bg-slate-50/70",
-                      draggingId === item.id && "opacity-45",
-                    )}
-                  >
-                    {isSelectionMode && (
-                      <td className="px-3 py-2.5 text-center">
-                        {item.isOwner && item.id ? (
-                          <input
-                            type="checkbox"
-                            checked={isSelected}
-                            onChange={() => onToggleSelect(item.id!)}
-                            aria-label={`Chọn ${item.displayName}`}
-                            className="size-4 cursor-pointer rounded border-slate-300 accent-violet-700"
-                          />
-                        ) : null}
-                      </td>
-                    )}
-                    <td className="px-3 py-2.5">
+                                return (
+                                  <div
+                                    key={key}
+                                    draggable={Boolean(item.isOwner && item.id && !isEditing)}
+                                    onDragStart={(e) => handleImageDragStart(e, item)}
+                                    onDragEnd={handleImageDragEnd}
+                                    className={cn(
+                                      "group relative flex items-center gap-3 px-3 py-2.5 transition first:rounded-t-2xl last:rounded-b-2xl",
+                                      openMenuKey === key && "z-30",
+                                      isSelected ? "bg-violet-50/70" : "hover:bg-slate-50/80",
+                                      draggingId === item.id && "opacity-45",
+                                    )}
+                                  >
+                                    {/* Selection Checkbox */}
+                                    <div className="flex w-6 shrink-0 items-center justify-center">
+                                      {item.isOwner && item.id ? (
+                                        <button
+                                          type="button"
+                                          role="checkbox"
+                                          aria-checked={isSelected}
+                                          aria-label={`Chọn ${item.displayName}`}
+                                          onClick={() => onToggleSelect(item.id!)}
+                                          className={cn(
+                                            "inline-flex size-5 items-center justify-center rounded-md border transition",
+                                            isSelected
+                                              ? "border-violet-600 bg-violet-600 text-white"
+                                              : "border-slate-300 bg-white text-transparent hover:border-violet-500",
+                                          )}
+                                        >
+                                            <Check className="size-3.5 stroke-[2.75]" />
+                                        </button>
+                                      ) : null}
+                                    </div>
+
+                                    {/* Thumbnail + Info */}
+                                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenPreview(item)}
+                                        className="h-11 w-14 shrink-0 overflow-hidden rounded-lg border border-slate-200/80 bg-white"
+                                      >
+                                        <AssetThumbnail src={item.publicUrl} alt={item.displayName} compact />
+                                      </button>
+
+                                      <div className="min-w-0 flex-1">
+                                        {isEditing ? (
+                    <div className="flex max-w-xs items-center gap-1">
+                      <input
+                        autoFocus
+                        value={editingName}
+                        disabled={isBusy}
+                        maxLength={120}
+                        onChange={(e) => setEditingName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void commitInlineRename(item);
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            setEditingId(null);
+                          }
+                        }}
+                        aria-label="Nhập tên mới cho ảnh"
+                        className="h-8 min-w-0 flex-1 rounded-lg border border-violet-400 bg-white px-2.5 text-xs font-semibold text-slate-900 outline-none"
+                      />
                       <button
                         type="button"
-                        onClick={() => onOpenPreview(item)}
-                        className="flex items-center gap-2.5 text-left"
+                        disabled={isBusy}
+                        onClick={() => void commitInlineRename(item)}
+                        aria-label="Lưu tên"
+                        className="inline-flex size-8 items-center justify-center rounded-lg bg-violet-700 text-white"
                       >
-                        <div className="h-10 w-16 shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
-                          <img
-                            src={item.publicUrl}
-                            alt={item.displayName}
-                            loading="lazy"
-                            className="size-full object-cover"
-                          />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="max-w-60 truncate font-bold text-slate-900 hover:text-violet-700">
-                            {item.displayName}
-                          </p>
-                          <div className="mt-0.5 flex items-center gap-1.5 text-[10px] font-semibold">
-                            <span
-                              className={cn(
-                                "inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5",
-                                item.visibility === "public"
-                                  ? "bg-violet-100 text-violet-800"
-                                  : "bg-slate-100 text-slate-700",
-                              )}
-                            >
-                              {item.visibility === "public" ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
-                              {item.visibility === "public" ? "Công khai" : "Riêng tư"}
-                            </span>
-                            {item.width && item.height && (
-                              <span className="text-slate-400">
-                                {item.width}×{item.height}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                        <Check className="size-3.5" />
                       </button>
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
-                        {item.format}
-                      </span>
-                    </td>
-                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-600">
-                      {formatFileSize(item.sizeBytes)}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      {folderName ? (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-                          <Folder className="size-3 text-amber-500" /> {folderName}
-                        </span>
-                      ) : (
-                        <span className="text-slate-400">Chưa phân loại</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2.5 font-medium text-slate-700">{item.ownerName}</td>
-                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-slate-500">
-                      {item.lastChangedLabel}
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-2.5 text-right">
-                      <div className="inline-flex items-center gap-1">
-                        {item.isOwner && item.id && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => void onToggleFavorite(item)}
-                            title={item.isFavorite ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
-                            className="inline-flex size-7 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-amber-50 hover:text-amber-600"
-                          >
-                            <Star className={cn("size-3.5", item.isFavorite && "fill-amber-400 text-amber-500")} />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => onOpenPreview(item)}
-                          title="Xem chi tiết & thao tác"
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[11px] font-bold text-slate-700 hover:border-violet-300 hover:text-violet-700"
-                        >
-                          <Eye className="size-3.5" /> Chi tiết
-                        </button>
-                        {item.canDelete && (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => onRequestDelete(item)}
-                            title="Xóa ảnh"
-                            className="inline-flex size-7 items-center justify-center rounded-lg border border-rose-100 text-rose-600 hover:bg-rose-50"
-                          >
-                            <Trash2 className="size-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
-      {items.map((item) => {
-        const key = item.id ?? item.objectPath;
-        const isSelected = Boolean(item.id && selectedIds.has(item.id));
-        const isEditing = Boolean(item.id && editingId === item.id);
-        const isBusy = Boolean(busyMap[key]);
-        const folderName = item.folderId ? foldersById.get(item.folderId)?.name : null;
-
-        return (
-          <article
-            key={key}
-            draggable={Boolean(item.isOwner && item.id && !isEditing)}
-            onDragStart={(e) => handleImageDragStart(e, item)}
-            onDragEnd={handleImageDragEnd}
-            className={cn(
-              "group flex flex-col overflow-hidden rounded-xl border bg-white shadow-2xs transition",
-              item.isOwner && item.id && !isEditing && "cursor-grab active:cursor-grabbing",
-              isSelected
-                ? "border-violet-500 ring-2 ring-violet-500/20"
-                : "border-slate-200/90 hover:border-violet-300 hover:shadow-sm",
-              draggingId === item.id && "opacity-45",
-            )}
-          >
-            {/* Thumbnail */}
-            <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
-              <button
-                type="button"
-                onClick={() => {
-                  if (isSelectionMode && item.isOwner && item.id) {
-                    onToggleSelect(item.id);
-                    return;
-                  }
-                  onOpenPreview(item);
-                }}
-                className={cn(
-                  "block size-full text-left focus:outline-none",
-                  isSelectionMode && !item.isOwner && "opacity-60",
-                )}
-                aria-label={
-                  isSelectionMode && item.isOwner && item.id
-                    ? `${isSelected ? "Bỏ chọn" : "Chọn"} ${item.displayName}`
-                    : `Xem chi tiết ${item.displayName}`
-                }
-              >
-                <img
-                  src={item.publicUrl}
-                  alt={item.displayName}
-                  loading="lazy"
-                  className="size-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                />
-              </button>
-
-              {/* Top-left: Selection checkbox (chỉ hiện khi bật Chọn nhiều) + Visibility badge */}
-              <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5">
-                {isSelectionMode && item.isOwner && item.id && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleSelect(item.id!);
-                    }}
-                    aria-label={`${isSelected ? "Bỏ chọn" : "Chọn"} ${item.displayName}`}
-                    className={cn(
-                      "pointer-events-auto inline-flex size-6 items-center justify-center rounded-md border shadow-xs transition",
-                      isSelected
-                        ? "border-violet-600 bg-violet-600 text-white"
-                        : "border-slate-300 bg-white/95 text-transparent hover:border-violet-500",
-                    )}
-                  >
-                    <Check className="size-3.5 stroke-[2.75]" />
-                  </button>
-                )}
-
-                <span
-                  className={cn(
-                    "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-bold leading-none text-white shadow-xs backdrop-blur-xs",
-                    item.visibility === "public" ? "bg-violet-600/90" : "bg-slate-900/75",
-                  )}
-                >
-                  {item.visibility === "public" ? <Globe className="size-3 shrink-0" /> : <Lock className="size-3 shrink-0" />}
-                  <span>{item.visibility === "public" ? "Công khai" : "Riêng tư"}</span>
-                </span>
-              </div>
-
-              {/* Top-right: Favorite Star (owner only) */}
-              {item.isOwner && item.id && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void onToggleFavorite(item);
-                  }}
-                  title={item.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
-                  className={cn(
-                    "absolute top-2 right-2 inline-flex size-6 items-center justify-center rounded-full bg-white/90 shadow-xs transition",
-                    item.isFavorite
-                      ? "text-amber-500 opacity-100"
-                      : "text-slate-500 opacity-0 group-hover:opacity-100 hover:text-amber-500",
-                  )}
-                >
-                  <Star className={cn("size-3.5", item.isFavorite && "fill-amber-400")} />
-                </button>
-              )}
-
-              {/* Bottom-left: Format pill */}
-              <span className="pointer-events-none absolute bottom-1.5 left-1.5 rounded bg-slate-950/70 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-white backdrop-blur-2xs">
-                {item.format}
-              </span>
-            </div>
-
-            {/* Card Info & Actions */}
-            <div className="flex flex-1 flex-col justify-between p-2.5">
-              <div>
-                {isEditing ? (
-                  <div className="flex items-center gap-1">
-                    <input
-                      autoFocus
-                      value={editingName}
-                      disabled={isBusy}
-                      maxLength={120}
-                      onChange={(e) => setEditingName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void commitInlineRename(item);
-                        } else if (e.key === "Escape") {
-                          e.preventDefault();
-                          setEditingId(null);
-                        }
-                      }}
-                      aria-label="Nhập tên mới cho ảnh"
-                      className="h-7 min-w-0 flex-1 rounded-lg border border-violet-300 bg-white px-2 text-xs font-semibold text-slate-900 outline-none focus:ring-2 focus:ring-violet-200"
-                    />
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void commitInlineRename(item)}
-                      title="Lưu tên"
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-violet-600 text-white hover:bg-violet-700"
-                    >
-                      {isBusy ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingId(null)}
-                      title="Hủy"
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:bg-slate-100"
-                    >
-                      <X className="size-3" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        aria-label="Hủy đổi tên"
+                        className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 text-slate-500"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </div>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => onOpenPreview(item)}
-                      title={item.displayName}
-                      className="min-w-0 flex-1 truncate text-left text-xs font-bold text-slate-900 hover:text-violet-700"
+                      className="block max-w-full truncate text-left text-sm font-semibold text-slate-900 hover:text-violet-700"
                     >
                       {item.displayName}
                     </button>
-                    {item.canRename && item.id && (
-                      <button
-                        type="button"
-                        onClick={() => startInlineRename(item)}
-                        title="Đổi tên ảnh"
-                        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-slate-100 hover:text-violet-700"
-                      >
-                        <Pencil className="size-3" />
-                      </button>
-                    )}
-                  </div>
-                )}
-
-                <p className="mt-0.5 truncate text-[11px] tabular-nums text-slate-500">
-                  {formatFileSize(item.sizeBytes)} · {item.lastChangedLabel}
-                </p>
-
-                <div className="mt-1 flex items-center justify-between gap-1 text-[10px] text-slate-500">
-                  <span className="flex min-w-0 items-center gap-1 truncate" title={`Đăng bởi ${item.ownerName}`}>
-                    <User className="size-2.5 shrink-0 text-slate-400" />
-                    <span className="truncate font-semibold text-slate-600">{item.ownerName}</span>
-                  </span>
-                  {folderName && (
-                    <span className="max-w-22 shrink-0 truncate rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-800" title={folderName}>
-                      {folderName}
-                    </span>
                   )}
+
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                    <span className="tabular-nums">{formatFileSize(item.sizeBytes)}</span>
+                    <span className="hidden sm:inline">· {item.format}</span>
+                    {!item.isOwner && <span className="truncate">· {item.ownerName}</span>}
+                    {item.visibility === "public" && (
+                      <span
+                        title="Công khai"
+                        aria-label="Công khai"
+                        className="inline-flex items-center text-violet-700"
+                      >
+                        <Globe className="size-3.5" />
+                      </span>
+                    )}
+                    </div>
                 </div>
               </div>
 
-              <div className="mt-2 flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => onOpenPreview(item)}
-                  title="Xem trước & thông tin chi tiết"
-                  className="inline-flex h-7.5 flex-1 items-center justify-center gap-1 rounded-lg border border-slate-200 text-[11px] font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-700"
-                >
-                  <Eye className="size-3" /> Xem trước
-                </button>
+              {/* Date (Desktop only) */}
+              <span className="hidden shrink-0 text-xs tabular-nums text-slate-400 md:block">
+                {item.lastChangedLabel}
+              </span>
 
-                {item.canChangeVisibility && item.id && (
+              {/* Favorite + Action Menu */}
+              <div className="flex shrink-0 items-center gap-1">
+                {item.isOwner && item.id && (
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void onToggleVisibility(item)}
-                    title={
-                      item.visibility === "public"
-                        ? "Đang Công khai — bấm để chuyển sang Riêng tư"
-                        : "Đang Riêng tư — bấm để chuyển sang Công khai"
-                    }
-                    className="group/vis inline-flex size-7.5 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-50"
+                    onClick={() => void onToggleFavorite(item)}
+                    title={item.isFavorite ? "Bỏ yêu thích" : "Yêu thích"}
+                    aria-label={item.isFavorite ? "Bỏ yêu thích" : "Yêu thích"}
+                    className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 transition hover:bg-amber-50 hover:text-amber-500"
                   >
-                    {isBusy ? (
-                      <Loader2 className="size-3 animate-spin" />
-                    ) : item.visibility === "public" ? (
-                      <span className="relative inline-flex size-3.5 items-center justify-center" aria-hidden>
-                        <Globe className="size-3.5" />
-                        <svg
-                          viewBox="0 0 24 24"
-                          className="pointer-events-none absolute inset-0 size-3.5 opacity-0 transition-opacity duration-150 group-hover/vis:opacity-100"
-                          fill="none"
-                        >
-                          <line x1="3" y1="3" x2="21" y2="21" stroke="white" strokeWidth="4.2" strokeLinecap="round" />
-                          <line x1="3" y1="3" x2="21" y2="21" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                        </svg>
-                      </span>
-                    ) : (
-                      <>
-                        <Lock className="size-3.5 group-hover/vis:hidden" aria-hidden />
-                        <LockOpen className="hidden size-3.5 group-hover/vis:block" aria-hidden />
-                      </>
-                    )}
+                    <Star className={cn("size-4", item.isFavorite && "fill-amber-400 text-amber-500")} />
                   </button>
                 )}
-
-                {item.canDelete && (
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onRequestDelete(item)}
-                    title="Xóa ảnh"
-                    className="inline-flex size-7.5 items-center justify-center rounded-lg border border-rose-100 text-rose-600 transition hover:bg-rose-50 disabled:opacity-50"
-                  >
-                    {isBusy ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />}
-                  </button>
-                )}
+                {renderActionMenu(item, key, isBusy, true)}
               </div>
             </div>
-          </article>
+            );
+        })}
+        </div>
         );
-      })}
-    </div>
-  );
+  }
+
+        // Visual-first Grid View
+        return (
+          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            {items.map((item) => {
+              const key = item.id ?? item.objectPath;
+              const isSelected = Boolean(item.id && selectedIds.has(item.id));
+              const isEditing = Boolean(item.id && editingId === item.id);
+              const isBusy = Boolean(busyMap[key]);
+              const isMenuOpen = openMenuKey === key;
+
+              return (
+                <article
+                  key={key}
+                  draggable={Boolean(item.isOwner && item.id && !isEditing)}
+                  onDragStart={(e) => handleImageDragStart(e, item)}
+                  onDragEnd={handleImageDragEnd}
+                  className={cn(
+                    "group relative flex flex-col rounded-2xl border bg-white transition",
+                    isMenuOpen && "z-30",
+                    isSelected
+                      ? "border-violet-500 ring-2 ring-violet-500/20"
+                      : "border-slate-200/80 hover:border-slate-300 hover:shadow-sm",
+                    draggingId === item.id && "opacity-45",
+                  )}
+                >
+                  {/* Visual Thumbnail Frame (locked 4:3 ratio, clean white background; button is absolute inset-0 so tall images never stretch the card and dropdown menu is never clipped) */}
+                  <div className="relative aspect-[4/3] w-full shrink-0 rounded-t-2xl border-b border-slate-100 bg-white">
+                    <button
+                      type="button"
+                      onClick={() => onOpenPreview(item)}
+                      className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-t-2xl bg-white focus:outline-none"
+                      aria-label={`Xem chi tiết ${item.displayName}`}
+                    >
+                      <AssetThumbnail src={item.publicUrl} alt={item.displayName} />
+                    </button>
+
+                    {/* Top-left: Natural Selection Checkbox */}
+                    {item.isOwner && item.id && (
+                      <button
+                        type="button"
+                        role="checkbox"
+                        aria-checked={isSelected}
+                        aria-label={`${isSelected ? "Bỏ chọn" : "Chọn"} ${item.displayName}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onToggleSelect(item.id!);
+                        }}
+                        className={cn(
+                          "absolute top-2 left-2 inline-flex size-7 items-center justify-center rounded-lg border shadow-xs transition",
+                          isSelected
+                            ? "border-violet-600 bg-violet-600 text-white opacity-100"
+                            : cn(
+                                "border-slate-300/90 bg-white/95 text-transparent hover:border-violet-500",
+                                hasAnySelection
+                                  ? "opacity-100"
+                                  : "opacity-85 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100",
+                              ),
+                        )}
+                      >
+                        <Check className="size-4 stroke-[2.75]" />
+                      </button>
+                    )}
+
+                    {/* Top-right: Favorite + Overflow Menu */}
+                    <div className="absolute top-2 right-2 flex items-center gap-1">
+                      {item.isOwner && item.id && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onToggleFavorite(item);
+                          }}
+                          title={item.isFavorite ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+                          aria-label={item.isFavorite ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+                          className={cn(
+                            "inline-flex size-8 items-center justify-center rounded-lg bg-white/95 shadow-xs ring-1 ring-slate-200/80 transition",
+                            item.isFavorite
+                              ? "text-amber-500 opacity-100"
+                              : "text-slate-500 opacity-0 hover:text-amber-500 group-hover:opacity-100 focus-visible:opacity-100",
+                          )}
+                        >
+                          <Star className={cn("size-4", item.isFavorite && "fill-amber-400")} />
+                        </button>
+                      )}
+
+                      {renderActionMenu(item, key, isBusy)}
+                    </div>
+                  </div>
+
+                  {/* Minimal Card Footer */}
+                  <div className="px-3 py-2.5">
+                    {isEditing ? (
+                      <div className="flex items-center gap-1">
+                        <input
+                          autoFocus
+                          value={editingName}
+                          disabled={isBusy}
+                          maxLength={120}
+                          onChange={(e) => setEditingName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void commitInlineRename(item);
+                            } else if (e.key === "Escape") {
+                              e.preventDefault();
+                              setEditingId(null);
+                            }
+                          }}
+                          aria-label="Nhập tên mới cho ảnh"
+                          className="h-7.5 min-w-0 flex-1 rounded-lg border border-violet-400 bg-white px-2 text-xs font-semibold text-slate-900 outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void commitInlineRename(item)}
+                          aria-label="Lưu tên"
+                          className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-lg bg-violet-700 text-white"
+                        >
+                          {isBusy ? <Loader2 className="size-3.5 animate-spin" /> : <Check className="size-3.5" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingId(null)}
+                          aria-label="Hủy"
+                          className="inline-flex size-7.5 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPreview(item)}
+                        title={item.displayName}
+                        className="block w-full truncate text-left text-[13px] font-semibold text-slate-900 hover:text-violet-700"
+                      >
+                        {item.displayName}
+                      </button>
+                    )}
+
+                    <div className="mt-1 flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="truncate tabular-nums">
+                        {formatFileSize(item.sizeBytes)}
+                        {!item.isOwner ? ` · ${item.ownerName}` : ""}
+                      </span>
+                      {item.visibility === "public" && (
+                        <span
+                          title="Công khai"
+                          aria-label="Công khai"
+                          className="inline-flex shrink-0 items-center text-violet-700"
+                        >
+                          <Globe className="size-3.5" />
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        );
 }

@@ -3,18 +3,25 @@
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   CheckCircle2,
+  CheckSquare,
+  FolderInput,
   FolderPlus,
   Globe,
+  Images,
   Loader2,
   Lock,
+  Star,
+  Trash2,
   Upload,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState, type DragEvent, type FormEvent } from "react";
 
 import { deleteUploadedFile } from "@/app/account/actions";
-import { AssetGrid } from "@/components/image-library/asset-grid";
+import { AssetGrid, type EmptyStateKind } from "@/components/image-library/asset-grid";
 import { AssetPreviewDrawer } from "@/components/image-library/asset-preview-drawer";
 import { AssetToolbar } from "@/components/image-library/asset-toolbar";
 import { FolderGrid } from "@/components/image-library/folder-grid";
@@ -32,6 +39,7 @@ import {
   type UserLibraryImageItem,
 } from "@/components/image-library/library-types";
 import { UploadDropzoneDialog } from "@/components/image-library/upload-dropzone-dialog";
+import { CustomSelect } from "@/components/ui/custom-select";
 import type { ImageVisibility } from "@/lib/library-images";
 import { cn } from "@/lib/utils";
 
@@ -42,6 +50,10 @@ type LibraryPayload = {
   metadataReady: boolean;
   foldersReady: boolean;
 };
+
+type MoveDialogState =
+  | { kind: "images"; ids: string[]; label: string }
+  | { kind: "folder"; folder: UserLibraryFolderItem };
 
 async function fetchLibraryData(): Promise<LibraryPayload> {
   const response = await fetch("/api/account/images", { cache: "no-store" });
@@ -68,12 +80,11 @@ async function fetchLibraryData(): Promise<LibraryPayload> {
 }
 
 /**
- * Hệ thống Quản lý Kho Hình ảnh kiểu Google Drive:
- * - Hiển thị trực tiếp Thư mục và Tệp hình ảnh ở vùng xem chính, bấm vào thư mục để duyệt sâu kèm breadcrumb.
- * - Phân quyền 2 chế độ: Công khai hoàn toàn (`public`) và Riêng tư (`private`).
- * - Chỉ Admin / Quản trị viên (moderator) mới được tạo hoặc chuyển thư mục sang Công khai; người dùng thường ẩn hoàn toàn tùy chọn chia sẻ công khai.
- * - Kế thừa tuyệt đối: thư mục Công khai thì toàn bộ thư mục con & ảnh bên trong đều Công khai, và ngược lại.
- * - Đổi tên, đổi chế độ hoặc di chuyển thư mục KHÔNG đổi object_path trên R2, bảo toàn 100% các slide đã lưu.
+ * Trang quản lý Thư viện Hình ảnh của PPTMass:
+ * - Bố cục Visual-first tối giản: Header gọn (1 vị trí chính cho Tải ảnh lên / Thư mục mới), Sidebar thu gọn được, Toolbar ít nhiễu với bộ lọc nâng cao dạng popover + filter chips.
+ * - Thư mục hiển thị trực tiếp ở vùng chính với đầy đủ kéo-thả lẫn menu thay thế, đồng bộ phân quyền Công khai/Riêng tư (chỉ Admin/Moderator được chia sẻ công khai).
+ * - Xem chi tiết dạng Side-panel (desktop) / Fullscreen (mobile) có chuyển ảnh trước/sau.
+ * - Chọn nhiều tự nhiên qua checkbox kèm thanh thao tác nổi (sticky bulk bar) ở cạnh dưới.
  */
 export default function ImageStorage() {
   const [images, setImages] = useState<UserLibraryImageItem[]>([]);
@@ -86,6 +97,7 @@ export default function ImageStorage() {
   // Navigation & Filters
   const [activeView, setActiveView] = useState<LibraryViewId>("all");
   const [selectedFolder, setSelectedFolder] = useState<SelectedFolderScope>("all");
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [formatFilter, setFormatFilter] = useState<LibraryFormatFilter>("all");
@@ -94,8 +106,7 @@ export default function ImageStorage() {
   const [sortBy, setSortBy] = useState<LibrarySortId>("newest");
   const [layoutMode, setLayoutMode] = useState<LibraryLayoutMode>("grid");
 
-  // Selection, Modals & Feedback
-  const [isSelectionMode, setIsSelectionMode] = useState(false);
+  // Selection, Preview, Upload & Feedback
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [previewItemId, setPreviewItemId] = useState<string | null>(null);
   const [uploadDialogState, setUploadDialogState] = useState<{
@@ -103,15 +114,20 @@ export default function ImageStorage() {
     files?: File[];
     folderId?: string | null;
   }>({ open: false });
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [isWorkspaceDragOver, setIsWorkspaceDragOver] = useState(false);
-  const [deletingTarget, setDeletingTarget] = useState<UserLibraryImageItem | null>(null);
   const [busyMap, setBusyMap] = useState<Record<string, boolean>>({});
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [referenceNow, setReferenceNow] = useState<number>(() => Date.now());
 
-  // Folder Modals (Create / Rename / Toggle Visibility / Delete)
+  // Action Modals
+  const [deletingTarget, setDeletingTarget] = useState<UserLibraryImageItem | null>(null);
+  const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
+  const [isRunningBulk, setIsRunningBulk] = useState(false);
+  const [moveDialog, setMoveDialog] = useState<MoveDialogState | null>(null);
+  const [moveTargetFolderId, setMoveTargetFolderId] = useState<string>("");
+
+  // Folder Modals
   const [createFolderModal, setCreateFolderModal] = useState<{
     open: boolean;
     parentId: string | null;
@@ -129,6 +145,13 @@ export default function ImageStorage() {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
     return () => window.clearTimeout(timer);
   }, [query]);
+
+  // Tự động ẩn thông báo thành công sau 4.5s
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 4500);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   const notifySuccess = useCallback((msg: string) => {
     setError(null);
@@ -188,21 +211,36 @@ export default function ImageStorage() {
 
   const viewCounts = useMemo<Record<LibraryViewId, number>>(() => {
     const sevenDaysAgo = referenceNow - 7 * 24 * 60 * 60 * 1000;
-    let mine = 0;
-    let pub = 0;
+    let allTop = 0;
+    let mineTop = 0;
+    let publicTop = 0;
     let recent = 0;
     let favorites = 0;
+
+    if (foldersReady) {
+      for (const f of folders) {
+        if (f.parentId !== null) continue;
+        allTop += 1;
+        if (f.isOwner) mineTop += 1;
+        if (f.visibility === "public") publicTop += 1;
+      }
+    }
+
     for (const img of images) {
-      if (img.isOwner) mine += 1;
-      if (img.visibility === "public") pub += 1;
+      const isRootImage = !img.folderId || !foldersById.has(img.folderId);
+      if (isRootImage) {
+        allTop += 1;
+        if (img.isOwner) mineTop += 1;
+        if (img.visibility === "public") publicTop += 1;
+      }
       const ts = Date.parse(img.createdAt || img.lastChanged);
       if (!Number.isNaN(ts) && ts >= sevenDaysAgo) recent += 1;
       if (img.isOwner && img.isFavorite) favorites += 1;
     }
-    return { all: images.length, mine, public: pub, recent, favorites };
-  }, [images, referenceNow]);
 
-  // Tính tổng số ảnh (kể cả trong thư mục con) và số thư mục con trực tiếp cho từng thư mục
+    return { all: allTop, mine: mineTop, public: publicTop, recent, favorites };
+  }, [images, folders, foldersReady, foldersById, referenceNow]);
+
   const { folderTotalImageCounts, folderSubfolderCounts } = useMemo(() => {
     const directImgCounts = new Map<string, number>();
     const childrenByParent = new Map<string, string[]>();
@@ -246,7 +284,6 @@ export default function ImageStorage() {
     };
   }, [folders, images, foldersById]);
 
-  // Tập thư mục con khi đang chọn một thư mục cha (dùng khi tìm kiếm trong nhánh thư mục)
   const activeFolderSubtree = useMemo(() => {
     if (selectedFolder === "all") return null;
     const set = new Set<string>([selectedFolder]);
@@ -263,10 +300,12 @@ export default function ImageStorage() {
     return set;
   }, [folders, selectedFolder]);
 
-  // Danh sách Thư mục hiển thị trực tiếp ở vùng xem chính (kiểu Google Drive)
+  const hasActiveSearchOrFilter = Boolean(
+    debouncedQuery || visibilityFilter !== "all" || formatFilter !== "all" || dateFilter !== "all",
+  );
+
   const visibleFolders = useMemo(() => {
     if (!foldersReady) return [];
-
     const needle = debouncedQuery.toLocaleLowerCase("vi");
 
     const matchesFilters = (folder: UserLibraryFolderItem) => {
@@ -280,10 +319,8 @@ export default function ImageStorage() {
 
     let list: UserLibraryFolderItem[] = [];
     if (selectedFolder !== "all") {
-      // Đang mở 1 thư mục cụ thể: hiện các thư mục con trực tiếp bên trong nó
       list = folders.filter((f) => f.parentId === selectedFolder && matchesFilters(f));
     } else {
-      // Ở cấp gốc: chỉ hiện thư mục trong các view chính (Tất cả / Ảnh của tôi / Ảnh công khai)
       if (activeView === "recent" || activeView === "favorites") return [];
       list = folders.filter((f) => {
         if (f.parentId !== null) return false;
@@ -294,30 +331,24 @@ export default function ImageStorage() {
     }
 
     return [...list].sort((a, b) => {
-      // Ưu tiên thư mục Công khai hoặc sắp xếp theo tên
       if (a.visibility !== b.visibility) return a.visibility === "public" ? -1 : 1;
       return a.name.localeCompare(b.name, "vi");
     });
   }, [folders, foldersReady, selectedFolder, activeView, visibilityFilter, debouncedQuery]);
 
-  // Danh sách Hình ảnh hiển thị ở vùng xem chính (kiểu Google Drive)
   const filteredAndSorted = useMemo(() => {
     const now = referenceNow;
     const needle = debouncedQuery.toLocaleLowerCase("vi");
     const isSearchingOrFilteringFlat = Boolean(needle) || formatFilter !== "all" || dateFilter !== "all";
 
     const list = images.filter((item) => {
-      // 1. Folder scope
       if (activeFolderSubtree) {
         if (isSearchingOrFilteringFlat) {
-          // Khi đang tìm kiếm/lọc bên trong thư mục: tìm xuyên suốt nhánh con
           if (!item.folderId || !activeFolderSubtree.has(item.folderId)) return false;
         } else {
-          // Mặc định kiểu Google Drive: chỉ hiện ảnh nằm trực tiếp trong thư mục đang mở
           if (item.folderId !== selectedFolder) return false;
         }
       } else {
-        // 2. Collection view (ở cấp gốc)
         if (activeView === "mine" && !item.isOwner) return false;
         if (activeView === "public" && item.visibility !== "public") return false;
         if (activeView === "favorites" && !(item.isOwner && item.isFavorite)) return false;
@@ -326,8 +357,6 @@ export default function ImageStorage() {
           if (Number.isNaN(ts) || ts < now - 7 * 24 * 60 * 60 * 1000) return false;
         }
 
-        // Kiểu Google Drive: ở view Tất cả / Ảnh của tôi / Ảnh công khai khi không tìm kiếm,
-        // chỉ hiện ảnh cấp gốc (chưa nằm trong thư mục) ở dưới khu vực Thư mục
         if (
           !isSearchingOrFilteringFlat &&
           (activeView === "all" || activeView === "mine" || activeView === "public") &&
@@ -338,7 +367,6 @@ export default function ImageStorage() {
         }
       }
 
-      // 3. Toolbar filters
       if (visibilityFilter !== "all" && item.visibility !== visibilityFilter) return false;
       if (formatFilter !== "all" && item.format !== formatFilter) return false;
       if (dateFilter !== "all") {
@@ -347,7 +375,6 @@ export default function ImageStorage() {
         if (Number.isNaN(ts) || ts < now - days * 24 * 60 * 60 * 1000) return false;
       }
 
-      // 4. Search query
       if (!needle) return true;
       const folderName = item.folderId ? foldersById.get(item.folderId)?.name ?? "" : "";
       return [item.displayName, item.fileName, item.ownerName, item.format, folderName]
@@ -384,14 +411,51 @@ export default function ImageStorage() {
     [filteredAndSorted],
   );
 
-  const previewItem = useMemo(
-    () => (previewItemId ? images.find((i) => (i.id ?? i.objectPath) === previewItemId) ?? null : null),
-    [images, previewItemId],
-  );
+  // Kiểm tra trạng thái yêu thích chung của các ảnh đang chọn (để bật nút Yêu thích / Bỏ yêu thích phù hợp)
+  const allSelectedAreFavorites = useMemo(() => {
+    if (selectedIds.size === 0) return false;
+    let matched = 0;
+    for (const img of images) {
+      if (img.id && selectedIds.has(img.id)) {
+        if (!img.isFavorite) return false;
+        matched += 1;
+      }
+    }
+    return matched > 0;
+  }, [images, selectedIds]);
+
+  const previewIndex = useMemo(() => {
+    if (!previewItemId) return -1;
+    return filteredAndSorted.findIndex((i) => (i.id ?? i.objectPath) === previewItemId);
+  }, [filteredAndSorted, previewItemId]);
+
+  const previewItem = useMemo(() => {
+    if (!previewItemId) return null;
+    if (previewIndex >= 0) return filteredAndSorted[previewIndex] ?? null;
+    return images.find((i) => (i.id ?? i.objectPath) === previewItemId) ?? null;
+  }, [filteredAndSorted, previewIndex, images, previewItemId]);
+
+  const currentFolder = selectedFolder !== "all" ? foldersById.get(selectedFolder) ?? null : null;
+  const defaultUploadFolderId = currentFolder?.isOwner ? currentFolder.id : null;
+  const canCreateFolderHere = foldersReady && (!currentFolder || currentFolder.isOwner);
+
+  const emptyStateKind: EmptyStateKind = hasActiveSearchOrFilter
+    ? "no-results"
+    : currentFolder
+      ? "empty-folder"
+      : "empty-library";
 
   const setItemBusy = useCallback((key: string, busy: boolean) => {
     setBusyMap((prev) => ({ ...prev, [key]: busy }));
   }, []);
+
+  function clearAllFilters() {
+    setQuery("");
+    setDebouncedQuery("");
+    setVisibilityFilter("all");
+    setFormatFilter("all");
+    setDateFilter("all");
+  }
 
   // Open Folder Modals
   function openCreateFolderModal(parentId: string | null) {
@@ -404,6 +468,35 @@ export default function ImageStorage() {
       visibility: parentFolder ? parentFolder.visibility : "private",
     });
   }
+
+  function openMoveImagesDialog(ids: string[], label: string, currentFolderId: string | null = null) {
+    setMoveTargetFolderId(currentFolderId ?? "");
+    setMoveDialog({ kind: "images", ids, label });
+  }
+
+  function openMoveFolderDialog(folder: UserLibraryFolderItem) {
+    setMoveTargetFolderId(folder.parentId ?? "");
+    setMoveDialog({ kind: "folder", folder });
+  }
+
+  // Danh sách thư mục đích hợp lệ khi di chuyển 1 thư mục (loại trừ chính nó và con cháu)
+  const validMoveTargetFolders = useMemo(() => {
+    if (!moveDialog) return ownedFolders;
+    if (moveDialog.kind === "images") return ownedFolders;
+
+    const forbidden = new Set<string>([moveDialog.folder.id]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const f of ownedFolders) {
+        if (f.parentId && forbidden.has(f.parentId) && !forbidden.has(f.id)) {
+          forbidden.add(f.id);
+          changed = true;
+        }
+      }
+    }
+    return ownedFolders.filter((f) => !forbidden.has(f.id));
+  }, [moveDialog, ownedFolders]);
 
   // Folder Operations
   async function handleCreateFolderSubmit(e: FormEvent) {
@@ -438,9 +531,7 @@ export default function ImageStorage() {
       }
       setFolders((prev) => [...prev, payload.folder!]);
       setCreateFolderModal({ open: false, parentId: null, name: "", visibility: "private" });
-      notifySuccess(
-        `Đã tạo thư mục "${payload.folder.name}" (${payload.folder.visibility === "public" ? "Công khai" : "Riêng tư"}).`,
-      );
+      notifySuccess(`Đã tạo thư mục "${payload.folder.name}".`);
     } catch (err) {
       setFolderModalError(err instanceof Error ? err.message : "Không thể tạo thư mục.");
     } finally {
@@ -470,7 +561,7 @@ export default function ImageStorage() {
       }
       setFolders((prev) => prev.map((f) => (f.id === renamingFolder.folder.id ? payload.folder! : f)));
       setRenamingFolder(null);
-      notifySuccess("Đã cập nhật tên thư mục.");
+      notifySuccess("Đã đổi tên thư mục.");
     } catch (err) {
       setFolderModalError(err instanceof Error ? err.message : "Không thể đổi tên thư mục.");
     } finally {
@@ -561,7 +652,7 @@ export default function ImageStorage() {
         setSelectedFolder("all");
       }
       setDeletingFolder(null);
-      notifySuccess("Đã xóa thư mục. Các hình ảnh bên trong đã chuyển về mục Chưa phân loại.");
+      notifySuccess("Đã xóa thư mục. Các hình ảnh bên trong đã được chuyển ra thư mục gốc.");
     } catch (err) {
       setFolderModalError(err instanceof Error ? err.message : "Không thể xóa thư mục.");
     } finally {
@@ -608,10 +699,10 @@ export default function ImageStorage() {
         body: JSON.stringify({ isFavorite: nextFav }),
       });
       const payload = (await res.json().catch(() => null)) as { error?: string } | null;
-      if (!res.ok) throw new Error(payload?.error ?? "Không thể cập nhật trạng thái yêu thích.");
+      if (!res.ok) throw new Error(payload?.error ?? "Không thể cập nhật yêu thích.");
       setImages((prev) => prev.map((i) => (i.id === item.id ? { ...i, isFavorite: nextFav } : i)));
     } catch (err) {
-      notifyError(err instanceof Error ? err.message : "Không thể cập nhật trạng thái yêu thích.");
+      notifyError(err instanceof Error ? err.message : "Không thể cập nhật yêu thích.");
     } finally {
       setItemBusy(key, false);
     }
@@ -637,8 +728,8 @@ export default function ImageStorage() {
       setImages((prev) => prev.map((i) => (i.id === item.id ? { ...i, visibility: applied } : i)));
       notifySuccess(
         applied === "public"
-          ? `Đã chuyển "${item.displayName}" sang Công khai.`
-          : `Đã chuyển "${item.displayName}" sang Riêng tư.`,
+          ? `Đã chia sẻ công khai "${item.displayName}".`
+          : `Đã chuyển "${item.displayName}" sang riêng tư.`,
       );
     } catch (err) {
       notifyError(err instanceof Error ? err.message : "Không thể đổi chế độ hiển thị.");
@@ -673,7 +764,7 @@ export default function ImageStorage() {
       }
       if (previewItemId === key) setPreviewItemId(null);
       setDeletingTarget(null);
-      notifySuccess("Đã xóa hình ảnh khỏi kho lưu trữ.");
+      notifySuccess("Đã xóa hình ảnh.");
     } catch (err) {
       notifyError(err instanceof Error ? err.message : "Không thể xóa hình ảnh.");
     } finally {
@@ -681,7 +772,7 @@ export default function ImageStorage() {
     }
   }
 
-  // Bulk & Drag-and-Drop Move Operations
+  // Move & Bulk Operations
   async function handleMoveImagesByIds(imageIds: string[], folderId: string | null) {
     const ownedTargets = images.filter(
       (i) => i.id && i.isOwner && imageIds.includes(i.id) && i.folderId !== folderId,
@@ -701,7 +792,7 @@ export default function ImageStorage() {
         appliedVisibility?: ImageVisibility | null;
         error?: string;
       } | null;
-      if (!res.ok) throw new Error(payload?.error ?? "Không thể di chuyển các ảnh đã chọn.");
+      if (!res.ok) throw new Error(payload?.error ?? "Không thể di chuyển hình ảnh.");
       const movedSet = new Set(payload?.movedIds ?? ids);
       const nextVis = payload?.appliedVisibility ?? null;
       const targetName = folderId ? foldersById.get(folderId)?.name : null;
@@ -717,11 +808,14 @@ export default function ImageStorage() {
           };
         }),
       );
-      setSelectedIds(new Set());
-      setIsSelectionMode(false);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of movedSet) next.delete(id);
+        return next;
+      });
       notifySuccess(
         targetName
-          ? `Đã di chuyển ${movedSet.size} ảnh vào "${targetName}"${nextVis ? ` (${nextVis === "public" ? "Công khai" : "Riêng tư"})` : ""}.`
+          ? `Đã di chuyển ${movedSet.size} ảnh vào "${targetName}".`
           : `Đã đưa ${movedSet.size} ảnh ra thư mục gốc.`,
       );
     } catch (err) {
@@ -739,10 +833,9 @@ export default function ImageStorage() {
     if (targetParentId) {
       const target = foldersById.get(targetParentId);
       if (!target || !target.isOwner) {
-        notifyError("Bạn chỉ có thể di chuyển vào thư mục thuộc quyền sở hữu của mình.");
+        notifyError("Bạn chỉ có thể di chuyển vào thư mục của mình.");
         return;
       }
-      // Chống thả vào thư mục con của chính nó
       let cursor: string | null = targetParentId;
       let guard = 0;
       while (cursor && guard < 50) {
@@ -800,7 +893,7 @@ export default function ImageStorage() {
       notifySuccess(
         targetName
           ? `Đã di chuyển thư mục "${source.name}" vào "${targetName}".`
-          : `Đã đưa thư mục "${source.name}" ra cấp gốc.`,
+          : `Đã đưa thư mục "${source.name}" ra thư mục gốc.`,
       );
     } catch (err) {
       notifyError(err instanceof Error ? err.message : "Không thể di chuyển thư mục.");
@@ -810,13 +903,26 @@ export default function ImageStorage() {
     }
   }
 
-  async function handleBulkMove(folderId: string | null) {
-    await handleMoveImagesByIds(Array.from(selectedIds), folderId);
+  async function handleConfirmMoveDialog() {
+    if (!moveDialog || isRunningBulk) return;
+    setIsRunningBulk(true);
+    try {
+      const targetId = moveTargetFolderId || null;
+      if (moveDialog.kind === "images") {
+        await handleMoveImagesByIds(moveDialog.ids, targetId);
+      } else {
+        await handleMoveFolderToParent(moveDialog.folder.id, targetId);
+      }
+      setMoveDialog(null);
+    } finally {
+      setIsRunningBulk(false);
+    }
   }
 
   async function handleBulkFavorite(isFavorite: boolean) {
     const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
+    if (ids.length === 0 || isRunningBulk) return;
+    setIsRunningBulk(true);
     try {
       const res = await fetch("/api/images/bulk", {
         method: "POST",
@@ -824,20 +930,26 @@ export default function ImageStorage() {
         body: JSON.stringify({ action: "favorite", ids, isFavorite }),
       });
       const payload = (await res.json().catch(() => null)) as { updatedIds?: string[]; error?: string } | null;
-      if (!res.ok) throw new Error(payload?.error ?? "Không thể gắn dấu sao hàng loạt.");
+      if (!res.ok) throw new Error(payload?.error ?? "Không thể cập nhật yêu thích.");
       const updatedSet = new Set(payload?.updatedIds ?? ids);
       setImages((prev) => prev.map((i) => (i.id && updatedSet.has(i.id) ? { ...i, isFavorite } : i)));
       setSelectedIds(new Set());
-      setIsSelectionMode(false);
-      notifySuccess(`Đã cập nhật trạng thái yêu thích cho ${updatedSet.size} ảnh.`);
+      notifySuccess(
+        isFavorite
+          ? `Đã thêm ${updatedSet.size} ảnh vào Yêu thích.`
+          : `Đã bỏ ${updatedSet.size} ảnh khỏi Yêu thích.`,
+      );
     } catch (err) {
       notifyError(err instanceof Error ? err.message : "Không thể cập nhật yêu thích.");
+    } finally {
+      setIsRunningBulk(false);
     }
   }
 
   async function handleBulkDelete() {
     const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
+    if (ids.length === 0 || isRunningBulk) return;
+    setIsRunningBulk(true);
     try {
       const res = await fetch("/api/images/bulk", {
         method: "POST",
@@ -853,18 +965,20 @@ export default function ImageStorage() {
       const deletedSet = new Set(payload?.deletedIds ?? []);
       setImages((prev) => prev.filter((i) => !(i.id && deletedSet.has(i.id))));
       setSelectedIds(new Set());
-      setIsSelectionMode(false);
+      setBulkDeleteModalOpen(false);
       if (payload?.failedIds && payload.failedIds.length > 0) {
         notifyError(`Đã xóa ${deletedSet.size} ảnh, còn ${payload.failedIds.length} ảnh chưa thể xóa.`);
       } else {
-        notifySuccess(`Đã xóa ${deletedSet.size} ảnh khỏi kho lưu trữ.`);
+        notifySuccess(`Đã xóa ${deletedSet.size} ảnh.`);
       }
     } catch (err) {
       notifyError(err instanceof Error ? err.message : "Không thể xóa hàng loạt.");
+    } finally {
+      setIsRunningBulk(false);
     }
   }
 
-  // Workspace Drag & Drop (chỉ kích hoạt overlay khi kéo tệp thật từ máy tính)
+  // Workspace Drag & Drop (tệp ảnh từ máy tính)
   function handleWorkspaceDragOver(e: DragEvent<HTMLDivElement>) {
     if (e.dataTransfer.types.includes(DRIVE_DRAG_MIME)) return;
     if (!e.dataTransfer.types.includes("Files")) return;
@@ -882,11 +996,6 @@ export default function ImageStorage() {
     }
   }
 
-  const currentFolder =
-    selectedFolder !== "all" ? foldersById.get(selectedFolder) ?? null : null;
-  const defaultUploadFolderId = currentFolder?.isOwner ? currentFolder.id : null;
-  const canCreateFolderHere = foldersReady && (!currentFolder || currentFolder.isOwner);
-
   const createModalParentFolder = createFolderModal.parentId
     ? foldersById.get(createFolderModal.parentId) ?? null
     : null;
@@ -898,9 +1007,12 @@ export default function ImageStorage() {
         if (e.currentTarget === e.target) setIsWorkspaceDragOver(false);
       }}
       onDrop={handleWorkspaceDrop}
-      className="relative mx-auto max-w-[1440px] px-4 py-5 sm:px-6 lg:px-8"
+      className={cn(
+        "relative mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8",
+        selectedIds.size > 0 && "pb-28",
+      )}
     >
-      {/* Drag & Drop Global Overlay */}
+      {/* Global Drag & Drop Overlay */}
       {isWorkspaceDragOver && !uploadDialogState.open && (
         <div
           onDragLeave={() => setIsWorkspaceDragOver(false)}
@@ -910,79 +1022,119 @@ export default function ImageStorage() {
             <span className="flex size-14 items-center justify-center rounded-2xl bg-violet-100 text-violet-700">
               <Upload className="size-7" />
             </span>
-            <p className="mt-3 text-base font-extrabold text-slate-900">Thả tệp ảnh vào đây để tải lên</p>
-            <p className="mt-1 text-xs text-slate-500">Hỗ trợ tải nhiều ảnh cùng lúc vào thư mục đang mở</p>
+            <p className="mt-3 text-base font-bold text-slate-900">Thả ảnh vào đây để tải lên</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {currentFolder?.isOwner
+                ? `Ảnh sẽ được lưu vào thư mục "${currentFolder.name}"`
+                : "Hỗ trợ tải nhiều ảnh cùng lúc"}
+            </p>
           </div>
         </div>
       )}
 
-      {/* Page Heading */}
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-[11px] font-extrabold uppercase tracking-[0.16em] text-violet-700">
-            Quản lý tài nguyên tập trung
-          </p>
-          <h1 className="mt-1 text-2xl font-extrabold tracking-[-0.03em] text-slate-950">Thư viện hình ảnh</h1>
+      {/* Clean Page Header — Synced with Song Library & Saved Sections */}
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-1.5">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 transition hover:text-slate-900"
+          >
+            <ArrowLeft className="size-3.5" />
+            Quay lại trang chủ
+          </Link>
+          <div className="flex items-center gap-2.5">
+            <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-700">
+              <Images className="size-5" />
+            </span>
+            <div>
+              <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">Thư viện hình ảnh</h1>
+              <p className="text-sm text-slate-500">
+                Lưu trữ, sắp xếp theo thư mục và dùng lại trong trình soạn bài trình chiếu.
+              </p>
+            </div>
+          </div>
         </div>
 
-        {(notice || error) && (
-          <div
-            role="status"
-            className={
-              error
-                ? "flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-800"
-                : "flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-800"
-            }
-          >
-            {error ? <AlertCircle className="size-4 shrink-0" /> : <CheckCircle2 className="size-4 shrink-0" />}
-            <span>{error ?? notice}</span>
+        <div className="flex items-center gap-2">
+          {canCreateFolderHere && (
             <button
               type="button"
-              onClick={() => {
-                setNotice(null);
-                setError(null);
-              }}
-              aria-label="Đóng thông báo"
-              className="ml-1 opacity-70 hover:opacity-100"
+              onClick={() => openCreateFolderModal(defaultUploadFolderId)}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-50 hover:text-slate-950"
             >
-              <X className="size-3.5" />
+              <FolderPlus className="size-4 text-amber-500" />
+              <span>Thư mục mới</span>
             </button>
-          </div>
-        )}
-      </div>
+          )}
+          <button
+            type="button"
+            onClick={() => setUploadDialogState({ open: true, folderId: defaultUploadFolderId })}
+            className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-violet-800"
+          >
+            <Upload className="size-4" />
+            <span>Tải ảnh lên</span>
+          </button>
+        </div>
+      </header>
 
-      {(!metadataReady || !foldersReady) && !isLoading && (
-        <div className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900">
-          Để sử dụng đầy đủ tính năng cây Thư mục đa cấp và gắn dấu sao Yêu thích, vui lòng chạy file migration{" "}
-          <code className="font-mono font-bold">supabase/migrations/20261219_admin_and_image_library.sql</code> trong Supabase SQL Editor.
+      {/* Inline Feedback Toast */}
+      {(notice || error) && (
+        <div
+          role="status"
+          className={cn(
+            "mb-4 flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-semibold",
+            error
+              ? "border-rose-200 bg-rose-50 text-rose-800"
+              : "border-emerald-200 bg-emerald-50 text-emerald-800",
+          )}
+        >
+          <span className="flex items-center gap-2">
+            {error ? <AlertCircle className="size-4 shrink-0" /> : <CheckCircle2 className="size-4 shrink-0" />}
+            <span>{error ?? notice}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setNotice(null);
+              setError(null);
+            }}
+            aria-label="Đóng thông báo"
+            className="rounded-lg p-1 opacity-70 hover:opacity-100"
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
       )}
 
-      {/* Main Split Workspace: Left Sidebar + Right Google-Drive View */}
+      {/* Main Split Workspace: Padded White Sidebar + Padded White Content */}
       <div className="flex items-start gap-5">
         <LibrarySidebar
           activeView={activeView}
-          onSelectView={setActiveView}
+          onSelectView={(v) => {
+            setActiveView(v);
+            setSelectedIds(new Set());
+          }}
           selectedFolder={selectedFolder}
-          onSelectFolder={setSelectedFolder}
-          foldersReady={foldersReady}
-          canCreateFolderHere={canCreateFolderHere}
+          onSelectFolder={(f) => {
+            setSelectedFolder(f);
+            setSelectedIds(new Set());
+          }}
           viewCounts={viewCounts}
-          onRequestCreateFolder={() => openCreateFolderModal(defaultUploadFolderId)}
-          onOpenUpload={() => setUploadDialogState({ open: true, folderId: defaultUploadFolderId })}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
         />
 
-        <div className="min-w-0 flex-1 space-y-5">
+        <div className="min-w-0 flex-1 space-y-5 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5">
           <AssetToolbar
             activeView={activeView}
             selectedFolder={selectedFolder}
-            onSelectFolder={setSelectedFolder}
+            onSelectFolder={(f) => {
+              setSelectedFolder(f);
+              setSelectedIds(new Set());
+            }}
             folders={folders}
-            foldersReady={foldersReady}
-            filteredCount={filteredAndSorted.length}
-            totalCount={images.length}
+            visibleFolderCount={visibleFolders.length}
+            visibleImageCount={filteredAndSorted.length}
             query={query}
             onQueryChange={setQuery}
             formatFilter={formatFilter}
@@ -991,43 +1143,25 @@ export default function ImageStorage() {
             onDateChange={setDateFilter}
             visibilityFilter={visibilityFilter}
             onVisibilityChange={setVisibilityFilter}
+            onClearAllFilters={clearAllFilters}
             sortBy={sortBy}
             onSortChange={setSortBy}
             layoutMode={layoutMode}
             onLayoutModeChange={setLayoutMode}
             isLoading={isLoading}
             onRefresh={() => void loadLibrary()}
-            onOpenUpload={() => setUploadDialogState({ open: true, folderId: defaultUploadFolderId })}
-            onOpenCreateFolder={() => openCreateFolderModal(defaultUploadFolderId)}
+            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
             onRequestToggleCurrentFolderVisibility={(folder) => {
               setFolderModalError(null);
               setTogglingVisibilityFolder(folder);
             }}
-            onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
-            isSelectionMode={isSelectionMode}
-            onToggleSelectionMode={() => {
-              setIsSelectionMode((prev) => {
-                if (prev) setSelectedIds(new Set());
-                return !prev;
-              });
-            }}
-            selectedCount={selectedIds.size}
-            selectableVisibleCount={selectableVisibleIds.length}
-            onSelectAllVisible={() => setSelectedIds(new Set(selectableVisibleIds))}
-            onClearSelection={() => {
-              setSelectedIds(new Set());
-              setIsSelectionMode(false);
-            }}
-            onBulkMove={handleBulkMove}
-            onBulkFavorite={handleBulkFavorite}
-            onBulkDelete={handleBulkDelete}
             onDropImagesToTarget={(ids, targetFolderId) => void handleMoveImagesByIds(ids, targetFolderId)}
             onDropFolderToTarget={(sourceFolderId, targetParentId) =>
               void handleMoveFolderToParent(sourceFolderId, targetParentId)
             }
           />
 
-          {/* Folders Section (Google Drive Style) */}
+          {/* Folders Section */}
           {!isLoading && visibleFolders.length > 0 && (
             <FolderGrid
               folders={visibleFolders}
@@ -1038,12 +1172,12 @@ export default function ImageStorage() {
               onOpenFolder={(folderId) => {
                 setSelectedFolder(folderId);
                 setSelectedIds(new Set());
-                setIsSelectionMode(false);
               }}
               onRequestRename={(folder) => {
                 setFolderModalError(null);
                 setRenamingFolder({ folder, value: folder.name });
               }}
+              onRequestMove={openMoveFolderDialog}
               onRequestToggleVisibility={(folder) => {
                 setFolderModalError(null);
                 setTogglingVisibilityFolder(folder);
@@ -1062,22 +1196,20 @@ export default function ImageStorage() {
             />
           )}
 
-          {/* Files / Images Section */}
+          {/* Images Section */}
           {(isLoading || filteredAndSorted.length > 0 || visibleFolders.length === 0) && (
             <section className="space-y-2.5">
               {!isLoading && visibleFolders.length > 0 && filteredAndSorted.length > 0 && (
-                <h2 className="px-1 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                  Tệp hình ảnh ({filteredAndSorted.length})
-                </h2>
+                <h3 className="px-1 text-xs font-semibold text-slate-500">Hình ảnh</h3>
               )}
               <AssetGrid
                 items={filteredAndSorted}
-                totalCount={images.length}
                 isLoading={isLoading}
                 layoutMode={layoutMode}
-                foldersById={foldersById}
-                isSelectionMode={isSelectionMode}
                 selectedIds={selectedIds}
+                emptyStateKind={emptyStateKind}
+                currentFolder={currentFolder}
+                canCreateFolderHere={canCreateFolderHere}
                 onToggleSelect={(id) => {
                   setSelectedIds((prev) => {
                     const next = new Set(prev);
@@ -1088,12 +1220,15 @@ export default function ImageStorage() {
                 }}
                 onOpenPreview={(item) => setPreviewItemId(item.id ?? item.objectPath)}
                 onRename={handleRenameAsset}
+                onRequestMove={(item) => {
+                  if (item.id) openMoveImagesDialog([item.id], item.displayName, item.folderId);
+                }}
                 onToggleFavorite={handleToggleFavorite}
                 onToggleVisibility={handleToggleVisibility}
                 onRequestDelete={(item) => setDeletingTarget(item)}
                 onOpenUpload={() => setUploadDialogState({ open: true, folderId: defaultUploadFolderId })}
                 onOpenCreateFolder={() => openCreateFolderModal(defaultUploadFolderId)}
-                canCreateFolderHere={canCreateFolderHere}
+                onClearFilters={clearAllFilters}
                 busyMap={busyMap}
               />
             </section>
@@ -1101,14 +1236,102 @@ export default function ImageStorage() {
         </div>
       </div>
 
-      {/* Asset Preview Drawer/Dialog */}
+      {/* Sticky Contextual Bulk Actions Bar (Bottom) */}
+      {selectedIds.size > 0 && (
+        <div
+          role="region"
+          aria-label="Thao tác hàng loạt cho ảnh đã chọn"
+          className="fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white/95 px-4 py-2.5 shadow-xl backdrop-blur-sm sm:bottom-5"
+          style={{ paddingBottom: "max(0.625rem, env(safe-area-inset-bottom))" }}
+        >
+          <div className="flex items-center gap-3 text-xs">
+            <span className="font-bold text-slate-900">
+              Đã chọn {selectedIds.size}
+              {selectableVisibleIds.length > 0 ? ` / ${selectableVisibleIds.length}` : ""} ảnh
+            </span>
+            {selectableVisibleIds.length > selectedIds.size && (
+              <button
+                type="button"
+                onClick={() => setSelectedIds(new Set(selectableVisibleIds))}
+                className="inline-flex items-center gap-1 font-semibold text-violet-700 hover:underline"
+              >
+                <CheckSquare className="size-3.5" /> Chọn tất cả
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            {foldersReady && (
+              <button
+                type="button"
+                disabled={isRunningBulk}
+                onClick={() => openMoveImagesDialog(Array.from(selectedIds), `${selectedIds.size} ảnh đã chọn`)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+              >
+                <FolderInput className="size-3.5" /> Di chuyển
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={isRunningBulk}
+              onClick={() => void handleBulkFavorite(!allSelectedAreFavorites)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Star
+                className={cn("size-3.5", allSelectedAreFavorites ? "fill-amber-400 text-amber-500" : "text-amber-500")}
+              />
+              {allSelectedAreFavorites ? "Bỏ yêu thích" : "Yêu thích"}
+            </button>
+
+            <button
+              type="button"
+              disabled={isRunningBulk}
+              onClick={() => setBulkDeleteModalOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+            >
+              <Trash2 className="size-3.5" /> Xóa
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSelectedIds(new Set())}
+              aria-label="Bỏ chọn tất cả"
+              className="inline-flex size-9 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Side-panel (Desktop) / Fullscreen (Mobile) Image Preview Drawer */}
       {previewItem && (
         <AssetPreviewDrawer
           key={previewItem.id ?? previewItem.objectPath}
           item={previewItem}
+          hasPrev={previewIndex > 0}
+          hasNext={previewIndex >= 0 && previewIndex < filteredAndSorted.length - 1}
+          currentIndex={Math.max(0, previewIndex)}
+          totalItems={previewIndex >= 0 ? filteredAndSorted.length : 1}
           isBusy={Boolean(busyMap[previewItem.id ?? previewItem.objectPath])}
           onClose={() => setPreviewItemId(null)}
+          onPrev={() => {
+            if (previewIndex > 0) {
+              const prev = filteredAndSorted[previewIndex - 1];
+              if (prev) setPreviewItemId(prev.id ?? prev.objectPath);
+            }
+          }}
+          onNext={() => {
+            if (previewIndex >= 0 && previewIndex < filteredAndSorted.length - 1) {
+              const next = filteredAndSorted[previewIndex + 1];
+              if (next) setPreviewItemId(next.id ?? next.objectPath);
+            }
+          }}
           onRename={handleRenameAsset}
+          onRequestMove={(item) => {
+            if (item.id) openMoveImagesDialog([item.id], item.displayName, item.folderId);
+          }}
           onToggleFavorite={handleToggleFavorite}
           onToggleVisibility={handleToggleVisibility}
           onRequestDelete={(item) => setDeletingTarget(item)}
@@ -1127,9 +1350,87 @@ export default function ImageStorage() {
           onClose={() => setUploadDialogState({ open: false })}
           onUploadedAny={async () => {
             await loadLibrary();
-            notifySuccess("Đã tải hình ảnh mới lên kho tài nguyên.");
+            notifySuccess("Đã tải hình ảnh mới lên thư viện.");
           }}
         />
+      )}
+
+      {/* Unified Move Dialog (Single Image / Bulk Images / Folder) */}
+      {moveDialog && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="animate-modal-backdrop fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isRunningBulk) setMoveDialog(null);
+          }}
+        >
+          <div className="animate-modal-panel w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-100 px-5 py-4">
+              <h3 className="truncate text-sm font-bold text-slate-900">
+                {moveDialog.kind === "folder"
+                  ? `Di chuyển thư mục "${moveDialog.folder.name}"`
+                  : `Di chuyển ${moveDialog.label}`}
+              </h3>
+              <button
+                type="button"
+                disabled={isRunningBulk}
+                onClick={() => setMoveDialog(null)}
+                aria-label="Đóng"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="p-5 text-xs">
+              <label htmlFor="move-target-select" className="mb-1.5 block font-semibold text-slate-700">
+                Chọn thư mục đích
+              </label>
+              <CustomSelect
+                id="move-target-select"
+                value={moveTargetFolderId}
+                onChange={setMoveTargetFolderId}
+                options={[
+                  { value: "", label: "Thư mục gốc (Cấp cao nhất)" },
+                  ...validMoveTargetFolders.map((f) => ({
+                    value: f.id,
+                    label: f.name,
+                    badge: canUploadPublic ? (
+                      <span
+                        title={f.visibility === "public" ? "Công khai" : "Riêng tư"}
+                        className={f.visibility === "public" ? "text-violet-600" : "text-slate-400"}
+                      >
+                        {f.visibility === "public" ? <Globe className="size-3.5" /> : <Lock className="size-3.5" />}
+                      </span>
+                    ) : undefined,
+                  })),
+                ]}
+              />
+              <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+                Khi di chuyển vào thư mục, quyền Công khai/Riêng tư sẽ tự động đồng bộ theo thư mục đích. Các bài trình chiếu đang dùng ảnh này không bị ảnh hưởng.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+              <button
+                type="button"
+                disabled={isRunningBulk}
+                onClick={() => setMoveDialog(null)}
+                className="h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isRunningBulk}
+                onClick={() => void handleConfirmMoveDialog()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white hover:bg-violet-800 disabled:opacity-60"
+              >
+                {isRunningBulk && <Loader2 className="size-3.5 animate-spin" />}
+                Xác nhận di chuyển
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Create Folder Modal */}
@@ -1138,7 +1439,7 @@ export default function ImageStorage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="create-folder-title"
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
+          className="animate-modal-backdrop fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
           onClick={(e) => {
             if (e.target === e.currentTarget && !folderModalSubmitting) {
               setCreateFolderModal((prev) => ({ ...prev, open: false }));
@@ -1147,9 +1448,9 @@ export default function ImageStorage() {
         >
           <form
             onSubmit={(e) => void handleCreateFolderSubmit(e)}
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="animate-modal-panel w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+            <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-100 px-5 py-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex size-8 items-center justify-center rounded-lg bg-violet-100 text-violet-700">
                   <FolderPlus className="size-4" />
@@ -1162,6 +1463,7 @@ export default function ImageStorage() {
                 type="button"
                 disabled={folderModalSubmitting}
                 onClick={() => setCreateFolderModal((prev) => ({ ...prev, open: false }))}
+                aria-label="Đóng"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
                 <X className="size-4" />
@@ -1178,16 +1480,19 @@ export default function ImageStorage() {
                   value={createFolderModal.name}
                   onChange={(e) => setCreateFolderModal((prev) => ({ ...prev, name: e.target.value }))}
                   placeholder="VD: Mùa Giáng Sinh, Ảnh Bìa Lễ..."
-                  className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-3 text-slate-900 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-slate-900 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block font-semibold text-slate-700">Vị trí thư mục</label>
-                <select
+                <label htmlFor="create-folder-parent" className="mb-1 block font-semibold text-slate-700">
+                  Đặt trong
+                </label>
+                <CustomSelect
+                  id="create-folder-parent"
                   value={createFolderModal.parentId ?? ""}
-                  onChange={(e) => {
-                    const nextParentId = e.target.value || null;
+                  onChange={(val) => {
+                    const nextParentId = val || null;
                     const nextParent = nextParentId ? foldersById.get(nextParentId) ?? null : null;
                     setCreateFolderModal((prev) => ({
                       ...prev,
@@ -1195,26 +1500,31 @@ export default function ImageStorage() {
                       visibility: nextParent ? nextParent.visibility : prev.visibility,
                     }));
                   }}
-                  className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-3 text-slate-800 outline-none focus:border-violet-400"
-                >
-                  <option value="">Thư mục gốc (Cấp cao nhất)</option>
-                  {ownedFolders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                      {canUploadPublic ? ` (${f.visibility === "public" ? "Công khai" : "Riêng tư"})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: "", label: "Thư mục gốc (Cấp cao nhất)" },
+                    ...ownedFolders.map((f) => ({
+                      value: f.id,
+                      label: f.name,
+                      badge: canUploadPublic ? (
+                        <span
+                          title={f.visibility === "public" ? "Công khai" : "Riêng tư"}
+                          className={f.visibility === "public" ? "text-violet-600" : "text-slate-400"}
+                        >
+                          {f.visibility === "public" ? <Globe className="size-3.5" /> : <Lock className="size-3.5" />}
+                        </span>
+                      ) : undefined,
+                    })),
+                  ]}
+                />
               </div>
 
-              {/* Chỉ Admin / Quản trị viên mới thấy lựa chọn chế độ Công khai / Riêng tư */}
               {canUploadPublic && (
                 <div>
-                  <label className="mb-1.5 block font-semibold text-slate-700">Chế độ chia sẻ thư mục</label>
+                  <label className="mb-1.5 block font-semibold text-slate-700">Chế độ chia sẻ</label>
                   {createModalParentFolder ? (
                     <div
                       className={cn(
-                        "flex items-center gap-2 rounded-xl border px-3 py-2.5 font-semibold",
+                        "flex items-center gap-2 rounded-xl border px-3 py-2.5 font-medium",
                         createModalParentFolder.visibility === "public"
                           ? "border-violet-200 bg-violet-50 text-violet-800"
                           : "border-slate-200 bg-slate-50 text-slate-700",
@@ -1226,7 +1536,7 @@ export default function ImageStorage() {
                         <Lock className="size-4 shrink-0" />
                       )}
                       <span>
-                        Thư mục con tự động kế thừa chế độ{" "}
+                        Tự động kế thừa chế độ{" "}
                         <strong>{createModalParentFolder.visibility === "public" ? "Công khai" : "Riêng tư"}</strong>{" "}
                         của thư mục cha.
                       </span>
@@ -1246,7 +1556,7 @@ export default function ImageStorage() {
                         <span className="inline-flex items-center gap-1.5 font-bold text-slate-900">
                           <Lock className="size-3.5" /> Riêng tư
                         </span>
-                        <span className="text-[11px] text-slate-500">Chỉ mình bạn xem được thư mục và ảnh bên trong.</span>
+                        <span className="text-[11px] text-slate-500">Chỉ mình bạn xem được.</span>
                       </button>
 
                       <button
@@ -1260,9 +1570,9 @@ export default function ImageStorage() {
                         )}
                       >
                         <span className="inline-flex items-center gap-1.5 font-bold text-violet-800">
-                          <Globe className="size-3.5" /> Công khai hoàn toàn
+                          <Globe className="size-3.5" /> Công khai
                         </span>
-                        <span className="text-[11px] text-slate-500">Mọi ảnh tải vào đều công khai cho toàn hệ thống.</span>
+                        <span className="text-[11px] text-slate-500">Mọi ảnh bên trong đều công khai.</span>
                       </button>
                     </div>
                   )}
@@ -1276,7 +1586,7 @@ export default function ImageStorage() {
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+            <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-slate-100 bg-slate-50/70 px-5 py-3">
               <button
                 type="button"
                 disabled={folderModalSubmitting}
@@ -1304,14 +1614,14 @@ export default function ImageStorage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="rename-folder-title"
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
+          className="animate-modal-backdrop fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
           onClick={(e) => {
             if (e.target === e.currentTarget && !folderModalSubmitting) setRenamingFolder(null);
           }}
         >
           <form
             onSubmit={(e) => void handleRenameFolderSubmit(e)}
-            className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
+            className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
               <h3 id="rename-folder-title" className="text-sm font-bold text-slate-900">
@@ -1321,6 +1631,7 @@ export default function ImageStorage() {
                 type="button"
                 disabled={folderModalSubmitting}
                 onClick={() => setRenamingFolder(null)}
+                aria-label="Đóng"
                 className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100"
               >
                 <X className="size-4" />
@@ -1333,7 +1644,7 @@ export default function ImageStorage() {
                 maxLength={80}
                 value={renamingFolder.value}
                 onChange={(e) => setRenamingFolder((prev) => (prev ? { ...prev, value: e.target.value } : null))}
-                className="h-9.5 w-full rounded-xl border border-slate-200 bg-white px-3 text-slate-900 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
+                className="h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-slate-900 outline-none focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
               />
               {folderModalError && (
                 <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 font-semibold text-rose-700">
@@ -1368,12 +1679,12 @@ export default function ImageStorage() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
+          className="animate-modal-backdrop fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
           onClick={(e) => {
             if (e.target === e.currentTarget && !folderModalSubmitting) setTogglingVisibilityFolder(null);
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="p-5 text-xs">
               <div className="flex items-start gap-3">
                 <span
@@ -1393,8 +1704,8 @@ export default function ImageStorage() {
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">
                     {togglingVisibilityFolder.visibility === "public"
-                      ? `Chuyển thư mục "${togglingVisibilityFolder.name}" sang Riêng tư?`
-                      : `Chia sẻ Công khai thư mục "${togglingVisibilityFolder.name}"?`}
+                      ? `Chuyển "${togglingVisibilityFolder.name}" sang Riêng tư?`
+                      : `Chia sẻ Công khai "${togglingVisibilityFolder.name}"?`}
                   </h3>
                   <p className="mt-1.5 leading-relaxed text-slate-600">
                     {togglingVisibilityFolder.visibility === "public" ? (
@@ -1403,7 +1714,7 @@ export default function ImageStorage() {
                         <strong className="text-slate-900">
                           {folderTotalImageCounts.get(togglingVisibilityFolder.id) ?? 0} hình ảnh
                         </strong>{" "}
-                        và các thư mục con bên trong sẽ tự động chuyển sang <strong>Riêng tư</strong> — chỉ mình bạn nhìn thấy.
+                        và thư mục con bên trong sẽ chuyển sang <strong>Riêng tư</strong> — chỉ mình bạn nhìn thấy.
                       </>
                     ) : (
                       <>
@@ -1411,7 +1722,7 @@ export default function ImageStorage() {
                         <strong className="text-slate-900">
                           {folderTotalImageCounts.get(togglingVisibilityFolder.id) ?? 0} hình ảnh
                         </strong>{" "}
-                        và các thư mục con bên trong sẽ tự động chuyển sang <strong>Công khai hoàn toàn</strong> để mọi người dùng trong hệ thống có thể xem và sử dụng.
+                        và thư mục con bên trong sẽ chuyển sang <strong>Công khai</strong> để mọi người dùng có thể xem và sử dụng.
                       </>
                     )}
                   </p>
@@ -1456,12 +1767,12 @@ export default function ImageStorage() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
+          className="animate-modal-backdrop fixed inset-0 z-[105] flex items-center justify-center bg-slate-950/45 p-4 backdrop-blur-2xs"
           onClick={(e) => {
             if (e.target === e.currentTarget && !folderModalSubmitting) setDeletingFolder(null);
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="p-5 text-xs">
               <div className="flex items-start gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
@@ -1470,7 +1781,7 @@ export default function ImageStorage() {
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">Xóa thư mục &ldquo;{deletingFolder.name}&rdquo;?</h3>
                   <p className="mt-1 leading-relaxed text-slate-600">
-                    Thư mục và các thư mục con của nó sẽ bị gỡ bỏ. <strong>Không có tệp ảnh nào bị xóa</strong> — mọi hình ảnh bên trong sẽ tự động chuyển về mục <em>Chưa phân loại</em> và các slide đang dùng ảnh vẫn hoạt động bình thường.
+                    Thư mục và các thư mục con của nó sẽ bị gỡ bỏ. <strong>Không có ảnh nào bị xóa</strong> — các hình ảnh bên trong sẽ được chuyển ra thư mục gốc.
                   </p>
                 </div>
               </div>
@@ -1503,18 +1814,65 @@ export default function ImageStorage() {
         </div>
       )}
 
+      {/* Bulk Delete Confirmation Dialog */}
+      {bulkDeleteModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="animate-modal-backdrop fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-2xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !isRunningBulk) setBulkDeleteModalOpen(false);
+          }}
+        >
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="p-5 text-xs">
+              <div className="flex items-start gap-3">
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
+                  <AlertTriangle className="size-5" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">Xóa vĩnh viễn {selectedIds.size} ảnh đã chọn?</h3>
+                  <p className="mt-1 leading-relaxed text-slate-600">
+                    Các tệp ảnh sẽ bị xóa vĩnh viễn khỏi kho lưu trữ. Nếu bài trình chiếu cũ đang dùng ảnh này, ảnh trên slide đó sẽ không còn hiển thị.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">
+              <button
+                type="button"
+                disabled={isRunningBulk}
+                onClick={() => setBulkDeleteModalOpen(false)}
+                className="h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                disabled={isRunningBulk}
+                onClick={() => void handleBulkDelete()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                {isRunningBulk && <Loader2 className="size-3.5 animate-spin" />}
+                Xóa vĩnh viễn
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Single Item Delete Confirmation Dialog */}
       {deletingTarget && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-2xs"
+          className="animate-modal-backdrop fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-2xs"
           onClick={(e) => {
             const key = deletingTarget.id ?? deletingTarget.objectPath;
             if (e.target === e.currentTarget && !busyMap[key]) setDeletingTarget(null);
           }}
         >
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+          <div className="animate-modal-panel w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
             <div className="p-5 text-xs">
               <div className="flex items-start gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600">
@@ -1525,7 +1883,7 @@ export default function ImageStorage() {
                     Xóa hình ảnh &ldquo;{deletingTarget.displayName}&rdquo;?
                   </h3>
                   <p className="mt-1 leading-relaxed text-slate-600">
-                    Tệp ảnh sẽ bị xóa vĩnh viễn khỏi Cloudflare R2. Hãy chắc chắn ảnh này không còn đang dùng trong bài trình chiếu quan trọng.
+                    Tệp ảnh sẽ bị xóa vĩnh viễn khỏi kho lưu trữ. Hãy chắc chắn ảnh này không còn đang dùng trong bài trình chiếu quan trọng.
                   </p>
                 </div>
               </div>
