@@ -86,12 +86,15 @@ export function resolveOriginFromHeaders(input: {
 /** Lấy origin hiện tại từ request headers (dùng làm `redirectTo` cho email xác thực / đặt lại mật khẩu). */
 export async function getRequestOrigin(): Promise<string> {
   const headerList = await headers();
+  const vercelProdUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : undefined;
   return resolveOriginFromHeaders({
     origin: headerList.get("origin"),
     forwardedHost: headerList.get("x-forwarded-host"),
     forwardedProto: headerList.get("x-forwarded-proto"),
     host: headerList.get("host"),
-    siteUrl: process.env.NEXT_PUBLIC_SITE_URL,
+    siteUrl: process.env.NEXT_PUBLIC_SITE_URL || vercelProdUrl,
   });
 }
 

@@ -31,6 +31,13 @@ export async function updateSession(request: NextRequest) {
   const isAuthRoute = AUTH_ROUTES.includes(pathname);
   const isPublic = isAuthRoute || PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 
+  // Nếu Supabase fallback trả mã xác nhận (?code=...) về trang chủ "/" thay vì "/auth/callback", chuyển tiếp để không mất mã kích hoạt.
+  if (pathname === "/" && request.nextUrl.searchParams.has("code")) {
+    const callbackUrl = request.nextUrl.clone();
+    callbackUrl.pathname = "/auth/callback";
+    return NextResponse.redirect(callbackUrl);
+  }
+
   if (!isSignedIn && !isPublic) return redirectKeepingCookies(request, response, "/login");
 
   // Kiểm tra trạng thái hoạt động của tài khoản: nếu đã bị Admin tạm khóa -> đăng xuất & chặn truy cập ngay lập tức
