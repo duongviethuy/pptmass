@@ -2,15 +2,9 @@ import { getCurrentUser, getUserRole, resolveProfileDisplayNames, type UserRole 
 import { isR2StorageConfigured, listR2FilesRecursive } from "@/lib/r2-storage";
 import { formatDateTimeVi } from "@/lib/format";
 import { normalizeAvatarDisplayUrl } from "@/lib/library-images";
-import type { Prayer } from "@/lib/pptmass-types";
-import { listPrayers } from "@/lib/prayers";
 import { isSupabaseAdminKeyConfigured } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { normalizeFavoriteColor } from "@/lib/theme-colors";
-
-export type AdminPrayerItem = Prayer & {
-  updatedAtLabel: string;
-};
 
 export type AdminUserRecord = {
   id: string;
@@ -36,7 +30,6 @@ export type AdminUserRecord = {
   songsCount: number;
   slidesCount: number;
   sectionsCount: number;
-  prayersCount: number;
   usedStorageBytes: number;
   usedFilesCount: number;
 };
@@ -85,7 +78,6 @@ export type AdminSystemStats = {
   publicSongs: number;
   totalSlides: number;
   totalSections: number;
-  totalPrayers: number;
   totalStorageBytes: number;
   totalStorageFiles: number;
   signupTrend: AdminSignupTrendPoint[];
@@ -100,7 +92,6 @@ export type AdminOverviewResult =
       currentAdminId: string;
       currentAdminName: string;
       users: AdminUserRecord[];
-      prayers: AdminPrayerItem[];
       publicSongs: AdminPublicSongItem[];
       auditLogs: AdminAuditLogItem[];
       stats: AdminSystemStats;
@@ -171,19 +162,11 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
 
   // Nhánh Quản trị viên nội dung (moderator): TUYỆT ĐỐI không truy vấn danh sách tài khoản, nhật ký tài khoản hay bộ nhớ người khác
   if (viewerRole === "moderator") {
-    const [allSongsRes, prayersRes] = await Promise.all([
-      supabase
-        .from("songs")
-        .select("id, title, author, categories, is_public, pdf_url, created_by, updated_at")
-        .order("updated_at", { ascending: false })
-        .limit(250),
-      listPrayers(200),
-    ]);
-
-    const prayers: AdminPrayerItem[] = prayersRes.prayers.map((prayer) => ({
-      ...prayer,
-      updatedAtLabel: formatDateTimeVi(prayer.updatedAt),
-    }));
+    const allSongsRes = await supabase
+      .from("songs")
+      .select("id, title, author, categories, is_public, pdf_url, created_by, updated_at")
+      .order("updated_at", { ascending: false })
+      .limit(250);
 
     const rawSongRows = (allSongsRes.data ?? []) as Array<{
       id: string;
@@ -220,7 +203,6 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       currentAdminId: currentUser.id,
       currentAdminName: resolvedNames.get(currentUser.id) ?? currentUser.name,
       users: [],
-      prayers,
       publicSongs,
       auditLogs: [],
       stats: {
@@ -236,7 +218,6 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         publicSongs: publicSongs.filter((s) => s.isPublic).length,
         totalSlides: 0,
         totalSections: 0,
-        totalPrayers: prayers.length,
         totalStorageBytes: 0,
         totalStorageFiles: 0,
         signupTrend: [],
@@ -250,8 +231,8 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
   const storageConfigured = isR2StorageConfigured();
   const serviceRoleConfigured = isSupabaseAdminKeyConfigured();
 
-  // Tải song song: RPC danh sách tài khoản, toàn bộ bài hát (công khai & riêng tư), nhật ký quản trị, danh sách kinh và thống kê dung lượng R2
-  const [usersRpcRes, publicSongsRes, auditLogsRes, prayersRes, allUserFiles] =
+  // Tải song song: RPC danh sách tài khoản, toàn bộ bài hát (công khai & riêng tư), nhật ký quản trị và thống kê dung lượng R2
+  const [usersRpcRes, publicSongsRes, auditLogsRes, allUserFiles] =
     await Promise.all([
       supabase.rpc("admin_list_users"),
       supabase
@@ -264,14 +245,8 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         .select("id, actor_id, target_user_id, target_label, action, details, created_at")
         .order("created_at", { ascending: false })
         .limit(60),
-      listPrayers(200),
       storageConfigured ? listR2FilesRecursive("users", 5) : Promise.resolve([]),
     ]);
-
-  const prayers: AdminPrayerItem[] = prayersRes.prayers.map((prayer) => ({
-    ...prayer,
-    updatedAtLabel: formatDateTimeVi(prayer.updatedAt),
-  }));
 
   let rpcMissing = false;
   let rawUserRows: AdminUserRpcRow[] = [];
@@ -334,7 +309,6 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       songsCount: toNumber(row.songs_count),
       slidesCount: toNumber(row.slides_count),
       sectionsCount: toNumber(row.sections_count),
-      prayersCount: toNumber(row.prayers_count),
       usedStorageBytes: storageUsage.bytes,
       usedFilesCount: storageUsage.count,
     };
@@ -460,7 +434,6 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     currentAdminId: currentUser.id,
     currentAdminName: userNameMap.get(currentUser.id) ?? currentUser.name,
     users,
-    prayers,
     publicSongs,
     auditLogs,
     stats: {
@@ -476,7 +449,6 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       publicSongs: publicSongs.filter((s) => s.isPublic).length,
       totalSlides,
       totalSections,
-      totalPrayers: prayers.length,
       totalStorageBytes,
       totalStorageFiles,
       signupTrend,
@@ -567,7 +539,6 @@ export async function queryAdminUsersPage(query: AdminUsersPageQuery): Promise<{
       songsCount: toNumber(row.songs_count),
       slidesCount: toNumber(row.slides_count),
       sectionsCount: toNumber(row.sections_count),
-      prayersCount: toNumber(row.prayers_count),
       usedStorageBytes: storageUsage.bytes,
       usedFilesCount: storageUsage.count,
     };

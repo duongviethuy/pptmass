@@ -84,6 +84,12 @@ export function UploadDropzoneDialog({
   const ownedFolders = folders.filter((f) => f.isOwner);
   const [targetFolderId, setTargetFolderId] = useState<string>(defaultFolderId ?? "");
   const [visibility, setVisibility] = useState<ImageVisibility>("private");
+  const selectedTargetFolder = targetFolderId ? ownedFolders.find((f) => f.id === targetFolderId) ?? null : null;
+  const effectiveVisibility: ImageVisibility = selectedTargetFolder
+    ? selectedTargetFolder.visibility
+    : canUploadPublic && metadataReady
+      ? visibility
+      : "private";
   const [queue, setQueue] = useState<UploadQueueItem[]>(() => buildQueueItems(initialFiles ?? []));
   const [isDragOver, setIsDragOver] = useState(false);
   const [isRunningBatch, setIsRunningBatch] = useState(false);
@@ -206,7 +212,7 @@ export function UploadDropzoneDialog({
       while (index < pendingItems.length) {
         const current = pendingItems[index];
         index += 1;
-        const url = await uploadSingleItem(current, targetFolderId, visibility);
+        const url = await uploadSingleItem(current, targetFolderId, effectiveVisibility);
         if (url) {
           lastUrl = url;
           successCount += 1;
@@ -225,7 +231,7 @@ export function UploadDropzoneDialog({
   async function handleRetrySingle(item: UploadQueueItem) {
     const validationErr = validateClientFile(item.file);
     if (validationErr) return;
-    const url = await uploadSingleItem(item, targetFolderId, visibility);
+    const url = await uploadSingleItem(item, targetFolderId, effectiveVisibility);
     if (url) {
       await onUploadedAny(url);
     }
@@ -313,36 +319,59 @@ export function UploadDropzoneDialog({
               {ownedFolders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.name}
+                  {canUploadPublic ? ` (${f.visibility === "public" ? "Công khai" : "Riêng tư"})` : ""}
                 </option>
               ))}
             </select>
           </div>
 
-          {canUploadPublic && metadataReady && (
-            <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
-              <button
-                type="button"
-                disabled={uploadingCount > 0}
-                onClick={() => setVisibility("private")}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-bold transition",
-                  visibility === "private" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100",
-                )}
-              >
-                <Lock className="size-3" /> Riêng tư
-              </button>
-              <button
-                type="button"
-                disabled={uploadingCount > 0}
-                onClick={() => setVisibility("public")}
-                className={cn(
-                  "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-bold transition",
-                  visibility === "public" ? "bg-violet-700 text-white" : "text-slate-600 hover:bg-slate-100",
-                )}
-              >
-                <Globe className="size-3" /> Công khai
-              </button>
-            </div>
+          {selectedTargetFolder ? (
+            <span
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold",
+                selectedTargetFolder.visibility === "public"
+                  ? "bg-violet-100 text-violet-800"
+                  : "bg-slate-200/80 text-slate-700",
+              )}
+            >
+              {selectedTargetFolder.visibility === "public" ? (
+                <>
+                  <Globe className="size-3" /> Tự động Công khai theo thư mục
+                </>
+              ) : (
+                <>
+                  <Lock className="size-3" /> Tự động Riêng tư theo thư mục
+                </>
+              )}
+            </span>
+          ) : (
+            canUploadPublic &&
+            metadataReady && (
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
+                <button
+                  type="button"
+                  disabled={uploadingCount > 0}
+                  onClick={() => setVisibility("private")}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-bold transition",
+                    visibility === "private" ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100",
+                  )}
+                >
+                  <Lock className="size-3" /> Riêng tư
+                </button>
+                <button
+                  type="button"
+                  disabled={uploadingCount > 0}
+                  onClick={() => setVisibility("public")}
+                  className={cn(
+                    "inline-flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-bold transition",
+                    visibility === "public" ? "bg-violet-700 text-white" : "text-slate-600 hover:bg-slate-100",
+                  )}
+                >
+                  <Globe className="size-3" /> Công khai
+                </button>
+              </div>
+            )
           )}
         </div>
 

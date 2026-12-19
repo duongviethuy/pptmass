@@ -69,28 +69,28 @@ export function AdminSidebar({
   ];
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-[#0b101b] text-slate-200">
+    <div className="flex h-full flex-col bg-white text-slate-700">
       {/* Brand Header */}
-      <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800/90 px-4">
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-9 items-center justify-center rounded-xl bg-violet-600 text-white shadow-sm shadow-violet-950">
+          <span className="flex size-9 items-center justify-center rounded-xl bg-violet-700 text-white shadow-xs">
             <Presentation className="size-4" />
           </span>
           <div>
             <div className="flex items-center gap-1.5">
-              <span className="text-sm font-extrabold tracking-tight text-white">PPTMass</span>
-              <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-300">
+              <span className="text-sm font-extrabold tracking-tight text-slate-900">PPTMass</span>
+              <span className="rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-violet-700">
                 Admin
               </span>
             </div>
-            <p className="text-[11px] text-slate-400">Control Center</p>
+            <p className="text-[11px] text-slate-500">Control Center</p>
           </div>
         </div>
         <button
           type="button"
           onClick={onCloseMobile}
           aria-label="Đóng thanh điều hướng"
-          className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          className="inline-flex size-8 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700 lg:hidden"
         >
           <X className="size-4" />
         </button>
@@ -103,7 +103,7 @@ export function AdminSidebar({
           if (visibleItems.length === 0) return null;
           return (
             <div key={group.groupLabel}>
-              <p className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <p className="mb-1.5 px-2.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                 {group.groupLabel}
               </p>
               <div className="space-y-0.5">
@@ -122,19 +122,19 @@ export function AdminSidebar({
                       className={cn(
                         "flex h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-left text-xs font-semibold transition",
                         active
-                          ? "bg-violet-600/20 text-violet-200 ring-1 ring-violet-500/35"
-                          : "text-slate-400 hover:bg-slate-800/70 hover:text-slate-100",
+                          ? "bg-violet-50 text-violet-800 ring-1 ring-violet-200"
+                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
-                        <Icon className={cn("size-4 shrink-0", active ? "text-violet-300" : "text-slate-500")} />
+                        <Icon className={cn("size-4 shrink-0", active ? "text-violet-700" : "text-slate-400")} />
                         <span className="truncate">{item.label}</span>
                       </span>
                       {typeof item.badge === "number" && item.badge > 0 && (
                         <span
                           className={cn(
                             "rounded-full px-1.5 py-0.5 text-[10px] font-bold tabular-nums",
-                            active ? "bg-violet-500/30 text-violet-100" : "bg-slate-800 text-slate-400",
+                            active ? "bg-violet-200/80 text-violet-900" : "bg-slate-100 text-slate-600",
                           )}
                         >
                           {item.badge}
@@ -150,21 +150,21 @@ export function AdminSidebar({
       </nav>
 
       {/* Current Operator & Back to App */}
-      <div className="shrink-0 space-y-2.5 border-t border-slate-800/90 p-3">
-        <div className="rounded-xl border border-slate-800/90 bg-slate-900/70 px-3 py-2.5">
+      <div className="shrink-0 space-y-2.5 border-t border-slate-200 p-3">
+        <div className="rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2.5">
           <div className="flex items-center justify-between gap-2">
-            <p className="truncate text-xs font-bold text-slate-100">{currentAdminName}</p>
+            <p className="truncate text-xs font-bold text-slate-900">{currentAdminName}</p>
             <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold", roleBadge.badgeClass)}>
               <span className={cn("size-1.5 rounded-full", roleBadge.dotClass)} />
               {roleBadge.shortLabel}
             </span>
           </div>
-          <p className="mt-0.5 text-[11px] text-slate-400">Phiên quản trị được bảo vệ</p>
+          <p className="mt-0.5 text-[11px] text-slate-500">Phiên quản trị được bảo vệ</p>
         </div>
 
         <Link
           href="/"
-          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900/80 px-3 text-xs font-semibold text-slate-300 transition hover:border-slate-700 hover:bg-slate-800 hover:text-white"
+          className="flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
         >
           <ArrowLeft className="size-3.5" />
           Quay về không gian làm việc
@@ -175,19 +175,19 @@ export function AdminSidebar({
 
   return (
     <>
-      <aside className="hidden w-60 shrink-0 border-r border-slate-800/90 lg:block">{sidebarContent}</aside>
+      <aside className="hidden w-60 shrink-0 border-r border-slate-200 lg:block">{sidebarContent}</aside>
 
       {mobileOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Menu quản trị"
-          className="fixed inset-0 z-50 flex bg-slate-950/75 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-50 flex bg-slate-950/45 backdrop-blur-2xs lg:hidden"
           onClick={(e) => {
             if (e.target === e.currentTarget) onCloseMobile();
           }}
         >
-          <div className="h-full w-64 max-w-[82vw] border-r border-slate-800 shadow-2xl">{sidebarContent}</div>
+          <div className="h-full w-64 max-w-[82vw] border-r border-slate-200 shadow-2xl">{sidebarContent}</div>
         </div>
       )}
     </>

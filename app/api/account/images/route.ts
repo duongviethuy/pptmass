@@ -16,8 +16,11 @@ export type UserLibraryFolderItem = {
   parentId: string | null;
   name: string;
   visibility: ImageVisibility;
+  ownerId: string;
+  ownerName: string;
   isOwner: boolean;
   canManage: boolean;
+  canChangeVisibility: boolean;
   createdAt: string;
 };
 
@@ -117,7 +120,7 @@ export async function GET() {
 
     // Đọc danh sách thư mục (nếu bảng `library_folders` đã được khởi tạo)
     let foldersReady = true;
-    let folders: UserLibraryFolderItem[] = [];
+    let rawFolderRows: LibraryFolderDbRow[] = [];
     const foldersRes = await supabase
       .from("library_folders")
       .select("id, owner_id, parent_id, name, visibility, created_at")
@@ -131,18 +134,7 @@ export async function GET() {
         console.error("[api/account/images] Failed to query library_folders:", foldersRes.error.code, foldersRes.error.message);
       }
     } else {
-      folders = ((foldersRes.data ?? []) as LibraryFolderDbRow[]).map((f) => {
-        const isOwner = f.owner_id === user.id;
-        return {
-          id: f.id,
-          parentId: f.parent_id ?? null,
-          name: f.name,
-          visibility: f.visibility,
-          isOwner,
-          canManage: isOwner,
-          createdAt: f.created_at,
-        };
-      });
+      rawFolderRows = (foldersRes.data ?? []) as LibraryFolderDbRow[];
     }
 
     // Đọc danh sách ảnh (ưu tiên đầy đủ cột mở rộng, fallback về cột cơ bản nếu chưa chạy migration mới)
@@ -267,9 +259,26 @@ export async function GET() {
     }
 
     const ownerNamesMap = await resolveProfileDisplayNames(
-      rows.map((row) => row.owner_id),
+      [...rows.map((row) => row.owner_id), ...rawFolderRows.map((f) => f.owner_id)],
       [{ id: user.id, name: currentDisplayName }],
     );
+
+    const folders: UserLibraryFolderItem[] = rawFolderRows.map((f) => {
+      const isOwner = f.owner_id === user.id;
+      const parentId = f.parent_id ?? null;
+      return {
+        id: f.id,
+        parentId,
+        name: f.name,
+        visibility: f.visibility,
+        ownerId: f.owner_id,
+        ownerName: ownerNamesMap.get(f.owner_id) || (isOwner ? currentDisplayName : "Quản trị viên"),
+        isOwner,
+        canManage: isOwner,
+        canChangeVisibility: isOwner && canUploadPublic && parentId === null,
+        createdAt: f.created_at,
+      };
+    });
 
     const images: UserLibraryImageItem[] = rows.map((row) => {
       const isOwner = row.owner_id === user.id;
@@ -277,10 +286,11 @@ export async function GET() {
       const timestamp = row.updated_at || row.created_at;
       const ownerName = ownerNamesMap.get(row.owner_id) || (isOwner ? currentDisplayName : "Quản trị viên");
       const mimeType = row.mime_type || "image/jpeg";
+      const folderId = row.folder_id ?? null;
 
       return {
         id: row.id,
-        folderId: row.folder_id ?? null,
+        folderId,
         objectPath: row.object_path,
         publicUrl: buildLibraryImageUrl(row.id),
         fileName,
@@ -295,7 +305,7 @@ export async function GET() {
         ownerName,
         isOwner,
         canRename: isOwner,
-        canChangeVisibility: isOwner && canUploadPublic,
+        canChangeVisibility: isOwner && canUploadPublic && folderId === null,
         canMove: isOwner && foldersReady && extendedColumnsReady,
         canDelete: isOwner,
         sizeBytes: Number(row.size_bytes) || 0,

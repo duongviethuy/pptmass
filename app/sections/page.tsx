@@ -5,7 +5,6 @@ import AppHeader from "@/components/app-header";
 import SavedSectionStudio, { type SavedSectionWithLabel } from "@/components/saved-section-studio";
 import { getCurrentUser } from "@/lib/auth";
 import { formatDateTimeVi } from "@/lib/format";
-import { listPrayers } from "@/lib/prayers";
 import { listSavedSections } from "@/lib/saved-sections";
 import { listSongs } from "@/lib/songs";
 
@@ -28,11 +27,10 @@ export default function SectionsPage() {
 }
 
 async function SectionsLoader() {
-  const [user, { sections, tableMissing }, { songs }, { prayers }] = await Promise.all([
+  const [user, { sections, tableMissing }, { songs }] = await Promise.all([
     getCurrentUser(),
     listSavedSections(200),
     listSongs(200),
-    listPrayers(200),
   ]);
 
   const items: SavedSectionWithLabel[] = sections.map((item) => ({
@@ -44,7 +42,6 @@ async function SectionsLoader() {
     <SavedSectionStudio
       initialSections={items}
       songs={songs}
-      prayers={prayers}
       currentUserId={user?.id}
       isLoggedIn={Boolean(user)}
       tableMissing={tableMissing}

@@ -6,9 +6,13 @@ import {
   ChevronRight,
   FolderInput,
   FolderOpen,
+  FolderPlus,
+  Globe,
   LayoutGrid,
   List,
   Loader2,
+  Lock,
+  LockOpen,
   RefreshCw,
   Search,
   Star,
@@ -16,17 +20,19 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo, useState, type DragEvent } from "react";
 
-import type {
-  LibraryDateFilter,
-  LibraryFormatFilter,
-  LibraryLayoutMode,
-  LibrarySortId,
-  LibraryViewId,
-  LibraryVisibilityFilter,
-  SelectedFolderScope,
-  UserLibraryFolderItem,
+import {
+  DRIVE_DRAG_MIME,
+  parseDriveDragPayload,
+  type LibraryDateFilter,
+  type LibraryFormatFilter,
+  type LibraryLayoutMode,
+  type LibrarySortId,
+  type LibraryViewId,
+  type LibraryVisibilityFilter,
+  type SelectedFolderScope,
+  type UserLibraryFolderItem,
 } from "@/components/image-library/library-types";
 import { cn } from "@/lib/utils";
 
@@ -61,7 +67,11 @@ export function AssetToolbar({
   isLoading,
   onRefresh,
   onOpenUpload,
+  onOpenCreateFolder,
+  onRequestToggleCurrentFolderVisibility,
   onOpenMobileSidebar,
+  isSelectionMode,
+  onToggleSelectionMode,
   selectedCount,
   selectableVisibleCount,
   onSelectAllVisible,
@@ -69,6 +79,8 @@ export function AssetToolbar({
   onBulkMove,
   onBulkFavorite,
   onBulkDelete,
+  onDropImagesToTarget,
+  onDropFolderToTarget,
 }: {
   activeView: LibraryViewId;
   selectedFolder: SelectedFolderScope;
@@ -92,7 +104,11 @@ export function AssetToolbar({
   isLoading: boolean;
   onRefresh: () => void;
   onOpenUpload: () => void;
+  onOpenCreateFolder: () => void;
+  onRequestToggleCurrentFolderVisibility?: (folder: UserLibraryFolderItem) => void;
   onOpenMobileSidebar: () => void;
+  isSelectionMode: boolean;
+  onToggleSelectionMode: () => void;
   selectedCount: number;
   selectableVisibleCount: number;
   onSelectAllVisible: () => void;
@@ -100,19 +116,27 @@ export function AssetToolbar({
   onBulkMove: (folderId: string | null) => Promise<void>;
   onBulkFavorite: (isFavorite: boolean) => Promise<void>;
   onBulkDelete: () => Promise<void>;
+  onDropImagesToTarget?: (imageIds: string[], targetFolderId: string | null) => void;
+  onDropFolderToTarget?: (sourceFolderId: string, targetFolderId: string | null) => void;
 }) {
   const [bulkMoveModalOpen, setBulkMoveModalOpen] = useState(false);
   const [bulkTargetFolderId, setBulkTargetFolderId] = useState<string>("");
   const [bulkDeleteModalOpen, setBulkDeleteModalOpen] = useState(false);
   const [isRunningBulk, setIsRunningBulk] = useState(false);
+  const [dragOverCrumbKey, setDragOverCrumbKey] = useState<string | null>(null);
 
   const ownedFolders = useMemo(() => folders.filter((f) => f.isOwner), [folders]);
+  const currentFolder = useMemo(
+    () =>
+      selectedFolder !== "all" && selectedFolder !== "__root__"
+        ? folders.find((f) => f.id === selectedFolder) ?? null
+        : null,
+    [folders, selectedFolder],
+  );
+  const canCreateSubfolderHere = foldersReady && (!currentFolder || currentFolder.isOwner);
 
   const breadcrumbs = useMemo(() => {
     if (selectedFolder === "all") return [];
-    if (selectedFolder === "__root__") {
-      return [{ id: "__root__", name: "Chưa phân loại" }];
-    }
     const byId = new Map<string, UserLibraryFolderItem>(folders.map((f) => [f.id, f]));
     const chain: Array<{ id: string; name: string }> = [];
     let cursor: string | null = selectedFolder;
@@ -126,6 +150,31 @@ export function AssetToolbar({
     }
     return chain;
   }, [folders, selectedFolder]);
+
+  function handleCrumbDragOver(e: DragEvent, crumbKey: string) {
+    if (!e.dataTransfer.types.includes(DRIVE_DRAG_MIME)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = "move";
+    if (dragOverCrumbKey !== crumbKey) setDragOverCrumbKey(crumbKey);
+  }
+
+  function handleCrumbDragLeave(crumbKey: string) {
+    if (dragOverCrumbKey === crumbKey) setDragOverCrumbKey(null);
+  }
+
+  function handleCrumbDrop(e: DragEvent, targetFolderId: string | null) {
+    const payload = parseDriveDragPayload(e.dataTransfer);
+    setDragOverCrumbKey(null);
+    if (!payload) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (payload.kind === "images") {
+      onDropImagesToTarget?.(payload.ids, targetFolderId);
+    } else if (payload.kind === "folder" && payload.id !== targetFolderId) {
+      onDropFolderToTarget?.(payload.id, targetFolderId);
+    }
+  }
 
   return (
     <div className="space-y-3">
@@ -145,7 +194,15 @@ export function AssetToolbar({
               <button
                 type="button"
                 onClick={() => onSelectFolder("all")}
-                className="font-bold text-slate-700 hover:text-violet-700"
+                onDragOver={(e) => handleCrumbDragOver(e, "__all__")}
+                onDragLeave={() => handleCrumbDragLeave("__all__")}
+                onDrop={(e) => handleCrumbDrop(e, null)}
+                className={cn(
+                  "rounded-md px-1.5 py-0.5 font-bold transition",
+                  dragOverCrumbKey === "__all__"
+                    ? "bg-violet-600 text-white ring-2 ring-violet-300"
+                    : "text-slate-700 hover:bg-slate-100 hover:text-violet-700",
+                )}
               >
                 {VIEW_TITLES[activeView]}
               </button>
@@ -155,20 +212,95 @@ export function AssetToolbar({
                   <button
                     type="button"
                     onClick={() => onSelectFolder(crumb.id)}
-                    className="max-w-44 truncate font-bold text-violet-800 hover:underline"
+                    onDragOver={(e) => handleCrumbDragOver(e, crumb.id)}
+                    onDragLeave={() => handleCrumbDragLeave(crumb.id)}
+                    onDrop={(e) => handleCrumbDrop(e, crumb.id)}
+                    className={cn(
+                      "max-w-44 truncate rounded-md px-1.5 py-0.5 font-bold transition",
+                      dragOverCrumbKey === crumb.id
+                        ? "bg-violet-600 text-white ring-2 ring-violet-300"
+                        : "text-violet-800 hover:bg-violet-50 hover:underline",
+                    )}
                   >
                     {crumb.name}
                   </button>
                 </span>
               ))}
             </div>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              Hiển thị <strong className="font-bold text-slate-800">{filteredCount}</strong> / {totalCount} tài nguyên
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+              <span>
+                Hiển thị <strong className="font-bold text-slate-800">{filteredCount}</strong> / {totalCount} hình ảnh
+              </span>
+              {currentFolder && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold",
+                    currentFolder.visibility === "public"
+                      ? "bg-violet-100 text-violet-800"
+                      : "bg-slate-100 text-slate-600",
+                  )}
+                >
+                  {currentFolder.visibility === "public" ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
+                  {currentFolder.visibility === "public"
+                    ? "Thư mục Công khai · Mọi ảnh bên trong đều công khai"
+                    : "Thư mục Riêng tư · Chỉ mình bạn xem được"}
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {currentFolder?.canChangeVisibility && onRequestToggleCurrentFolderVisibility && (
+            <button
+              type="button"
+              onClick={() => onRequestToggleCurrentFolderVisibility(currentFolder)}
+              className={cn(
+                "inline-flex h-9.5 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition",
+                currentFolder.visibility === "public"
+                  ? "border-violet-200 bg-violet-50 text-violet-800 hover:bg-violet-100"
+                  : "border-slate-200 bg-white text-slate-700 hover:border-violet-300 hover:bg-violet-50 hover:text-violet-800",
+              )}
+            >
+              {currentFolder.visibility === "public" ? (
+                <>
+                  <Lock className="size-3.5" /> Chuyển sang Riêng tư
+                </>
+              ) : (
+                <>
+                  <LockOpen className="size-3.5" /> Chia sẻ Công khai
+                </>
+              )}
+            </button>
+          )}
+
+          {canCreateSubfolderHere && (
+            <button
+              type="button"
+              onClick={onOpenCreateFolder}
+              className="inline-flex h-9.5 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-800"
+            >
+              <FolderPlus className="size-3.5 text-amber-500" />
+              <span>Thư mục mới</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onToggleSelectionMode}
+            disabled={!isSelectionMode && selectableVisibleCount === 0}
+            title={isSelectionMode ? "Thoát chế độ chọn nhiều" : "Chọn nhiều tệp ảnh để thao tác hàng loạt"}
+            className={cn(
+              "inline-flex h-9.5 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition disabled:opacity-45",
+              isSelectionMode
+                ? "border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100"
+                : "border-slate-200 bg-white text-slate-700 hover:border-violet-300 hover:bg-slate-50",
+            )}
+          >
+            <CheckSquare className="size-3.5" />
+            <span>{isSelectionMode ? "Hủy chọn nhiều" : "Chọn nhiều tệp"}</span>
+          </button>
+
           <button
             type="button"
             onClick={onRefresh}
@@ -293,10 +425,12 @@ export function AssetToolbar({
       </div>
 
       {/* Contextual Multi-select Bulk Bar */}
-      {selectedCount > 0 && (
+      {(isSelectionMode || selectedCount > 0) && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-violet-200 bg-violet-50/90 px-4 py-2.5 text-xs shadow-xs">
           <div className="flex items-center gap-3">
-            <span className="font-extrabold text-violet-950">Đã chọn {selectedCount} ảnh của bạn</span>
+            <span className="font-extrabold text-violet-950">
+              {selectedCount > 0 ? `Đã chọn ${selectedCount} ảnh của bạn` : "Chọn các ảnh của bạn để thao tác hàng loạt"}
+            </span>
             {selectableVisibleCount > selectedCount && (
               <button
                 type="button"
@@ -312,12 +446,12 @@ export function AssetToolbar({
             {foldersReady && (
               <button
                 type="button"
-                disabled={isRunningBulk}
+                disabled={isRunningBulk || selectedCount === 0}
                 onClick={() => {
                   setBulkTargetFolderId("");
                   setBulkMoveModalOpen(true);
                 }}
-                className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 font-bold text-slate-700 hover:border-violet-400 hover:text-violet-800"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 font-bold text-slate-700 hover:border-violet-400 hover:text-violet-800 disabled:opacity-45"
               >
                 <FolderInput className="size-3.5" /> Di chuyển
               </button>
@@ -325,21 +459,21 @@ export function AssetToolbar({
 
             <button
               type="button"
-              disabled={isRunningBulk}
+              disabled={isRunningBulk || selectedCount === 0}
               onClick={() => {
                 setIsRunningBulk(true);
                 void onBulkFavorite(true).finally(() => setIsRunningBulk(false));
               }}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 font-bold text-slate-700 hover:border-amber-300 hover:text-amber-700"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-violet-200 bg-white px-2.5 font-bold text-slate-700 hover:border-amber-300 hover:text-amber-700 disabled:opacity-45"
             >
               <Star className="size-3.5 text-amber-500" /> Yêu thích
             </button>
 
             <button
               type="button"
-              disabled={isRunningBulk}
+              disabled={isRunningBulk || selectedCount === 0}
               onClick={() => setBulkDeleteModalOpen(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 font-bold text-rose-600 hover:bg-rose-50"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-rose-200 bg-white px-2.5 font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-45"
             >
               <Trash2 className="size-3.5" /> Xóa ({selectedCount})
             </button>
@@ -349,7 +483,7 @@ export function AssetToolbar({
               onClick={onClearSelection}
               className="inline-flex h-8 items-center rounded-lg px-2 font-semibold text-slate-600 hover:bg-violet-100"
             >
-              Bỏ chọn
+              Đóng
             </button>
           </div>
         </div>
@@ -386,12 +520,12 @@ export function AssetToolbar({
                 <option value="">Chưa phân loại (Thư mục gốc)</option>
                 {ownedFolders.map((f) => (
                   <option key={f.id} value={f.id}>
-                    {f.name}
+                    {f.name} ({f.visibility === "public" ? "Công khai" : "Riêng tư"})
                   </option>
                 ))}
               </select>
               <p className="mt-2 text-[11px] text-slate-500">
-                Chỉ cập nhật phân loại thư mục trong cơ sở dữ liệu — đường dẫn ảnh trên slide không thay đổi.
+                Ảnh di chuyển vào thư mục sẽ tự động áp dụng chế độ Công khai hoặc Riêng tư của thư mục đó. Đường dẫn ảnh trên slide không thay đổi.
               </p>
             </div>
             <div className="flex items-center justify-end gap-2 border-t border-slate-100 bg-slate-50/70 px-5 py-3">

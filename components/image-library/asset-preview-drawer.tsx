@@ -5,7 +5,6 @@ import {
   Check,
   Copy,
   Download,
-  Folder,
   Globe,
   Loader2,
   Lock,
@@ -18,32 +17,23 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import type {
-  UserLibraryFolderItem,
-  UserLibraryImageItem,
-} from "@/components/image-library/library-types";
+import type { UserLibraryImageItem } from "@/components/image-library/library-types";
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export function AssetPreviewDrawer({
   item,
-  folders,
-  foldersReady,
   isBusy,
   onClose,
   onRename,
-  onMoveFolder,
   onToggleFavorite,
   onToggleVisibility,
   onRequestDelete,
 }: {
   item: UserLibraryImageItem;
-  folders: UserLibraryFolderItem[];
-  foldersReady: boolean;
   isBusy: boolean;
   onClose: () => void;
   onRename: (item: UserLibraryImageItem, nextName: string) => Promise<void>;
-  onMoveFolder: (item: UserLibraryImageItem, nextFolderId: string | null) => Promise<void>;
   onToggleFavorite: (item: UserLibraryImageItem) => Promise<void>;
   onToggleVisibility: (item: UserLibraryImageItem) => Promise<void>;
   onRequestDelete: (item: UserLibraryImageItem) => void;
@@ -52,11 +42,6 @@ export function AssetPreviewDrawer({
   const [nameInput, setNameInput] = useState(item.displayName);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null);
-
-  const ownedFolders = folders.filter((f) => f.isOwner);
-  const currentFolderName = item.folderId
-    ? folders.find((f) => f.id === item.folderId)?.name ?? "Chưa phân loại"
-    : "Chưa phân loại";
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -222,32 +207,6 @@ export function AssetPreviewDrawer({
                 <span className="text-slate-500">Ngày tải lên / sửa</span>
                 <span className="font-semibold tabular-nums text-slate-700">{item.lastChangedLabel}</span>
               </div>
-            </div>
-
-            {/* Folder Assignment */}
-            <div className="space-y-1.5">
-              <label className="flex items-center gap-1.5 font-bold text-slate-700">
-                <Folder className="size-3.5 text-amber-500" /> Thư mục lưu trữ
-              </label>
-              {item.canMove && item.id && foldersReady ? (
-                <select
-                  disabled={isBusy}
-                  value={item.folderId ?? ""}
-                  onChange={(e) => void onMoveFolder(item, e.target.value || null)}
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-white px-3 font-semibold text-slate-800 outline-none focus:border-violet-400"
-                >
-                  <option value="">Chưa phân loại (Thư mục gốc)</option>
-                  {ownedFolders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <p className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-semibold text-slate-700">
-                  {currentFolderName}
-                </p>
-              )}
             </div>
           </div>
 

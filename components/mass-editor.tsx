@@ -52,7 +52,7 @@ import { openAudienceWindow } from "@/components/presentation/presentation-utils
 import { PresenterConsole } from "@/components/presentation/presenter-console";
 import SectionStudioEditor from "@/components/section-studio-editor";
 import type { CurrentUser } from "@/lib/auth";
-import { demoPrayers, songLibrary as demoSongs } from "@/lib/demo-data";
+import { songLibrary as demoSongs } from "@/lib/demo-data";
 import { extractFilenameFromDisposition, formatIsoDateVi, triggerBlobDownload } from "@/lib/format";
 import { buildExportPptxPayload, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import {
@@ -74,7 +74,6 @@ import type {
   Mass,
   MassSection,
   MassThemeId,
-  Prayer,
   SavedSection,
   SlideBackgroundImage,
   Song,
@@ -131,7 +130,6 @@ export default function MassEditor({
   userMenu,
   initialMass = null,
   initialSongs = [],
-  initialPrayers = [],
   initialSavedSections = [],
   currentUser,
   defaultDate = "",
@@ -139,14 +137,12 @@ export default function MassEditor({
   userMenu?: ReactNode;
   initialMass?: Mass | null;
   initialSongs?: Song[];
-  initialPrayers?: Prayer[];
   initialSavedSections?: SavedSection[];
   currentUser?: CurrentUser | null;
   defaultDate?: string;
 }) {
   const usingDemoSongs = initialSongs.length === 0;
   const availableSongs = useMemo(() => (initialSongs.length > 0 ? initialSongs : demoSongs), [initialSongs]);
-  const availablePrayers = useMemo(() => (initialPrayers.length > 0 ? initialPrayers : demoPrayers), [initialPrayers]);
 
   const [mass, setMass] = useState<Mass>(() => {
     if (!initialMass) return createInitialMass(currentUser, defaultDate);
@@ -1600,7 +1596,6 @@ export default function MassEditor({
             themeId={mass.themeId}
             customTheme={customTheme}
             songs={availableSongs}
-            prayers={availablePrayers}
             usingDemoSongs={usingDemoSongs}
             currentUserId={currentUser?.id}
             readOnly={readOnly}
@@ -1775,7 +1770,6 @@ export default function MassEditor({
                 themeId={mass.themeId}
                 customTheme={customTheme}
                 songs={availableSongs}
-                prayers={availablePrayers}
                 usingDemoSongs={usingDemoSongs}
                 currentUserId={currentUser?.id}
                 onChange={(nextDraft) => setStudioModal((prev) => (prev ? { ...prev, draft: nextDraft } : null))}

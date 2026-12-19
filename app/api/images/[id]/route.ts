@@ -216,7 +216,7 @@ export async function PATCH(
 
     const { data: existing, error: fetchError } = await supabase
       .from("library_images")
-      .select("id, owner_id, object_path, display_name, visibility")
+      .select("id, owner_id, folder_id, object_path, display_name, visibility")
       .eq("id", id)
       .maybeSingle();
 
@@ -230,7 +230,7 @@ export async function PATCH(
       return NextResponse.json({ error: "Không thể kiểm tra thông tin hình ảnh." }, { status: 500 });
     }
 
-    const row = existing as Pick<LibraryImageRow, "id" | "owner_id" | "object_path" | "display_name" | "visibility"> | null;
+    const row = existing as Pick<LibraryImageRow, "id" | "owner_id" | "folder_id" | "object_path" | "display_name" | "visibility"> | null;
     if (!row) {
       return NextResponse.json({ error: "Không tìm thấy hình ảnh." }, { status: 404 });
     }
@@ -253,35 +253,62 @@ export async function PATCH(
       updates.display_name = cleaned;
     }
 
-    if (body.visibility !== undefined) {
-      if (body.visibility !== "private" && body.visibility !== "public") {
-        return NextResponse.json({ error: "Chế độ hiển thị chỉ hỗ trợ private hoặc public." }, { status: 400 });
-      }
-      const nextVisibility = normalizeImageVisibility(body.visibility);
-      if (nextVisibility !== row.visibility && !canManagePublic) {
-        return NextResponse.json(
-          { error: "Chỉ quản trị viên hoặc admin mới có quyền thay đổi chế độ công khai/riêng tư." },
-          { status: 403 },
-        );
-      }
-      updates.visibility = nextVisibility;
-    }
+    let effectiveFolderId: string | null = row.folder_id ?? null;
+    let targetFolderVisibility: ImageVisibility | null = null;
 
     if (body.folderId !== undefined) {
       if (body.folderId === null || body.folderId === "") {
         updates.folder_id = null;
+        effectiveFolderId = null;
       } else if (typeof body.folderId === "string" && isValidUuid(body.folderId)) {
         const { data: targetFolder, error: folderErr } = await supabase
           .from("library_folders")
-          .select("id, owner_id")
+          .select("id, owner_id, visibility")
           .eq("id", body.folderId)
           .maybeSingle();
         if (folderErr || !targetFolder || targetFolder.owner_id !== user.id) {
           return NextResponse.json({ error: "Thư mục đích không tồn tại hoặc không thuộc quyền của bạn." }, { status: 403 });
         }
+        const folderVis = normalizeImageVisibility(targetFolder.visibility);
+        if (folderVis === "public" && !canManagePublic) {
+          return NextResponse.json(
+            { error: "Chỉ quản trị viên hoặc admin mới có quyền chuyển ảnh vào thư mục công khai." },
+            { status: 403 },
+          );
+        }
         updates.folder_id = targetFolder.id;
+        updates.visibility = folderVis;
+        effectiveFolderId = targetFolder.id;
+        targetFolderVisibility = folderVis;
       } else {
         return NextResponse.json({ error: "Mã thư mục không hợp lệ." }, { status: 400 });
+      }
+    }
+
+    if (body.visibility !== undefined) {
+      if (body.visibility !== "private" && body.visibility !== "public") {
+        return NextResponse.json({ error: "Chế độ hiển thị chỉ hỗ trợ private hoặc public." }, { status: 400 });
+      }
+      const nextVisibility = normalizeImageVisibility(body.visibility);
+      if (effectiveFolderId !== null) {
+        const lockedVisibility = targetFolderVisibility ?? row.visibility;
+        if (nextVisibility !== lockedVisibility) {
+          return NextResponse.json(
+            {
+              error:
+                "Ảnh đang nằm trong thư mục nên tự động theo chế độ của thư mục đó. Hãy đổi chế độ của thư mục hoặc chuyển ảnh ra thư mục gốc.",
+            },
+            { status: 400 },
+          );
+        }
+      } else {
+        if (nextVisibility !== row.visibility && !canManagePublic) {
+          return NextResponse.json(
+            { error: "Chỉ quản trị viên hoặc admin mới có quyền thay đổi chế độ công khai/riêng tư." },
+            { status: 403 },
+          );
+        }
+        updates.visibility = nextVisibility;
       }
     }
 

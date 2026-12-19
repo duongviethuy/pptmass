@@ -1,4 +1,4 @@
-import type { Prayer, Song } from "@/lib/pptmass-types";
+import type { Song } from "@/lib/pptmass-types";
 
 export const songLibrary: Song[] = [
   {
@@ -50,32 +50,5 @@ export const songLibrary: Song[] = [
     createdByName: "Ban Truyền thông Long Thọ",
     updatedByName: "Ban Truyền thông Long Thọ",
     parts: [],
-  },
-];
-
-export const demoPrayers: Prayer[] = [
-  {
-    id: "prayer-truyen-tin",
-    title: "KINH TRUYỀN TIN",
-    content:
-      "Xướng: Đức Chúa Trời sai Thánh Thiên Thần truyền tin cho Rất Thánh Đức Bà Maria.\n\nĐáp: Và Rất Thánh Đức Bà chịu thai bởi phép Đức Chúa Thánh Thần.\n\nKính mừng Maria đầy ơn phúc Đức Chúa Trời ở cùng Bà...",
-    updatedAt: "2023-08-13T08:00:00Z",
-    createdByName: "Ban Quản trị",
-  },
-  {
-    id: "prayer-lay-cha",
-    title: "KINH LẠY CHA",
-    content:
-      "Lạy Cha chúng con ở trên trời, chúng con nguyện danh Cha cả sáng,\nnước Cha trị đến, ý Cha thể hiện dưới đất cũng như trên trời.\n\nXin Cha cho chúng con hôm nay lương thực hằng ngày,\nvà tha nợ chúng con như chúng con cũng tha kẻ có nợ chúng con.\n\nXin chớ để chúng con sa chước cám dỗ, nhưng cứu chúng con cho khỏi sự dữ. Amen.",
-    updatedAt: "2023-08-13T08:00:00Z",
-    createdByName: "Ban Quản trị",
-  },
-  {
-    id: "prayer-tin-kinh",
-    title: "KINH TIN KÍNH",
-    content:
-      "Tôi tin kính Đức Chúa Trời là Cha phép tắc vô cùng dựng nên trời đất.\n\nTôi tin kính Đức Chúa Giêsu Kitô là Con Một Đức Chúa Cha cùng là Chúa chúng tôi...",
-    updatedAt: "2023-08-13T08:00:00Z",
-    createdByName: "Ban Quản trị",
   },
 ];

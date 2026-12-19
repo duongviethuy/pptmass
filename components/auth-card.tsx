@@ -42,7 +42,7 @@ const HIGHLIGHTS = [
   },
   {
     icon: Layers,
-    title: "Thư viện kinh & bài hát dùng lại",
+    title: "Thư viện bài hát & slide mẫu dùng lại",
     desc: "Lưu sẵn các mục thường dùng để ghép bài trình chiếu trong vài phút.",
   },
   {

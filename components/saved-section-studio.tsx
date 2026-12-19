@@ -27,7 +27,7 @@ import { SaveSectionModal } from "@/components/editor/save-section-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
 import SectionStudioEditor from "@/components/section-studio-editor";
-import { demoPrayers, songLibrary as demoSongs } from "@/lib/demo-data";
+import { songLibrary as demoSongs } from "@/lib/demo-data";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import {
   revokePendingImageUrl,
@@ -37,7 +37,6 @@ import {
 import type {
   MassSection,
   MassThemeId,
-  Prayer,
   SavedSection,
   SlideAspectRatio,
   SlidePadding,
@@ -110,7 +109,6 @@ function createBlankTextSection(): MassSection {
 export default function SavedSectionStudio({
   initialSections,
   songs,
-  prayers = [],
   currentUserId,
   isLoggedIn,
   tableMissing,
@@ -119,7 +117,6 @@ export default function SavedSectionStudio({
 }: {
   initialSections: SavedSectionWithLabel[];
   songs: Song[];
-  prayers?: Prayer[];
   currentUserId?: string;
   isLoggedIn: boolean;
   tableMissing: boolean;
@@ -128,7 +125,6 @@ export default function SavedSectionStudio({
 }) {
   const usingDemoSongs = songs.length === 0;
   const availableSongs = songs.length > 0 ? songs : demoSongs;
-  const availablePrayers = prayers.length > 0 ? prayers : demoPrayers;
 
   const [savedList, setSavedList] = useState<SavedSectionWithLabel[]>(initialSections);
   const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
@@ -661,7 +657,6 @@ export default function SavedSectionStudio({
             slidePadding={currentSlidePadding}
             themeId={themeId}
             songs={availableSongs}
-            prayers={availablePrayers}
             usingDemoSongs={usingDemoSongs}
             currentUserId={currentUserId}
             imageInspectorSlot={imageInspectorSlot}

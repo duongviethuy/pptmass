@@ -18,7 +18,6 @@ import {
 } from "@dnd-kit/sortable";
 import {
   AlertTriangle,
-  BookHeart,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -52,13 +51,12 @@ import {
 import { createPortal } from "react-dom";
 
 import { readEditableBodyState, setEditableCaret, syncEditableBodyDom } from "@/components/editor/editable-dom";
-import { PrayerLibraryModal } from "@/components/editor/prayer-library-modal";
 import { SECTION_META } from "@/components/editor/section-meta";
 import { SlideImageCanvasLayer } from "@/components/editor/slide-image-canvas-layer";
 import { SlideScaledFrame, SortableSlideThumbnail } from "@/components/editor/slide-canvas";
 import { SlideInspectorPanel } from "@/components/editor/slide-inspector-panel";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
-import { demoPrayers, songLibrary as demoSongs } from "@/lib/demo-data";
+import { songLibrary as demoSongs } from "@/lib/demo-data";
 import { normalizeSongLyrics } from "@/lib/text-normalizer";
 import { registerPendingImageFile, validateLocalImageFile } from "@/lib/pending-images";
 import type {
@@ -66,7 +64,6 @@ import type {
   EditableSlideItem,
   MassSection,
   MassThemeId,
-  Prayer,
   SlideAspectRatio,
   SlideBackgroundImage,
   SlideFontFamily,
@@ -86,7 +83,6 @@ import {
   clampLineSpacingPt,
   clampSlideFontPt,
   clampTitleFontPt,
-  createEditableSlidesFromPrayer,
   createEditableSlidesFromSongOrder,
   createEditableSlidesFromSongPart,
   formatSongPartPrefix,
@@ -137,7 +133,6 @@ type SectionStudioEditorProps = {
   themeId: MassThemeId;
   customTheme?: CustomSlideTheme;
   songs?: Song[];
-  prayers?: Prayer[];
   usingDemoSongs?: boolean;
   currentUserId?: string;
   onChange: (nextSection: MassSection) => void;
@@ -187,7 +182,6 @@ function SectionStudioEditorInner({
   themeId,
   customTheme,
   songs = [],
-  prayers,
   usingDemoSongs,
   currentUserId,
   onChange,
@@ -218,7 +212,6 @@ function SectionStudioEditorInner({
   const isComposingRef = useRef(false);
 
   const availableSongsForInsert = useMemo(() => (songs.length > 0 ? songs : demoSongs), [songs]);
-  const availablePrayers = useMemo(() => (prayers && prayers.length > 0 ? prayers : demoPrayers), [prayers]);
   const effectiveUsingDemoSongs = usingDemoSongs ?? songs.length === 0;
 
   const dims = getSlideDimensions(aspectRatio);
@@ -251,7 +244,6 @@ function SectionStudioEditorInner({
 
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showClearAllSlidesConfirm, setShowClearAllSlidesConfirm] = useState(false);
-  const [showInsertPrayerModal, setShowInsertPrayerModal] = useState(false);
   const [showInsertSongModal, setShowInsertSongModal] = useState(false);
   const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
   const [marqueeBox, setMarqueeBox] = useState<{ left: number; top: number; width: number; height: number } | null>(
@@ -1465,42 +1457,6 @@ function SectionStudioEditorInner({
     setSlideSelection({ sectionId: section.id, ids: firstId ? [firstId] : [], anchorId: firstId });
     setActiveSlideIdx(0);
     setIsEditingBody(false);
-  }
-
-  /** Chèn nhanh Kinh có sẵn từ thư viện vào cuối mục Văn bản hiện tại (hoặc thay thế nếu mục đang trống/chưa gõ). */
-  function insertPresetPrayer(prayer: Prayer) {
-    if (readOnly || (section.kind !== "text" && section.kind !== "prayer")) return;
-    const rawSlides = createEditableSlidesFromPrayer(
-      prayer.title,
-      prayer.content,
-      { ...section.style, slidePadding: effectiveSlidePadding },
-      aspectRatio,
-      `${section.id}-pr-${generateUuid().slice(0, 6)}`,
-    );
-    const syncedSlides = rawSlides.map((s, idx) => ({
-      ...s,
-      heading: prayer.title,
-      showHeading: idx === 0 ? true : Boolean(section.style.showTitleOnEverySlide),
-      ...(activeBgImage ? { backgroundImage: { ...activeBgImage } } : {}),
-    }));
-
-    const isReplaceableEmpty =
-      editableSlides.length === 0 ||
-      (editableSlides.length === 1 && editableSlides[0].showBody !== false && isUntouchedDefaultBody(editableSlides[0].body));
-
-    const nextSlides = isReplaceableEmpty ? syncedSlides : [...editableSlides, ...syncedSlides];
-    const targetIdx = isReplaceableEmpty ? 0 : editableSlides.length;
-
-    commitSlides(
-      nextSlides,
-      isReplaceableEmpty && isDefaultTextSectionTitle(section.title) ? { title: prayer.title } : undefined,
-    );
-    const firstId = syncedSlides[0]?.id ?? null;
-    setSlideSelection({ sectionId: section.id, ids: firstId ? [firstId] : [], anchorId: firstId });
-    setActiveSlideIdx(targetIdx);
-    setActiveTarget("body");
-    setIsEditingBody(false);
-    setShowInsertPrayerModal(false);
   }
 
   /** Chèn lời Bài hát từ thư viện dưới dạng slide văn bản tự do vào cuối mục Văn bản hiện tại. */
@@ -2757,18 +2713,10 @@ function SectionStudioEditorInner({
                 </div>
               )}
 
-              {/* Chèn nội dung có sẵn (Kinh / Bài hát) vào mục Văn bản */}
+              {/* Chèn lời Bài hát có sẵn vào mục Văn bản */}
               {(section.kind === "text" || section.kind === "prayer") && !readOnly && (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">
                   <span className="mr-0.5 text-[11px] font-bold text-slate-400">Chèn nội dung có sẵn:</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowInsertPrayerModal(true)}
-                    title="Chọn kinh đọc hoặc lời nguyện từ thư viện để chèn vào mục này"
-                    className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-700 transition hover:bg-teal-100"
-                  >
-                    <BookHeart className="size-3" /> + Chèn Kinh có sẵn
-                  </button>
                   <button
                     type="button"
                     onClick={() => setShowInsertSongModal(true)}
@@ -2840,15 +2788,6 @@ function SectionStudioEditorInner({
                 </div>
               </div>
             </div>
-          )}
-
-          {showInsertPrayerModal && (
-            <PrayerLibraryModal
-              prayers={availablePrayers}
-              readOnly={readOnly}
-              onSelectPrayer={insertPresetPrayer}
-              onClose={() => setShowInsertPrayerModal(false)}
-            />
           )}
 
           {showInsertSongModal && (

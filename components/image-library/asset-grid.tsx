@@ -5,6 +5,7 @@ import {
   Check,
   Eye,
   Folder,
+  FolderPlus,
   Globe,
   Image as ImageIcon,
   Loader2,
@@ -17,12 +18,14 @@ import {
   User,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type DragEvent } from "react";
 
-import type {
-  LibraryLayoutMode,
-  UserLibraryFolderItem,
-  UserLibraryImageItem,
+import {
+  DRIVE_DRAG_MIME,
+  type DriveDragPayload,
+  type LibraryLayoutMode,
+  type UserLibraryFolderItem,
+  type UserLibraryImageItem,
 } from "@/components/image-library/library-types";
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -33,6 +36,7 @@ export function AssetGrid({
   isLoading,
   layoutMode,
   foldersById,
+  isSelectionMode,
   selectedIds,
   onToggleSelect,
   onOpenPreview,
@@ -41,6 +45,8 @@ export function AssetGrid({
   onToggleVisibility,
   onRequestDelete,
   onOpenUpload,
+  onOpenCreateFolder,
+  canCreateFolderHere = false,
   busyMap,
 }: {
   items: UserLibraryImageItem[];
@@ -48,6 +54,7 @@ export function AssetGrid({
   isLoading: boolean;
   layoutMode: LibraryLayoutMode;
   foldersById: Map<string, UserLibraryFolderItem>;
+  isSelectionMode: boolean;
   selectedIds: Set<string>;
   onToggleSelect: (id: string) => void;
   onOpenPreview: (item: UserLibraryImageItem) => void;
@@ -56,10 +63,26 @@ export function AssetGrid({
   onToggleVisibility: (item: UserLibraryImageItem) => Promise<void>;
   onRequestDelete: (item: UserLibraryImageItem) => void;
   onOpenUpload: () => void;
+  onOpenCreateFolder?: () => void;
+  canCreateFolderHere?: boolean;
   busyMap: Record<string, boolean>;
 }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  function handleImageDragStart(e: DragEvent, item: UserLibraryImageItem) {
+    if (!item.isOwner || !item.id) return;
+    const ids = selectedIds.has(item.id) ? Array.from(selectedIds) : [item.id];
+    const payload: DriveDragPayload = { kind: "images", ids };
+    e.dataTransfer.setData(DRIVE_DRAG_MIME, JSON.stringify(payload));
+    e.dataTransfer.effectAllowed = "move";
+    setDraggingId(item.id);
+  }
+
+  function handleImageDragEnd() {
+    setDraggingId(null);
+  }
 
   function startInlineRename(item: UserLibraryImageItem) {
     if (!item.id || !item.canRename) return;
@@ -102,15 +125,24 @@ export function AssetGrid({
             ? "Tải lên ảnh bìa lễ, tranh phụng vụ hoặc nền slide để quản lý tập trung và tái sử dụng nhanh trong trình soạn thảo."
             : "Thử thay đổi bộ lọc thư mục, định dạng hoặc từ khóa tìm kiếm."}
         </p>
-        {totalCount === 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {canCreateFolderHere && onOpenCreateFolder && (
+            <button
+              type="button"
+              onClick={onOpenCreateFolder}
+              className="inline-flex h-9.5 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 shadow-2xs transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-800"
+            >
+              <FolderPlus className="size-3.5 text-amber-500" /> Tạo thư mục mới
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenUpload}
-            className="mt-4 inline-flex h-9.5 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white shadow-xs hover:bg-violet-800"
+            className="inline-flex h-9.5 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white shadow-xs hover:bg-violet-800"
           >
-            <Upload className="size-3.5" /> Tải ảnh đầu tiên
+            <Upload className="size-3.5" /> {totalCount === 0 ? "Tải ảnh đầu tiên" : "Tải ảnh lên"}
           </button>
-        )}
+        </div>
       </div>
     );
   }
@@ -122,7 +154,7 @@ export function AssetGrid({
           <table className="w-full min-w-[740px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-slate-200/80 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
-                <th className="w-10 px-3 py-3 text-center">Chọn</th>
+                {isSelectionMode && <th className="w-10 px-3 py-3 text-center">Chọn</th>}
                 <th className="px-3 py-3">Tài nguyên</th>
                 <th className="px-3 py-3">Định dạng</th>
                 <th className="px-3 py-3">Dung lượng</th>
@@ -142,22 +174,29 @@ export function AssetGrid({
                 return (
                   <tr
                     key={key}
+                    draggable={Boolean(item.isOwner && item.id)}
+                    onDragStart={(e) => handleImageDragStart(e, item)}
+                    onDragEnd={handleImageDragEnd}
                     className={cn(
                       "transition",
+                      item.isOwner && item.id && "cursor-grab active:cursor-grabbing",
                       isSelected ? "bg-violet-50/60" : "hover:bg-slate-50/70",
+                      draggingId === item.id && "opacity-45",
                     )}
                   >
-                    <td className="px-3 py-2.5 text-center">
-                      {item.isOwner && item.id ? (
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={() => onToggleSelect(item.id!)}
-                          aria-label={`Chọn ${item.displayName}`}
-                          className="size-4 cursor-pointer rounded border-slate-300 accent-violet-700"
-                        />
-                      ) : null}
-                    </td>
+                    {isSelectionMode && (
+                      <td className="px-3 py-2.5 text-center">
+                        {item.isOwner && item.id ? (
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={() => onToggleSelect(item.id!)}
+                            aria-label={`Chọn ${item.displayName}`}
+                            className="size-4 cursor-pointer rounded border-slate-300 accent-violet-700"
+                          />
+                        ) : null}
+                      </td>
+                    )}
                     <td className="px-3 py-2.5">
                       <button
                         type="button"
@@ -274,20 +313,38 @@ export function AssetGrid({
         return (
           <article
             key={key}
+            draggable={Boolean(item.isOwner && item.id && !isEditing)}
+            onDragStart={(e) => handleImageDragStart(e, item)}
+            onDragEnd={handleImageDragEnd}
             className={cn(
               "group flex flex-col overflow-hidden rounded-xl border bg-white shadow-2xs transition",
+              item.isOwner && item.id && !isEditing && "cursor-grab active:cursor-grabbing",
               isSelected
                 ? "border-violet-500 ring-2 ring-violet-500/20"
                 : "border-slate-200/90 hover:border-violet-300 hover:shadow-sm",
+              draggingId === item.id && "opacity-45",
             )}
           >
             {/* Thumbnail */}
             <div className="relative aspect-video w-full overflow-hidden bg-slate-100">
               <button
                 type="button"
-                onClick={() => onOpenPreview(item)}
-                className="block size-full text-left focus:outline-none"
-                aria-label={`Xem chi tiết ${item.displayName}`}
+                onClick={() => {
+                  if (isSelectionMode && item.isOwner && item.id) {
+                    onToggleSelect(item.id);
+                    return;
+                  }
+                  onOpenPreview(item);
+                }}
+                className={cn(
+                  "block size-full text-left focus:outline-none",
+                  isSelectionMode && !item.isOwner && "opacity-60",
+                )}
+                aria-label={
+                  isSelectionMode && item.isOwner && item.id
+                    ? `${isSelected ? "Bỏ chọn" : "Chọn"} ${item.displayName}`
+                    : `Xem chi tiết ${item.displayName}`
+                }
               >
                 <img
                   src={item.publicUrl}
@@ -297,34 +354,35 @@ export function AssetGrid({
                 />
               </button>
 
-              {/* Top-left: Checkbox (owner only) + Visibility badge */}
-              <div className="pointer-events-none absolute top-1.5 left-1.5 flex items-center gap-1">
-                {item.isOwner && item.id && (
-                  <label
-                    onClick={(e) => e.stopPropagation()}
+              {/* Top-left: Selection checkbox (chỉ hiện khi bật Chọn nhiều) + Visibility badge */}
+              <div className="pointer-events-none absolute top-2 left-2 flex items-center gap-1.5">
+                {isSelectionMode && item.isOwner && item.id && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onToggleSelect(item.id!);
+                    }}
+                    aria-label={`${isSelected ? "Bỏ chọn" : "Chọn"} ${item.displayName}`}
                     className={cn(
-                      "pointer-events-auto flex size-6 cursor-pointer items-center justify-center rounded-md bg-white/95 shadow-xs ring-1 ring-slate-300/80 transition",
-                      isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+                      "pointer-events-auto inline-flex size-6 items-center justify-center rounded-md border shadow-xs transition",
+                      isSelected
+                        ? "border-violet-600 bg-violet-600 text-white"
+                        : "border-slate-300 bg-white/95 text-transparent hover:border-violet-500",
                     )}
                   >
-                    <input
-                      type="checkbox"
-                      checked={isSelected}
-                      onChange={() => onToggleSelect(item.id!)}
-                      aria-label={`Chọn ${item.displayName}`}
-                      className="size-3.5 cursor-pointer accent-violet-700"
-                    />
-                  </label>
+                    <Check className="size-3.5 stroke-[2.75]" />
+                  </button>
                 )}
 
                 <span
                   className={cn(
-                    "inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs backdrop-blur-xs",
+                    "inline-flex h-6 items-center gap-1 rounded-full px-2 text-[10px] font-bold leading-none text-white shadow-xs backdrop-blur-xs",
                     item.visibility === "public" ? "bg-violet-600/90" : "bg-slate-900/75",
                   )}
                 >
-                  {item.visibility === "public" ? <Globe className="size-2.5" /> : <Lock className="size-2.5" />}
-                  {item.visibility === "public" ? "Công khai" : "Riêng tư"}
+                  {item.visibility === "public" ? <Globe className="size-3 shrink-0" /> : <Lock className="size-3 shrink-0" />}
+                  <span>{item.visibility === "public" ? "Công khai" : "Riêng tư"}</span>
                 </span>
               </div>
 
@@ -339,7 +397,7 @@ export function AssetGrid({
                   }}
                   title={item.isFavorite ? "Bỏ yêu thích" : "Đánh dấu yêu thích"}
                   className={cn(
-                    "absolute top-1.5 right-1.5 inline-flex size-6.5 items-center justify-center rounded-full bg-white/90 shadow-xs transition",
+                    "absolute top-2 right-2 inline-flex size-6 items-center justify-center rounded-full bg-white/90 shadow-xs transition",
                     item.isFavorite
                       ? "text-amber-500 opacity-100"
                       : "text-slate-500 opacity-0 group-hover:opacity-100 hover:text-amber-500",

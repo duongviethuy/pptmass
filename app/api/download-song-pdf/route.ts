@@ -18,12 +18,14 @@ export const maxDuration = 60;
 /**
  * Proxy PDF bài hát công khai hoặc của chủ sở hữu từ Cloudflare R2 (có chữ ký AWS SigV4, hoạt động cả khi tắt Public Access).
  * - Mặc định trả về header `attachment` để tải về máy.
- * - Khi truyền `?inline=1` trả về header `inline` để xem trực tiếp trong iframe / tab mới.
+ * - Khi truyền `?inline=1` trả về header `inline` để xem trực tiếp trong tab mới.
+ * - Khi truyền `?preview=1` trả về `application/octet-stream` không kèm `Content-Disposition` để client tải qua `fetch()` → `Blob URL`, tránh trình quản lý tải xuống (IDM) chặn khung xem trước PDF.
  */
 export async function GET(request: NextRequest) {
   try {
     const songId = request.nextUrl.searchParams.get("id")?.trim() ?? "";
     const isInline = request.nextUrl.searchParams.get("inline") === "1";
+    const isPreview = request.nextUrl.searchParams.get("preview") === "1";
     if (!songId) {
       return NextResponse.json({ error: "Thiếu mã bài hát." }, { status: 400 });
     }
@@ -80,6 +82,17 @@ export async function GET(request: NextRequest) {
         { error: "Không thể tải bản nhạc PDF lúc này. Vui lòng thử lại sau." },
         { status: 502 },
       );
+    }
+
+    if (isPreview) {
+      return new NextResponse(new Uint8Array(downloaded.buffer), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": isPublic ? "private, max-age=300" : "private, no-store",
+        },
+      });
     }
 
     const originalName = getFileNameFromUrl(pdfUrl, "");

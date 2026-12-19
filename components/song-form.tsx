@@ -25,6 +25,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { createSong, updateSong } from "@/app/songs/actions";
+import { PdfPreviewFrame } from "@/components/pdf-preview-frame";
 import { SongPdfUploader, formatPdfBytes } from "@/components/song-pdf-uploader";
 import type { AiExtractedSong } from "@/lib/cloudflare-ai";
 import { getFileNameFromUrl } from "@/lib/format";
@@ -128,6 +129,7 @@ export default function SongForm({
     initialSong?.pdfUrl ? "pdf" : "summary",
   );
   const [isPdfExpanded, setIsPdfExpanded] = useState(false);
+  const [resolvedPdfBlobUrl, setResolvedPdfBlobUrl] = useState<string | null>(null);
 
   const [errors, setErrors] = useState<{ title?: string; parts?: string }>({});
   const [feedback, setFeedback] = useState<SaveFeedback | null>(null);
@@ -1113,7 +1115,7 @@ export default function SongForm({
                       <Maximize2 className="size-3" /> Phóng to
                     </button>
                     <a
-                      href={activePdfUrl}
+                      href={resolvedPdfBlobUrl ?? activePdfUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Mở PDF trong tab mới"
@@ -1124,11 +1126,13 @@ export default function SongForm({
                   </div>
                 </div>
 
-                <iframe
+                <PdfPreviewFrame
                   key={activePdfUrl}
-                  src={`${activePdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+                  src={activePdfUrl}
                   title={`Xem trước bản nhạc - ${activePdfName ?? "PDF"}`}
-                  className="min-h-[480px] w-full flex-1 bg-slate-100 lg:min-h-0"
+                  hashParams="toolbar=1&navpanes=0&view=FitH"
+                  className="min-h-[480px] flex-1 lg:min-h-0"
+                  onResolvedUrlChange={setResolvedPdfBlobUrl}
                 />
 
                 <div className="shrink-0 border-t border-slate-100 bg-slate-50/60 px-4 py-2.5 text-[11px] text-slate-500">
@@ -1333,7 +1337,7 @@ export default function SongForm({
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <a
-                  href={activePdfUrl}
+                  href={resolvedPdfBlobUrl ?? activePdfUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-violet-300 hover:text-violet-700"
@@ -1351,11 +1355,12 @@ export default function SongForm({
               </div>
             </div>
 
-            <iframe
+            <PdfPreviewFrame
               key={`expanded-${activePdfUrl}`}
-              src={`${activePdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+              src={resolvedPdfBlobUrl ?? activePdfUrl}
               title={`Xem phóng to PDF - ${activePdfName ?? "Bản nhạc"}`}
-              className="w-full flex-1 bg-slate-100"
+              hashParams="toolbar=1&navpanes=0&view=FitH"
+              className="flex-1"
             />
           </div>
         </div>

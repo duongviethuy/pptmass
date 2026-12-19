@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
+import { isModeratorOrAdmin } from "@/lib/auth";
 import { isValidUuid } from "@/lib/format";
+import { normalizeImageVisibility, type ImageVisibility } from "@/lib/library-images";
 import { deleteFromR2Storage } from "@/lib/r2-storage";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
@@ -65,10 +67,12 @@ export async function POST(request: NextRequest) {
 
     if (payload.action === "move") {
       const targetFolderId = payload.folderId || null;
+      let targetFolderVisibility: ImageVisibility | null = null;
+
       if (targetFolderId) {
         const { data: folder, error: folderErr } = await supabase
           .from("library_folders")
-          .select("id, owner_id")
+          .select("id, owner_id, visibility")
           .eq("id", targetFolderId)
           .maybeSingle();
         if (folderErr) {
@@ -80,11 +84,26 @@ export async function POST(request: NextRequest) {
         if (!folder || folder.owner_id !== user.id) {
           return NextResponse.json({ error: "Thư mục đích không thuộc quyền của bạn." }, { status: 403 });
         }
+        targetFolderVisibility = normalizeImageVisibility(folder.visibility);
+        if (targetFolderVisibility === "public") {
+          const canPublish = await isModeratorOrAdmin(user.id);
+          if (!canPublish) {
+            return NextResponse.json(
+              { error: "Chỉ quản trị viên hoặc admin mới có quyền chuyển ảnh vào thư mục công khai." },
+              { status: 403 },
+            );
+          }
+        }
+      }
+
+      const updatePayload: Record<string, unknown> = { folder_id: targetFolderId };
+      if (targetFolderVisibility) {
+        updatePayload.visibility = targetFolderVisibility;
       }
 
       const { data: movedRows, error: moveErr } = await supabase
         .from("library_images")
-        .update({ folder_id: targetFolderId })
+        .update(updatePayload)
         .eq("owner_id", user.id)
         .in("id", uniqueIds)
         .select("id");
@@ -99,6 +118,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         movedIds: (movedRows ?? []).map((r: { id: string }) => r.id),
         folderId: targetFolderId,
+        appliedVisibility: targetFolderVisibility,
       });
     }
 

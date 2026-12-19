@@ -58,7 +58,7 @@ export async function POST(request: NextRequest) {
     const rawScope = String(formData.get("scope") ?? "slide").trim();
     const scope: "slide" | "section" | "avatar" | "library" =
       rawScope === "avatar" ? "avatar" : rawScope === "section" ? "section" : rawScope === "library" ? "library" : "slide";
-    const requestedVisibility = normalizeImageVisibility(String(formData.get("visibility") ?? "private").trim());
+    let effectiveVisibility = normalizeImageVisibility(String(formData.get("visibility") ?? "private").trim());
     const rawDisplayName = String(formData.get("displayName") ?? "").trim();
     const rawFolderId = String(formData.get("folderId") ?? "").trim();
     let validatedFolderId: string | null = null;
@@ -69,11 +69,13 @@ export async function POST(request: NextRequest) {
       }
       const { data: folderRow, error: folderErr } = await supabase
         .from("library_folders")
-        .select("id, owner_id")
+        .select("id, owner_id, visibility")
         .eq("id", rawFolderId)
         .maybeSingle();
       if (!folderErr && folderRow && folderRow.owner_id === user.id) {
         validatedFolderId = folderRow.id;
+        // Ảnh tải vào thư mục luôn thừa hưởng đúng chế độ Công khai/Riêng tư của thư mục đó
+        effectiveVisibility = normalizeImageVisibility(folderRow.visibility);
       } else if (!folderErr || !isMissingTableError(folderErr)) {
         return NextResponse.json({ error: "Không tìm thấy thư mục đích hoặc bạn không có quyền ghi." }, { status: 403 });
       }
@@ -83,7 +85,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Không tìm thấy tệp ảnh được gửi lên." }, { status: 400 });
     }
 
-    if (scope !== "avatar" && requestedVisibility === "public") {
+    if (scope !== "avatar" && effectiveVisibility === "public") {
       const canPublish = await isModeratorOrAdmin(user.id);
       if (!canPublish) {
         return NextResponse.json(
@@ -147,7 +149,7 @@ export async function POST(request: NextRequest) {
         folder_id: validatedFolderId,
         object_path: savedObjectPath,
         display_name: cleanName,
-        visibility: requestedVisibility,
+        visibility: effectiveVisibility,
         storage_provider: provider,
         size_bytes: compressed.compressedBytes,
         mime_type: compressed.contentType,
@@ -172,7 +174,7 @@ export async function POST(request: NextRequest) {
             owner_id: user.id,
             object_path: savedObjectPath,
             display_name: cleanName,
-            visibility: requestedVisibility,
+            visibility: effectiveVisibility,
             size_bytes: compressed.compressedBytes,
             mime_type: compressed.contentType,
             width: compressed.width,
@@ -223,7 +225,7 @@ export async function POST(request: NextRequest) {
         id: imageId,
         folderId: validatedFolderId,
         displayName,
-        visibility: scope === "avatar" ? undefined : requestedVisibility,
+        visibility: scope === "avatar" ? undefined : effectiveVisibility,
         url: resolvedUrl,
         objectPath: uploaded.objectPath,
         storage: "r2" as const,
@@ -267,7 +269,7 @@ export async function POST(request: NextRequest) {
               id: metaRes.id,
               folderId: validatedFolderId,
               displayName: metaRes.displayName,
-              visibility: requestedVisibility,
+              visibility: effectiveVisibility,
               url: buildLibraryImageUrl(metaRes.id),
               objectPath: relativePath,
               storage: "supabase" as const,

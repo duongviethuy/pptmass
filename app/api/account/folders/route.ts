@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 
-import { isModeratorOrAdmin } from "@/lib/auth";
+import { getCurrentUser, isModeratorOrAdmin } from "@/lib/auth";
 import { isValidUuid } from "@/lib/format";
 import { normalizeImageVisibility } from "@/lib/library-images";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -54,22 +54,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const requestedVisibility = normalizeImageVisibility(parsed.data.visibility);
-    if (requestedVisibility === "public") {
-      const canPublish = await isModeratorOrAdmin(user.id);
-      if (!canPublish) {
-        return NextResponse.json(
-          { error: "Chỉ quản trị viên hoặc admin mới có quyền tạo thư mục công khai." },
-          { status: 403 },
-        );
-      }
-    }
+    const [canPublish, currentUserProfile] = await Promise.all([
+      isModeratorOrAdmin(user.id),
+      getCurrentUser(),
+    ]);
+    const currentDisplayName =
+      currentUserProfile?.name?.trim() ||
+      (typeof user.user_metadata?.display_name === "string" ? user.user_metadata.display_name.trim() : "") ||
+      user.email?.split("@")[0] ||
+      "Thành viên";
 
+    let effectiveVisibility = normalizeImageVisibility(parsed.data.visibility);
     const parentId = parsed.data.parentId || null;
+
     if (parentId) {
       const { data: parentRow, error: parentErr } = await supabase
         .from("library_folders")
-        .select("id, owner_id")
+        .select("id, owner_id, visibility")
         .eq("id", parentId)
         .maybeSingle();
 
@@ -85,6 +86,15 @@ export async function POST(request: NextRequest) {
       if (!parentRow || parentRow.owner_id !== user.id) {
         return NextResponse.json({ error: "Thư mục cha không tồn tại hoặc không thuộc quyền của bạn." }, { status: 403 });
       }
+      // Thư mục con luôn thừa hưởng chế độ Công khai/Riêng tư của thư mục cha
+      effectiveVisibility = normalizeImageVisibility(parentRow.visibility);
+    }
+
+    if (effectiveVisibility === "public" && !canPublish) {
+      return NextResponse.json(
+        { error: "Chỉ quản trị viên hoặc admin mới có quyền tạo thư mục công khai." },
+        { status: 403 },
+      );
     }
 
     const { data: inserted, error: insertError } = await supabase
@@ -93,7 +103,7 @@ export async function POST(request: NextRequest) {
         owner_id: user.id,
         parent_id: parentId,
         name: parsed.data.name,
-        visibility: requestedVisibility,
+        visibility: effectiveVisibility,
       })
       .select("id, parent_id, name, visibility, created_at")
       .single();
@@ -109,14 +119,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Không thể tạo thư mục mới." }, { status: 500 });
     }
 
+    const insertedParentId = inserted.parent_id ?? null;
+
     return NextResponse.json({
       folder: {
         id: inserted.id,
-        parentId: inserted.parent_id ?? null,
+        parentId: insertedParentId,
         name: inserted.name,
         visibility: inserted.visibility,
+        ownerId: user.id,
+        ownerName: currentDisplayName,
         isOwner: true,
         canManage: true,
+        canChangeVisibility: canPublish && insertedParentId === null,
         createdAt: inserted.created_at,
       },
     });

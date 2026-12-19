@@ -26,6 +26,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { adminModerateSong } from "@/app/admin/actions";
 import { deleteSong } from "@/app/songs/actions";
+import { PdfPreviewFrame } from "@/components/pdf-preview-frame";
 import { extractFilenameFromDisposition, triggerBlobDownload } from "@/lib/format";
 import type { Song } from "@/lib/pptmass-types";
 import { SONG_CATEGORY_FILTERS, SONG_PART_KIND_META } from "@/lib/song-constants";
@@ -76,6 +77,7 @@ export default function SongLibrary({
   const [deleteAction, setDeleteAction] = useState<"idle" | "downloading" | "deleting">("idle");
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [previewPdfBlobUrl, setPreviewPdfBlobUrl] = useState<string | null>(null);
 
   // Chỉ giữ những bài do người dùng hiện tại thêm HOẶC có trạng thái công khai.
   const accessibleSongs = useMemo(
@@ -508,7 +510,10 @@ export default function SongLibrary({
                       </span>
                       <div className="flex items-center gap-1.5">
                         <a
-                          href={`/api/download-song-pdf?id=${encodeURIComponent(selectedSong.id)}&inline=1`}
+                          href={
+                            previewPdfBlobUrl ??
+                            `/api/download-song-pdf?id=${encodeURIComponent(selectedSong.id)}&inline=1`
+                          }
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-50"
@@ -523,11 +528,13 @@ export default function SongLibrary({
                         </a>
                       </div>
                     </div>
-                    <iframe
+                    <PdfPreviewFrame
                       key={`${selectedSong.id}:${selectedSong.pdfUrl}`}
-                      src={`/api/download-song-pdf?id=${encodeURIComponent(selectedSong.id)}&inline=1#toolbar=0&navpanes=0&view=FitH`}
+                      src={`/api/download-song-pdf?id=${encodeURIComponent(selectedSong.id)}&inline=1`}
                       title={`Bản nhạc PDF - ${selectedSong.title}`}
-                      className="h-[460px] w-full bg-slate-100"
+                      hashParams="toolbar=0&navpanes=0&view=FitH"
+                      className="h-[460px]"
+                      onResolvedUrlChange={setPreviewPdfBlobUrl}
                     />
                   </div>
                 )}

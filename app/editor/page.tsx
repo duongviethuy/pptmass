@@ -5,7 +5,6 @@ import { Suspense } from "react";
 import MassEditor from "@/components/mass-editor";
 import UserMenu, { UserMenuSkeleton } from "@/components/user-menu";
 import { getCurrentUser } from "@/lib/auth";
-import { listPrayers } from "@/lib/prayers";
 import { listSavedSections } from "@/lib/saved-sections";
 import { getMySlideById } from "@/lib/slides";
 import { listSongs } from "@/lib/songs";
@@ -33,11 +32,10 @@ async function EditorLoader({
   const params = await searchParams;
   const requestedSlideId = typeof params.id === "string" ? params.id.trim() : "";
 
-  const [user, { songs }, { prayers }, { sections: savedSections }, loadedSlide] =
+  const [user, { songs }, { sections: savedSections }, loadedSlide] =
     await Promise.all([
       getCurrentUser(),
       listSongs(200),
-      listPrayers(200),
       listSavedSections(200),
       requestedSlideId ? getMySlideById(requestedSlideId) : Promise.resolve({ slide: null, tableMissing: false }),
     ]);
@@ -49,7 +47,6 @@ async function EditorLoader({
       key={loadedSlide.slide?.id ?? "new-draft"}
       initialMass={loadedSlide.slide}
       initialSongs={songs}
-      initialPrayers={prayers}
       initialSavedSections={savedSections}
       currentUser={user}
       defaultDate={todayVi}
