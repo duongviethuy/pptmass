@@ -18,9 +18,18 @@ function isLocalOrInternalHost(host: string): boolean {
   );
 }
 
+function normalizeSiteUrl(raw: string | null | undefined): string {
+  const value = firstHeaderValue(raw).replace(/\/+$/, "");
+  if (!value) return "";
+  if (/^https?:\/\/[^/\s]+$/i.test(value)) return value;
+  if (/^[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?$/i.test(value)) return `https://${value}`;
+  return "";
+}
+
 /**
  * Suy ra origin công khai chuẩn từ headers của request (tương thích Vercel, Nginx, Cloudflare Tunnel, Docker, VPS).
- * Không bao giờ rơi nhầm về `localhost` khi request đến qua Reverse Proxy có `x-forwarded-host` hoặc `host`.
+ * - Tự chuẩn hóa `NEXT_PUBLIC_SITE_URL` nếu thiếu `https://` (ví dụ `pptmass.modern.io.vn`).
+ * - Khi có `siteUrl` công khai thật mà header `origin`/`host` lại là `localhost` (thường gặp sau proxy nội bộ), ưu tiên `siteUrl`.
  */
 export function resolveOriginFromHeaders(input: {
   origin?: string | null;
@@ -30,9 +39,18 @@ export function resolveOriginFromHeaders(input: {
   siteUrl?: string | null;
   fallbackOrigin?: string | null;
 }): string {
+  const configuredSiteUrl = normalizeSiteUrl(input.siteUrl);
+  const configuredIsPublic = Boolean(
+    configuredSiteUrl && !isLocalOrInternalHost(configuredSiteUrl.replace(/^https?:\/\//i, "")),
+  );
+
   const rawOrigin = firstHeaderValue(input.origin);
   if (rawOrigin && /^https?:\/\/[^/\s]+$/i.test(rawOrigin)) {
-    return rawOrigin.replace(/\/+$/, "");
+    const cleaned = rawOrigin.replace(/\/+$/, "");
+    if (!configuredIsPublic || !isLocalOrInternalHost(cleaned.replace(/^https?:\/\//i, ""))) {
+      return cleaned;
+    }
+    return configuredSiteUrl;
   }
 
   const forwardedHost = firstHeaderValue(input.forwardedHost);
@@ -40,6 +58,9 @@ export function resolveOriginFromHeaders(input: {
   const chosenHost = forwardedHost || directHost;
 
   if (chosenHost) {
+    if (configuredIsPublic && isLocalOrInternalHost(chosenHost)) {
+      return configuredSiteUrl;
+    }
     const rawProto = firstHeaderValue(input.forwardedProto).toLowerCase();
     const proto =
       rawProto === "http" || rawProto === "https"
@@ -50,9 +71,8 @@ export function resolveOriginFromHeaders(input: {
     return `${proto}://${chosenHost}`.replace(/\/+$/, "");
   }
 
-  const configuredSiteUrl = firstHeaderValue(input.siteUrl);
-  if (configuredSiteUrl && /^https?:\/\/[^/\s]+$/i.test(configuredSiteUrl)) {
-    return configuredSiteUrl.replace(/\/+$/, "");
+  if (configuredSiteUrl) {
+    return configuredSiteUrl;
   }
 
   const fallback = firstHeaderValue(input.fallbackOrigin);
