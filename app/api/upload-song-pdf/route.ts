@@ -14,6 +14,7 @@ import {
   commitStorageReservation,
   formatStorageBytesCompact,
   markStorageObjectsDeleted,
+  markStoragePendingCleanup,
   releaseStorageReservation,
   reserveStorageQuota,
 } from "@/lib/storage-quota";
@@ -86,17 +87,16 @@ export async function POST(request: NextRequest) {
 
     const supabase = await createClient();
 
-    // Giữ nguyên tên tệp PDF gốc người dùng tải lên; nếu trùng tên tệp đã có trong thư mục user thì tự thêm hậu tố (2), (3)...
+    // Giữ nguyên tên tệp PDF gốc người dùng tải lên; nếu trùng tên tệp đã có trong thư mục user thì gắn mã định danh duy nhất
     const fallbackSlug = buildSafeStorageSlug(songTitle, "sheet-nhac");
     const preservedName = sanitizePreservedPdfFileName(entry.name, fallbackSlug);
     const baseWithoutExt = preservedName.replace(/\.pdf$/i, "");
     let finalFileName = preservedName;
     let objectPath = `users/${user.id}/songs/${finalFileName}`;
 
-    for (let suffix = 2; suffix <= 20; suffix += 1) {
-      const exists = await r2FileExists(objectPath);
-      if (!exists) break;
-      finalFileName = `${baseWithoutExt} (${suffix}).pdf`;
+    if (await r2FileExists(objectPath)) {
+      const uniqueSuffix = crypto.randomUUID().slice(0, 8);
+      finalFileName = `${baseWithoutExt}-${uniqueSuffix}.pdf`;
       objectPath = `users/${user.id}/songs/${finalFileName}`;
     }
 
@@ -130,7 +130,7 @@ export async function POST(request: NextRequest) {
       throw uploadErr;
     }
 
-    await commitStorageReservation(supabase, {
+    const committed = await commitStorageReservation(supabase, {
       reservationId: reservation.reservationId,
       storageProvider: "r2",
       bucket: bucketName,
@@ -142,6 +142,27 @@ export async function POST(request: NextRequest) {
       checksumSha256: compressed.sha256,
       sourceSha256: compressed.sourceSha256,
     });
+
+    if (!committed.ok) {
+      const rolledBack = await deleteFromR2Storage(uploaded.objectPath).catch(() => false);
+      if (rolledBack) {
+        await releaseStorageReservation(supabase, reservation.reservationId);
+      } else {
+        await markStoragePendingCleanup(supabase, {
+          reservationId: reservation.reservationId,
+          storageProvider: "r2",
+          bucket: bucketName,
+          objectPath: uploaded.objectPath,
+          fileCategory: "song-pdf",
+          mimeType: "application/pdf",
+          actualSizeBytes: compressed.compressedBytes,
+        });
+      }
+      return NextResponse.json(
+        { error: "Không thể chốt hạch toán dung lượng cho bản nhạc PDF. Thao tác đã được hoàn tác an toàn." },
+        { status: 500 },
+      );
+    }
 
     const savedPercent =
       compressed.originalBytes > 0

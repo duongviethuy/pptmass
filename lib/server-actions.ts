@@ -2,6 +2,8 @@ import { headers } from "next/headers";
 
 import { getCurrentUser, getUserRole, type CurrentUser, type UserRole } from "@/lib/auth";
 import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
+import { markStorageObjectsDeleted } from "@/lib/storage-quota";
+import { createClient } from "@/lib/supabase/server";
 
 function firstHeaderValue(raw: string | null | undefined): string {
   if (!raw) return "";
@@ -106,10 +108,30 @@ export async function requireAuthorizedUser(allowedRoles: readonly UserRole[]): 
   return allowedRoles.includes(role) ? user : null;
 }
 
-/** Xóa tệp PDF tờ nhạc thuộc thư mục `users/{userId}/songs/` trên Cloudflare R2 (bỏ qua nếu không thuộc R2 của hệ thống). */
+/**
+ * Xóa tệp PDF tờ nhạc thuộc thư mục `users/{userId}/songs/` trên Cloudflare R2
+ * (chỉ xóa khi KHÔNG còn bài hát nào khác tham chiếu cùng tệp và cập nhật đồng bộ sổ cái `storage_objects`).
+ */
 export async function deleteSongPdfFromR2(pdfUrl?: string | null): Promise<boolean> {
   if (!pdfUrl) return false;
   const objectPath = extractR2ObjectPathFromUrl(pdfUrl);
   if (!objectPath || !/^users\/[^/]+\/songs\//.test(objectPath)) return false;
-  return deleteFromR2Storage(objectPath).catch(() => false);
+
+  const supabase = await createClient();
+  const { data: remainingRefs, error: refError } = await supabase
+    .from("songs")
+    .select("id")
+    .like("pdf_url", `%${objectPath}%`)
+    .limit(1);
+
+  // Fail-closed: nếu truy vấn kiểm tra tham chiếu lỗi hoặc vẫn còn bài hát khác trỏ tới PDF này thì KHÔNG xóa vật lý
+  if (refError || (Array.isArray(remainingRefs) && remainingRefs.length > 0)) {
+    return false;
+  }
+
+  const deleted = await deleteFromR2Storage(objectPath).catch(() => false);
+  if (deleted) {
+    await markStorageObjectsDeleted(supabase, [objectPath], "r2");
+  }
+  return deleted;
 }

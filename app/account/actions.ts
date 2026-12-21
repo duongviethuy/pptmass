@@ -204,7 +204,10 @@ export async function updateAccountProfile(input: {
       oldObjectPath !== newObjectPath &&
       isObjectPathOwnedByUser(oldObjectPath, user.id)
     ) {
-      await deleteFromR2Storage(oldObjectPath).catch(() => false);
+      const deletedOld = await deleteFromR2Storage(oldObjectPath).catch(() => false);
+      if (deletedOld) {
+        await markStorageObjectsDeleted(supabase, [oldObjectPath], "r2");
+      }
     }
   }
 
@@ -587,7 +590,7 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
     return { status: "cleaned", deletedPaths: [], skippedCount: 0 };
   }
 
-  // Kiểm chứng server-side: gom toàn bộ objectPath đang thực sự được sử dụng (gồm cả Kho ảnh `library_images`)
+  // Kiểm chứng server-side FAIL-CLOSED: nếu BẤT KỲ truy vấn tham chiếu nào lỗi, DỪNG ngay, không xóa tệp nào
   const [slidesRes, sectionsRes, songsRes, profileRes, libraryRes] = await Promise.all([
     supabase.from("slides").select("sections").eq("created_by", user.id),
     supabase.from("saved_sections").select("section_data").eq("created_by", user.id),
@@ -595,6 +598,13 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
     supabase.from("profiles").select("avatar_url").eq("id", user.id).maybeSingle(),
     supabase.from("library_images").select("id, object_path").eq("owner_id", user.id),
   ]);
+
+  if (slidesRes.error || sectionsRes.error || songsRes.error || profileRes.error || libraryRes.error) {
+    return {
+      status: "error",
+      message: "Không thể xác minh đầy đủ các liên kết tệp lúc này nên hệ thống đã dừng dọn dẹp để bảo vệ dữ liệu.",
+    };
+  }
 
   const activePaths = new Set<string>();
   if (!libraryRes.error && Array.isArray(libraryRes.data)) {

@@ -157,6 +157,8 @@ export async function POST(request: NextRequest) {
     const inputBuffer = Buffer.from(await entry.arrayBuffer());
     const compressed = await validateAndCompressImage(inputBuffer, {
       profile: scope === "avatar" ? "avatar" : "photo",
+      // Đảm bảo avatar luôn là JPEG (.jpg) khớp đúng đường dẫn cố định users/{userId}/avatar.jpg
+      ...(scope === "avatar" ? { allowWebpFallback: false } : {}),
     });
 
     const fileCategory: StorageFileCategory =
@@ -332,7 +334,7 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      await commitStorageReservation(supabase, {
+      const committed = await commitStorageReservation(supabase, {
         reservationId: reservation.reservationId,
         storageProvider: "r2",
         bucket: bucketName,
@@ -344,6 +346,30 @@ export async function POST(request: NextRequest) {
         checksumSha256: compressed.sha256,
         sourceSha256: compressed.sourceSha256,
       });
+
+      if (!committed.ok) {
+        if (imageId) {
+          await supabase.from("library_images").delete().eq("id", imageId).eq("owner_id", user.id);
+        }
+        const rolledBack = await deleteFromR2Storage(uploaded.objectPath).catch(() => false);
+        if (rolledBack) {
+          await releaseStorageReservation(supabase, reservation.reservationId);
+        } else {
+          await markStoragePendingCleanup(supabase, {
+            reservationId: reservation.reservationId,
+            storageProvider: "r2",
+            bucket: bucketName,
+            objectPath: uploaded.objectPath,
+            fileCategory,
+            mimeType: compressed.contentType,
+            actualSizeBytes: compressed.compressedBytes,
+          });
+        }
+        return NextResponse.json(
+          { error: "Không thể chốt hạch toán dung lượng cho tệp tải lên. Thao tác đã được hoàn tác an toàn." },
+          { status: 500 },
+        );
+      }
 
       return NextResponse.json({
         id: imageId,

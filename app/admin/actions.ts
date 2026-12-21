@@ -5,8 +5,9 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import {
-  deleteDirectoryFromR2Storage,
+  deleteDirectoryFromR2StorageDetailed,
   isR2StorageConfigured,
+  listR2FilesDetailed,
 } from "@/lib/r2-storage";
 import { isValidUuid } from "@/lib/format";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -251,7 +252,19 @@ export async function adminDeleteUserAccount(input: {
     return { status: "error", message: "Email xác nhận không khớp với email thực tế của tài khoản cần xóa." };
   }
 
-  // Bước 1: Xóa tài khoản khỏi auth.users TRƯỚC (ưu tiên Admin API nếu có key, dự phòng RPC SECURITY DEFINER)
+  // Bước 0 (Saga): Thu thập đầy đủ manifest tài sản R2 TRƯỚC khi xóa auth.users (chống mất dấu do CASCADE)
+  const r2Manifest = isR2StorageConfigured()
+    ? await listR2FilesDetailed(`users/${input.targetUserId}`, { maxDepth: 10 })
+    : { complete: true, items: [], pagesScanned: 0, hasMore: false };
+
+  if (isR2StorageConfigured() && !r2Manifest.complete) {
+    return {
+      status: "error",
+      message: `Không thể thu thập đầy đủ danh sách tệp của tài khoản trước khi xóa (${r2Manifest.error ?? "listing incomplete"}). Đã dừng thao tác để tránh sinh tệp mồ côi.`,
+    };
+  }
+
+  // Bước 1: Xóa tài khoản khỏi auth.users (ưu tiên Admin API nếu có key, dự phòng RPC SECURITY DEFINER)
   const adminClient = createAdminClient();
   if (adminClient) {
     const { error: adminDeleteError } = await adminClient.auth.admin.deleteUser(input.targetUserId);
@@ -278,10 +291,13 @@ export async function adminDeleteUserAccount(input: {
     }
   }
 
-  // Bước 2: Sau khi xóa DB thành công mới dọn thư mục `users/{targetUserId}/` trên Cloudflare R2
+  // Bước 2: Sau khi xóa DB thành công, dọn thư mục `users/{targetUserId}/` theo manifest (fail-closed)
   let r2Cleaned = true;
+  let failedObjectsCount = 0;
   if (isR2StorageConfigured()) {
-    r2Cleaned = await deleteDirectoryFromR2Storage(`users/${input.targetUserId}`).catch(() => false);
+    const cleanupResult = await deleteDirectoryFromR2StorageDetailed(`users/${input.targetUserId}`);
+    r2Cleaned = cleanupResult.complete;
+    failedObjectsCount = cleanupResult.failed.length;
   }
 
   await writeAuditLog(supabase, {
@@ -289,13 +305,19 @@ export async function adminDeleteUserAccount(input: {
     targetUserId: input.targetUserId,
     targetLabel: dbEmail,
     action: "delete_user",
-    details: { r2Cleaned },
+    details: {
+      r2Cleaned,
+      manifestCount: r2Manifest.items.length,
+      failedObjectsCount,
+    },
   });
 
   revalidatePath("/", "layout");
   return {
     status: "success",
-    message: `Đã xóa vĩnh viễn tài khoản ${dbEmail} cùng toàn bộ bài trình chiếu, bài hát và tệp tin liên quan.`,
+    message: r2Cleaned
+      ? `Đã xóa vĩnh viễn tài khoản ${dbEmail} cùng toàn bộ bài trình chiếu, bài hát và ${r2Manifest.items.length} tệp tin liên quan.`
+      : `Đã xóa tài khoản ${dbEmail}, nhưng còn ${failedObjectsCount} tệp lưu trữ cần đối soát/dọn lại thủ công.`,
   };
 }
 

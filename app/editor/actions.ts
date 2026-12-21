@@ -5,19 +5,17 @@ import { z } from "zod";
 
 import { getCurrentUser } from "@/lib/auth";
 import {
-  buildDatedImageFileName,
   deleteDirectoryFromR2Storage,
   deleteFromR2Storage,
-  downloadFromR2Storage,
   extractR2ObjectPathFromUrl,
   isR2StorageConfigured,
-  uploadToR2Storage,
 } from "@/lib/r2-storage";
+import { markStorageObjectsDeleted } from "@/lib/storage-quota";
 import { DATE_ISO_RE, formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio, Song } from "@/lib/pptmass-types";
-import { collectImageUrlsFromSections, findCoverImageUrl, replaceImageUrlsInSections } from "@/lib/section-media";
+import { collectImageUrlsFromSections, findCoverImageUrl } from "@/lib/section-media";
 import {
   DEFAULT_CUSTOM_THEME,
   countCountedSlides,
@@ -366,6 +364,7 @@ export async function saveMassSlide(input: {
       }
       if (deletedPaths.length > 0) {
         await deleteLibraryImageRecords(supabase, user.id, deletedPaths);
+        await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
       }
     }
   }
@@ -452,13 +451,16 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
       };
     }
 
-    // Đồng bộ xóa bản ghi trong `library_images` (Kho ảnh) để không còn thẻ ảnh rỗng sau khi tệp gốc đã bị xóa
+    // Đồng bộ xóa bản ghi trong `library_images` và đánh dấu `deleted` trong `storage_objects`
     await deleteLibraryImageRecords(
       supabase,
       user.id,
       deletedPaths,
       !hasSharedInMainDir && mainDirDeleted ? mainSlideDir : undefined,
     );
+    if (deletedPaths.length > 0) {
+      await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
+    }
   } else {
     // Ngay cả khi không cấu hình R2, dọn sạch bản ghi `library_images` mồ côi của slide nếu không còn dùng ở nơi khác
     const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
@@ -574,62 +576,12 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
   const sourceSections = Array.isArray(sourceRow.sections) ? sourceRow.sections : [];
   const newSlideId = crypto.randomUUID();
 
-  // Gom các URL ảnh thuộc sở hữu của slide gốc để nhân bản sang thư mục riêng của slide mới
-  const sourcePrefixes = [`users/${user.id}/slides/${sourceSlideId}/`];
-  const urlToSourcePath = new Map<string, string>();
-  for (const rawUrl of collectImageUrlsFromSections(sourceSections)) {
-    const trimmed = rawUrl.trim();
-    if (!trimmed || urlToSourcePath.has(trimmed)) continue;
-    const objectPath = extractR2ObjectPathFromUrl(trimmed);
-    if (objectPath && sourcePrefixes.some((prefix) => objectPath.startsWith(prefix))) {
-      urlToSourcePath.set(trimmed, objectPath);
-    }
-  }
-
-  const urlReplacements = new Map<string, string>();
-  const createdObjectPaths: string[] = [];
-  const newSlideDir = `users/${user.id}/slides/${newSlideId}`;
-  const cleanupClonedImages = async () => {
-    for (const path of createdObjectPaths) {
-      await deleteFromR2Storage(path).catch(() => false);
-    }
-    if (createdObjectPaths.length > 0) {
-      await deleteDirectoryFromR2Storage(newSlideDir).catch(() => false);
-    }
-  };
-
-  if (isR2StorageConfigured() && urlToSourcePath.size > 0) {
-    try {
-      for (const [oldUrl, oldObjectPath] of urlToSourcePath.entries()) {
-        const downloaded = await downloadFromR2Storage(oldObjectPath);
-        if (!downloaded) {
-          throw new Error("Không thể sao chép hình ảnh đính kèm của bài trình chiếu.");
-        }
-        const rawFileName = oldObjectPath.split("/").pop() || "image.jpg";
-        const extMatch = /\.([a-zA-Z0-9]+)$/.exec(rawFileName);
-        const ext = extMatch ? extMatch[1].toLowerCase() : "jpg";
-        const newFileName = buildDatedImageFileName(ext);
-        const newObjectPath = `${newSlideDir}/${newFileName}`;
-
-        const uploaded = await uploadToR2Storage({
-          buffer: downloaded.buffer,
-          objectPath: newObjectPath,
-          contentType: downloaded.contentType,
-        });
-        urlReplacements.set(oldUrl, uploaded.publicUrl);
-        createdObjectPaths.push(uploaded.objectPath);
-      }
-    } catch (error) {
-      await cleanupClonedImages();
-      console.error("[slides] Failed to clone R2 images during slide duplication:", error);
-      return { status: "error", message: "Không thể sao chép hình ảnh cho bản sao. Vui lòng thử lại." };
-    }
-  }
-
+  // Dùng chung tham chiếu ảnh khi nhân đôi bài trình chiếu (KHÔNG tải xuống/upload nhân bản lên R2).
+  // An toàn khi xóa vì `saveMassSlide` và `deleteMassSlide` luôn kiểm tra `collectPathsReferencedElsewhere`.
   const duplicateAspectRatio: SlideAspectRatio = sourceRow.aspect_ratio === "4:3" ? "4:3" : "16:9";
   const duplicateSlidePadding = normalizeSlidePadding(sourceRow.slide_padding ?? sourceRow.custom_theme?.slidePadding);
   const clonedSections = unifyLegacySections(
-    replaceImageUrlsInSections(sourceSections, urlReplacements, { trim: true }),
+    sourceSections,
     undefined,
     duplicateAspectRatio,
   ).map((section) => normalizeSectionForStorage(section));
@@ -669,7 +621,6 @@ export async function duplicateMassSlide(sourceSlideId: string): Promise<SlideAc
   }
 
   if (insertError) {
-    await cleanupClonedImages();
     if (isSchemaMismatchError(insertError)) {
       return {
         status: "error",

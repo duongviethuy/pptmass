@@ -1,4 +1,5 @@
 import { deleteFromR2Storage } from "@/lib/r2-storage";
+import { getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { createClient } from "@/lib/supabase/server";
 
 export type StorageProviderName = "r2" | "supabase";
@@ -322,6 +323,35 @@ export async function deleteStoredObjectByProvider(
     return !error;
   }
   return deleteFromR2Storage(input.objectPath).catch(() => false);
+}
+
+/** Đọc thông tin provider/bucket chính xác của một object từ sổ cái `storage_objects`. */
+export async function lookupStorageObjectIdentity(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ownerId: string,
+  objectPath: string,
+): Promise<{ provider: StorageProviderName; bucket: string; lifecycleStatus: string; actualSizeBytes: number } | null> {
+  const { data, error } = await supabase
+    .from("storage_objects")
+    .select("storage_provider, bucket, lifecycle_status, actual_size_bytes")
+    .eq("owner_id", ownerId)
+    .eq("object_path", objectPath)
+    .neq("lifecycle_status", "deleted")
+    .order("updated_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const provider: StorageProviderName = data.storage_provider === "supabase" ? "supabase" : "r2";
+  return {
+    provider,
+    bucket:
+      typeof data.bucket === "string" && data.bucket.trim()
+        ? data.bucket.trim()
+        : getDefaultBucketForProvider(provider),
+    lifecycleStatus: String(data.lifecycle_status ?? "active"),
+    actualSizeBytes: Number(data.actual_size_bytes ?? 0),
+  };
 }
 
 /**

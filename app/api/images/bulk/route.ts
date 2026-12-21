@@ -6,6 +6,7 @@ import { isValidUuid } from "@/lib/format";
 import { normalizeImageVisibility, type ImageVisibility } from "@/lib/library-images";
 import { deleteFromR2Storage } from "@/lib/r2-storage";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { markStorageObjectsDeleted } from "@/lib/storage-quota";
 import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -172,28 +173,30 @@ export async function POST(request: NextRequest) {
 
     // Xóa song song theo nhóm nhỏ (tối đa 8 ảnh/lượt) thay vì tuần tự từng ảnh để tăng tốc độ rõ rệt
     const BATCH_SIZE = 8;
-    const storageDeletedIds: string[] = [];
+    const storageDeletedItems: Array<{ id: string; objectPath: string; provider: "r2" | "supabase" }> = [];
     for (let i = 0; i < ownedRows.length; i += BATCH_SIZE) {
       const batch = ownedRows.slice(i, i + BATCH_SIZE);
       const results = await Promise.all(
         batch.map(async (item) => {
+          const provider: "r2" | "supabase" = item.storage_provider === "supabase" ? "supabase" : "r2";
           let ok = false;
-          if (item.storage_provider === "supabase") {
+          if (provider === "supabase") {
             const rm = await supabase.storage.from(STORAGE_BUCKET).remove([item.object_path]);
             ok = !rm.error;
           } else {
             ok = await deleteFromR2Storage(item.object_path).catch(() => false);
           }
-          return { id: item.id, ok };
+          return { id: item.id, objectPath: item.object_path, provider, ok };
         }),
       );
       for (const r of results) {
-        if (r.ok) storageDeletedIds.push(r.id);
+        if (r.ok) storageDeletedItems.push({ id: r.id, objectPath: r.objectPath, provider: r.provider });
         else failedIds.push(r.id);
       }
     }
 
-    if (storageDeletedIds.length > 0) {
+    if (storageDeletedItems.length > 0) {
+      const storageDeletedIds = storageDeletedItems.map((item) => item.id);
       const { error: delErr } = await supabase
         .from("library_images")
         .delete()
@@ -201,6 +204,10 @@ export async function POST(request: NextRequest) {
         .in("id", storageDeletedIds);
       if (!delErr) {
         deletedIds.push(...storageDeletedIds);
+        const r2Paths = storageDeletedItems.filter((i) => i.provider === "r2").map((i) => i.objectPath);
+        const supaPaths = storageDeletedItems.filter((i) => i.provider === "supabase").map((i) => i.objectPath);
+        if (r2Paths.length > 0) await markStorageObjectsDeleted(supabase, r2Paths, "r2");
+        if (supaPaths.length > 0) await markStorageObjectsDeleted(supabase, supaPaths, "supabase");
       } else {
         failedIds.push(...storageDeletedIds);
       }

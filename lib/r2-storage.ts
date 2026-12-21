@@ -24,6 +24,27 @@ export type R2StorageFileItem = {
   contentType: string;
 };
 
+export type R2ListDetailedResult = {
+  complete: boolean;
+  items: R2StorageFileItem[];
+  pagesScanned: number;
+  hasMore: boolean;
+  error?: string;
+};
+
+export type R2DeleteDirectoryResult = {
+  complete: boolean;
+  deleted: string[];
+  failed: Array<{ objectPath: string; error: string }>;
+  error?: string;
+};
+
+const R2_DEFAULT_TIMEOUT_MS = 20_000;
+const R2_UPLOAD_TIMEOUT_MS = 45_000;
+const R2_DOWNLOAD_TIMEOUT_MS = 45_000;
+const R2_DEFAULT_MAX_DOWNLOAD_BYTES = 30 * 1024 * 1024;
+const R2_MAX_PAGINATION_PAGES = 500;
+
 /**
  * Đọc cấu hình Cloudflare R2 từ biến môi trường server-side.
  * Chỉ bắt buộc 4 biến cốt lõi:
@@ -307,6 +328,7 @@ export async function uploadToR2Storage(options: {
     method: "PUT",
     headers,
     body: new Uint8Array(bytes),
+    signal: AbortSignal.timeout(R2_UPLOAD_TIMEOUT_MS),
   });
 
   if (!response.ok) {
@@ -322,9 +344,13 @@ export async function uploadToR2Storage(options: {
   };
 }
 
-/** Tải nội dung nhị phân của một tệp trực tiếp từ Cloudflare R2. */
+/**
+ * Tải nội dung nhị phân của một tệp trực tiếp từ Cloudflare R2 có timeout và giới hạn dung lượng (stream).
+ * Trả về `null` nếu không tồn tại, lỗi hoặc vượt ngưỡng `maxBytes`.
+ */
 export async function downloadFromR2Storage(
   objectPath: string,
+  options?: { maxBytes?: number },
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   const config = getR2StorageConfig();
   if (!config) return null;
@@ -332,21 +358,60 @@ export async function downloadFromR2Storage(
   const segments = sanitizeSegments(objectPath);
   if (segments.length === 0) return null;
 
+  const maxBytes = Math.max(1024, Math.round(options?.maxBytes ?? R2_DEFAULT_MAX_DOWNLOAD_BYTES));
+
   const { url, headers } = buildR2SignedRequest({
     config,
     method: "GET",
     objectPath: segments.join("/"),
   });
 
-  const response = await fetch(url, { method: "GET", headers, cache: "no-store" });
+  const response = await fetch(url, {
+    method: "GET",
+    headers,
+    cache: "no-store",
+    signal: AbortSignal.timeout(R2_DOWNLOAD_TIMEOUT_MS),
+  });
   if (!response.ok) return null;
 
+  const contentLengthHeader = response.headers.get("content-length");
+  if (contentLengthHeader) {
+    const declared = Number.parseInt(contentLengthHeader, 10);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+  }
+
   const contentType = response.headers.get("content-type") || "application/octet-stream";
-  const buffer = Buffer.from(await response.arrayBuffer());
-  return { buffer, contentType };
+  if (!response.body) {
+    const buf = Buffer.from(await response.arrayBuffer());
+    return buf.byteLength <= maxBytes ? { buffer: buf, contentType } : null;
+  }
+
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(Buffer.from(value));
+    }
+  } catch {
+    return null;
+  }
+
+  return { buffer: Buffer.concat(chunks, total), contentType };
 }
 
-/** Xóa một tệp khỏi Cloudflare R2. */
+/** Xóa một tệp khỏi Cloudflare R2 (có timeout). */
 export async function deleteFromR2Storage(objectPath: string): Promise<boolean> {
   const config = getR2StorageConfig();
   if (!config) return false;
@@ -360,26 +425,55 @@ export async function deleteFromR2Storage(objectPath: string): Promise<boolean> 
     objectPath: segments.join("/"),
   });
 
-  const response = await fetch(url, { method: "DELETE", headers });
+  const response = await fetch(url, {
+    method: "DELETE",
+    headers,
+    signal: AbortSignal.timeout(R2_DEFAULT_TIMEOUT_MS),
+  });
   return response.ok || response.status === 404;
 }
 
 /**
- * Liệt kê toàn bộ tệp dưới một tiền tố thư mục trên Cloudflare R2 bằng S3 ListObjectsV2 (tự động phân trang).
- * Giới hạn độ sâu tương đối so với `rootDirPath` theo `maxDepth` để đồng nhất hành vi với kho tệp cũ.
+ * Liệt kê đầy đủ tệp dưới một tiền tố thư mục trên Cloudflare R2 (S3 ListObjectsV2).
+ * Theo dõi continuation token, phát hiện vòng lặp và BÁO RÕ `complete: false` nếu lỗi hoặc chưa quét hết
+ * (KHÔNG âm thầm trả về `[]` khiến caller tưởng kho rỗng).
  */
-export async function listR2FilesRecursive(rootDirPath: string, maxDepth = 4): Promise<R2StorageFileItem[]> {
+export async function listR2FilesDetailed(
+  rootDirPath: string,
+  options?: { maxDepth?: number; maxPages?: number },
+): Promise<R2ListDetailedResult> {
   const config = getR2StorageConfig();
-  if (!config) return [];
+  if (!config) {
+    return {
+      complete: false,
+      items: [],
+      pagesScanned: 0,
+      hasMore: false,
+      error: "Chưa cấu hình Cloudflare R2.",
+    };
+  }
 
   const rootSegments = sanitizeSegments(rootDirPath);
-  if (rootSegments.length === 0) return [];
+  if (rootSegments.length === 0) {
+    return {
+      complete: false,
+      items: [],
+      pagesScanned: 0,
+      hasMore: false,
+      error: "Tiền tố thư mục R2 không hợp lệ.",
+    };
+  }
+  const maxDepth = options?.maxDepth ?? 4;
+  const maxPages = Math.max(1, options?.maxPages ?? R2_MAX_PAGINATION_PAGES);
   const prefix = `${rootSegments.join("/")}/`;
 
-  const results: R2StorageFileItem[] = [];
+  const items: R2StorageFileItem[] = [];
+  const seenTokens = new Set<string>();
   let continuationToken: string | undefined;
+  let pagesScanned = 0;
 
-  for (let page = 0; page < 50; page += 1) {
+  for (let page = 0; page < maxPages; page += 1) {
+    pagesScanned += 1;
     const query: Record<string, string> = {
       "list-type": "2",
       prefix,
@@ -395,8 +489,33 @@ export async function listR2FilesRecursive(rootDirPath: string, maxDepth = 4): P
       query,
     });
 
-    const response = await fetch(url, { method: "GET", headers, cache: "no-store" });
-    if (!response.ok) break;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        method: "GET",
+        headers,
+        cache: "no-store",
+        signal: AbortSignal.timeout(R2_DEFAULT_TIMEOUT_MS),
+      });
+    } catch (err) {
+      return {
+        complete: false,
+        items,
+        pagesScanned,
+        hasMore: true,
+        error: err instanceof Error ? err.message : "Lỗi kết nối Cloudflare R2 khi liệt kê tệp.",
+      };
+    }
+
+    if (!response.ok) {
+      return {
+        complete: false,
+        items,
+        pagesScanned,
+        hasMore: true,
+        error: `Cloudflare R2 list trả về HTTP ${response.status}.`,
+      };
+    }
 
     const xml = await response.text();
     const contentBlocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? [];
@@ -413,7 +532,7 @@ export async function listR2FilesRecursive(rootDirPath: string, maxDepth = 4): P
       const fileName = keySegments[keySegments.length - 1] ?? key;
       const encodedChild = keySegments.map(encodeRfc3986).join("/");
 
-      results.push({
+      items.push({
         objectPath: keySegments.join("/"),
         publicUrl: `${config.publicBaseUrl}/${encodedChild}`,
         fileName,
@@ -425,29 +544,109 @@ export async function listR2FilesRecursive(rootDirPath: string, maxDepth = 4): P
 
     const isTruncated = extractXmlTag(xml, "IsTruncated") === "true";
     const nextToken = extractXmlTag(xml, "NextContinuationToken");
-    if (!isTruncated || !nextToken) break;
+    if (!isTruncated || !nextToken) {
+      return {
+        complete: true,
+        items,
+        pagesScanned,
+        hasMore: false,
+      };
+    }
+    if (seenTokens.has(nextToken)) {
+      return {
+        complete: false,
+        items,
+        pagesScanned,
+        hasMore: true,
+        error: "Phát hiện vòng lặp continuation token từ Cloudflare R2.",
+      };
+    }
+    seenTokens.add(nextToken);
     continuationToken = nextToken;
   }
 
-  return results;
+  return {
+    complete: false,
+    items,
+    pagesScanned,
+    hasMore: true,
+    error: `Đã đạt giới hạn ${maxPages} trang khi liệt kê R2 (kết quả chưa đầy đủ).`,
+  };
+}
+
+/**
+ * Wrapper tương thích cũ — chỉ dùng cho hiển thị UI không phá hủy.
+ * Mọi tác vụ xóa hoặc đối soát bắt buộc dùng `listR2FilesDetailed()`.
+ */
+export async function listR2FilesRecursive(rootDirPath: string, maxDepth = 4): Promise<R2StorageFileItem[]> {
+  const result = await listR2FilesDetailed(rootDirPath, { maxDepth });
+  return result.items;
+}
+
+/**
+ * Xóa toàn bộ tệp bên dưới một tiền tố thư mục trên Cloudflare R2 theo nguyên tắc FAIL-CLOSED:
+ * KHÔNG xóa bất kỳ object nào nếu danh sách inventory chưa thu thập đầy đủ (`!listed.complete`).
+ */
+export async function deleteDirectoryFromR2StorageDetailed(dirPath: string): Promise<R2DeleteDirectoryResult> {
+  const config = getR2StorageConfig();
+  if (!config) {
+    return { complete: false, deleted: [], failed: [], error: "Chưa cấu hình Cloudflare R2." };
+  }
+
+  const segments = sanitizeSegments(dirPath);
+  if (segments.length < 2) {
+    return { complete: false, deleted: [], failed: [], error: "Đường dẫn thư mục quá ngắn (tối thiểu 2 cấp)." };
+  }
+
+  const listed = await listR2FilesDetailed(segments.join("/"), { maxDepth: 10 });
+  if (!listed.complete) {
+    return {
+      complete: false,
+      deleted: [],
+      failed: [],
+      error: listed.error ?? "Không thể thu thập đầy đủ danh sách tệp trước khi xóa.",
+    };
+  }
+
+  if (listed.items.length === 0) {
+    return { complete: true, deleted: [], failed: [] };
+  }
+
+  const deleted: string[] = [];
+  const failed: Array<{ objectPath: string; error: string }> = [];
+  const BATCH_SIZE = 10;
+  for (let i = 0; i < listed.items.length; i += BATCH_SIZE) {
+    const batch = listed.items.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(
+      batch.map(async (item) => {
+        try {
+          const ok = await deleteFromR2Storage(item.objectPath);
+          return { objectPath: item.objectPath, ok };
+        } catch (err) {
+          return { objectPath: item.objectPath, ok: false, error: err instanceof Error ? err.message : "DELETE_FAILED" };
+        }
+      }),
+    );
+    for (const r of results) {
+      if (r.ok) deleted.push(r.objectPath);
+      else failed.push({ objectPath: r.objectPath, error: r.error ?? "DELETE_FAILED" });
+    }
+  }
+
+  return {
+    complete: failed.length === 0,
+    deleted,
+    failed,
+  };
 }
 
 /**
  * Xóa toàn bộ tệp bên dưới một tiền tố thư mục trên Cloudflare R2.
- * Ràng buộc an toàn: chỉ chấp nhận đường dẫn có tối thiểu 2 cấp thư mục (VD: `mass-images/{userId}/{slideId}`).
+ * Ràng buộc an toàn: chỉ chấp nhận đường dẫn có tối thiểu 2 cấp thư mục và fail-closed nếu list chưa đầy đủ.
  */
 export async function deleteDirectoryFromR2Storage(dirPath: string): Promise<boolean> {
-  const config = getR2StorageConfig();
-  if (!config) return false;
-
-  const segments = sanitizeSegments(dirPath);
-  if (segments.length < 2) return false;
-
-  const files = await listR2FilesRecursive(segments.join("/"), 10);
-  if (files.length === 0) return true;
-
-  const results = await Promise.all(files.map((item) => deleteFromR2Storage(item.objectPath)));
-  return results.every(Boolean);
+  const result = await deleteDirectoryFromR2StorageDetailed(dirPath);
+  return result.complete;
 }
 
 /**
@@ -513,7 +712,12 @@ export async function r2FileExists(objectPath: string): Promise<boolean> {
     objectPath: segments.join("/"),
   });
 
-  const response = await fetch(url, { method: "HEAD", headers, cache: "no-store" }).catch(() => null);
+  const response = await fetch(url, {
+    method: "HEAD",
+    headers,
+    cache: "no-store",
+    signal: AbortSignal.timeout(R2_DEFAULT_TIMEOUT_MS),
+  }).catch(() => null);
   return Boolean(response && response.ok);
 }
 

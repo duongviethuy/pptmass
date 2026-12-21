@@ -14,6 +14,7 @@ import {
   deleteFromR2Storage,
   downloadFromR2Storage,
 } from "@/lib/r2-storage";
+import { markStorageObjectsDeleted } from "@/lib/storage-quota";
 import { buildAttachmentHeaders, isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -431,6 +432,8 @@ export async function DELETE(
       console.error("[api/images/[id]] Deleted storage object but failed DB row delete:", deleteDbError.code, deleteDbError.message);
       return NextResponse.json({ error: "Đã xóa tệp nhưng chưa cập nhật được danh sách." }, { status: 500 });
     }
+
+    await markStorageObjectsDeleted(supabase, [row.object_path], provider);
 
     return NextResponse.json({ deleted: true, id, objectPath: row.object_path });
   } catch (error) {

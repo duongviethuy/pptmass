@@ -8,17 +8,15 @@ import { getCurrentUser } from "@/lib/auth";
 import {
   deleteDirectoryFromR2Storage,
   deleteFromR2Storage,
-  downloadFromR2Storage,
   extractR2ObjectPathFromUrl,
-  uploadToR2Storage,
 } from "@/lib/r2-storage";
+import { markStorageObjectsDeleted } from "@/lib/storage-quota";
 import { formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { MassSection, SavedSection } from "@/lib/pptmass-types";
 import { mapSavedSectionRow, type SavedSectionRow } from "@/lib/saved-sections";
-import { collectImageUrlsFromSections, replaceImageUrlsInSections } from "@/lib/section-media";
-import { extractOwnedR2PathsFromSections } from "@/lib/slides";
+import { collectImageUrlsFromSections } from "@/lib/section-media";
 import { cloneSectionWithNewId, unifyLegacySections } from "@/lib/slide-utils";
 import { isMissingTableError, isSchemaMismatchError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
@@ -130,49 +128,13 @@ export async function duplicateSavedSection(input: { id: string; title: string }
   }
 
   const newId = randomUUID();
-  const sourcePrefixes = [`users/${user.id}/sections/${source.id}/`];
-  const ownedPaths = extractOwnedR2PathsFromSections([source.section_data], sourcePrefixes);
-  const uploadedPaths: string[] = [];
-  let rowSaved = false;
-
   try {
-    let duplicatedSection = cloneSectionWithNewId(
+    // Dùng chung tham chiếu ảnh khi nhân đôi section (KHÔNG download/re-upload nhân bản file lên R2)
+    const duplicatedSection = cloneSectionWithNewId(
       unifyLegacySections([source.section_data])[0],
       newId,
       { overrideSavedSectionId: newId },
     );
-    if (ownedPaths.size > 0) {
-      const urlMap = new Map<string, string>();
-      const sourceUrls = collectImageUrlsFromSections([source.section_data]);
-
-      for (const sourcePath of ownedPaths) {
-        const sourcePrefix = sourcePrefixes.find((prefix) => sourcePath.startsWith(prefix));
-        const sourceUrl = sourceUrls.find((url) => extractR2ObjectPathFromUrl(url) === sourcePath);
-        const relativePath = sourcePrefix ? sourcePath.slice(sourcePrefix.length) : "";
-        if (!sourcePrefix || !relativePath || !sourceUrl) {
-          throw new Error("Không thể xác định đường dẫn ảnh của slide cần nhân bản.");
-        }
-        if (!relativePath.split("/").every((segment) => /^[\p{L}\p{N}._-]+$/u.test(segment) && segment !== "." && segment !== "..")) {
-          throw new Error("Đường dẫn ảnh của slide cần nhân bản không hợp lệ.");
-        }
-
-        const downloaded = await downloadFromR2Storage(sourcePath);
-        if (!downloaded) throw new Error("Không thể tải ảnh của slide để nhân bản.");
-
-        const destinationPrefix = `users/${user.id}/sections/${newId}/`;
-        const uploaded = await uploadToR2Storage({
-          buffer: downloaded.buffer,
-          objectPath: `${destinationPrefix}${relativePath}`,
-          contentType: downloaded.contentType,
-        });
-        uploadedPaths.push(uploaded.objectPath);
-        for (const matchingUrl of sourceUrls.filter((url) => extractR2ObjectPathFromUrl(url) === sourcePath)) {
-          urlMap.set(matchingUrl, uploaded.publicUrl);
-        }
-      }
-
-      duplicatedSection = replaceImageUrlsInSections([duplicatedSection], urlMap)[0] ?? duplicatedSection;
-    }
 
     const cleanSection = normalizeSectionForStorage(duplicatedSection);
     const { data, error } = await supabase
@@ -189,23 +151,17 @@ export async function duplicateSavedSection(input: { id: string; title: string }
 
     if (error) {
       if (isSchemaMismatchError(error)) {
-        await Promise.all(uploadedPaths.map((path) => deleteFromR2Storage(path).catch(() => false)));
         return { status: "table_missing", message: "Danh sách slide đã lưu hiện chưa sẵn sàng." };
       }
       console.error("[saved-sections] Failed to save duplicated slide:", error.code, error.message);
-      await Promise.all(uploadedPaths.map((path) => deleteFromR2Storage(path).catch(() => false)));
       return { status: "error", message: "Không thể nhân bản slide. Vui lòng thử lại." };
     }
 
-    rowSaved = true;
     const savedSection = mapSavedSectionRow(data as SavedSectionRow, new Map([[user.id, user.name]]));
     revalidatePath("/", "layout");
     return { status: "success", savedSection, updatedAtLabel: formatDateTimeVi(savedSection.updatedAt) };
   } catch (error) {
-    if (!rowSaved) {
-      await Promise.all(uploadedPaths.map((path) => deleteFromR2Storage(path).catch(() => false)));
-    }
-    console.error("[saved-sections] Failed to duplicate slide assets:", error);
+    console.error("[saved-sections] Failed to duplicate slide:", error);
     return {
       status: "error",
       message: error instanceof Error && error.message.startsWith("Không thể")
@@ -287,6 +243,7 @@ export async function updateSavedSection(input: {
         .delete()
         .eq("owner_id", user.id)
         .in("object_path", deletedPaths);
+      await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
     }
   }
 
@@ -342,6 +299,7 @@ export async function deleteSavedSection(id: string): Promise<SavedSectionAction
         .delete()
         .eq("owner_id", user.id)
         .in("object_path", deletedPaths);
+      await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
     }
     if (dirDeleted) {
       await supabase
