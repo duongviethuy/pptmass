@@ -9,9 +9,11 @@ import { isObjectPathOwnedByUser } from "@/lib/account";
 import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
 import {
   deleteStoredObjectByProvider,
-  markStorageObjectsDeleted,
-  type StorageProviderName,
+  lookupStorageObjectIdentities,
+  markStorageObjectsDeletedInternal,
+  type StorageObjectIdentity,
 } from "@/lib/storage-quota";
+import { getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { DATE_ISO_RE } from "@/lib/format";
 import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
@@ -206,7 +208,10 @@ export async function updateAccountProfile(input: {
     ) {
       const deletedOld = await deleteFromR2Storage(oldObjectPath).catch(() => false);
       if (deletedOld) {
-        await markStorageObjectsDeleted(supabase, [oldObjectPath], "r2");
+        await markStorageObjectsDeletedInternal({
+          ownerId: user.id,
+          identities: [{ provider: "r2", bucket: getDefaultBucketForProvider("r2"), objectPath: oldObjectPath }],
+        });
       }
     }
   }
@@ -462,31 +467,34 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     return { status: "error", message: "Bạn không có quyền xóa tệp này." };
   }
 
-  // Tra cứu đồng thời `library_images` và sổ cái `storage_objects` để xóa đúng provider (R2 hoặc Supabase)
-  const [{ data: libRow }, { data: ledgerRow }] = await Promise.all([
+  // Tra cứu tất cả identity khớp `(owner_id, object_path)` để fail-closed nếu lỗi hoặc mơ hồ provider/bucket
+  const [{ data: libRow, error: libErr }, ledgerLookup] = await Promise.all([
     supabase
       .from("library_images")
       .select("id, storage_provider")
       .eq("owner_id", user.id)
       .eq("object_path", trimmedPath)
       .maybeSingle(),
-    supabase
-      .from("storage_objects")
-      .select("storage_provider, bucket")
-      .eq("owner_id", user.id)
-      .eq("object_path", trimmedPath)
-      .maybeSingle(),
+    lookupStorageObjectIdentities(supabase, user.id, trimmedPath),
   ]);
+
+  if (libErr || !ledgerLookup.ok) {
+    return { status: "error", message: "Không thể xác minh vị trí lưu trữ của tệp lúc này. Đã dừng xóa để bảo vệ dữ liệu." };
+  }
+  if (ledgerLookup.matches.length > 1) {
+    return { status: "error", message: "Tệp đang trùng đường dẫn ở nhiều kho lưu trữ khác nhau. Vui lòng đối soát trước khi xóa." };
+  }
+
   const libraryImageId = (libRow as { id?: string } | null)?.id ?? null;
-  const provider: StorageProviderName =
-    ledgerRow?.storage_provider === "supabase" ||
-    (libRow as { storage_provider?: string } | null)?.storage_provider === "supabase"
-      ? "supabase"
-      : "r2";
+  const matched = ledgerLookup.matches[0];
+  const provider =
+    matched?.provider ??
+    ((libRow as { storage_provider?: string } | null)?.storage_provider === "supabase" ? "supabase" : "r2");
+  const bucket = matched?.bucket ?? getDefaultBucketForProvider(provider);
 
   const deleted = await deleteStoredObjectByProvider(supabase, {
     provider,
-    bucket: ledgerRow?.bucket ?? undefined,
+    bucket,
     objectPath: trimmedPath,
   });
   if (!deleted) {
@@ -497,7 +505,10 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
   if (libraryImageId) {
     await supabase.from("library_images").delete().eq("id", libraryImageId).eq("owner_id", user.id);
   }
-  await markStorageObjectsDeleted(supabase, [trimmedPath], provider);
+  await markStorageObjectsDeletedInternal({
+    ownerId: user.id,
+    identities: [{ provider, bucket, objectPath: trimmedPath }],
+  });
 
   let unlinkedCount = 0;
 
@@ -639,38 +650,62 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
   }
 
   const deletedPaths: string[] = [];
+  const deletedIdentities: StorageObjectIdentity[] = [];
   let skippedCount = 0;
 
-  const { data: ledgerRows } = await supabase
+  const { data: ledgerRows, error: ledgerErr } = await supabase
     .from("storage_objects")
     .select("object_path, storage_provider, bucket")
     .eq("owner_id", user.id)
+    .neq("lifecycle_status", "deleted")
     .in("object_path", candidatePaths);
-  const ledgerMap = new Map(
-    ((ledgerRows ?? []) as Array<{ object_path: string; storage_provider: string; bucket: string }>).map((r) => [
-      r.object_path,
-      r,
-    ]),
-  );
+
+  // Fail-closed: nếu truy vấn sổ cái lỗi, dừng toàn bộ dọn dẹp!
+  if (ledgerErr) {
+    return {
+      status: "error",
+      message: "Không thể đọc sổ cái lưu trữ nên hệ thống đã dừng dọn dẹp để bảo vệ dữ liệu.",
+    };
+  }
+
+  const ledgerByPath = new Map<string, Array<{ storage_provider: string; bucket: string }>>();
+  for (const r of (ledgerRows ?? []) as Array<{ object_path: string; storage_provider: string; bucket: string }>) {
+    const list = ledgerByPath.get(r.object_path) ?? [];
+    list.push(r);
+    ledgerByPath.set(r.object_path, list);
+  }
 
   for (const path of candidatePaths) {
     if (activePaths.has(path)) {
       skippedCount += 1;
       continue;
     }
-    const ledger = ledgerMap.get(path);
-    const provider: StorageProviderName = ledger?.storage_provider === "supabase" ? "supabase" : "r2";
+    const matches = ledgerByPath.get(path) ?? [];
+    // Bỏ qua an toàn nếu mơ hồ (trùng path ở nhiều provider/bucket)
+    if (matches.length > 1) {
+      skippedCount += 1;
+      continue;
+    }
+    const provider = matches[0]?.storage_provider === "supabase" ? "supabase" : "r2";
+    const bucket = matches[0]?.bucket?.trim() || getDefaultBucketForProvider(provider);
     const ok = await deleteStoredObjectByProvider(supabase, {
       provider,
-      bucket: ledger?.bucket ?? undefined,
+      bucket,
       objectPath: path,
     });
-    if (ok) deletedPaths.push(path);
-    else skippedCount += 1;
+    if (ok) {
+      deletedPaths.push(path);
+      deletedIdentities.push({ provider, bucket, objectPath: path });
+    } else {
+      skippedCount += 1;
+    }
   }
 
-  if (deletedPaths.length > 0) {
-    await markStorageObjectsDeleted(supabase, deletedPaths);
+  if (deletedIdentities.length > 0) {
+    await markStorageObjectsDeletedInternal({
+      ownerId: user.id,
+      identities: deletedIdentities,
+    });
   }
 
   revalidatePath("/", "layout");

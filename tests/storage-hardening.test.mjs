@@ -123,3 +123,67 @@ test("listR2FilesDetailed và deleteDirectoryFromR2StorageDetailed fail-closed k
     if (prev !== undefined) process.env.R2_ACCOUNT_ID = prev;
   }
 });
+
+test("listR2FilesDetailed báo complete=false khi IsTruncated=true nhưng thiếu token, XML lỗi, hoặc lặp token", async () => {
+  const savedEnv = {
+    R2_ACCOUNT_ID: process.env.R2_ACCOUNT_ID,
+    R2_ACCESS_KEY_ID: process.env.R2_ACCESS_KEY_ID,
+    R2_SECRET_ACCESS_KEY: process.env.R2_SECRET_ACCESS_KEY,
+    R2_BUCKET_NAME: process.env.R2_BUCKET_NAME,
+  };
+  const savedFetch = globalThis.fetch;
+
+  process.env.R2_ACCOUNT_ID = "acc123";
+  process.env.R2_ACCESS_KEY_ID = "key123";
+  process.env.R2_SECRET_ACCESS_KEY = "sec123";
+  process.env.R2_BUCKET_NAME = "bucket123";
+
+  try {
+    // Case 1: IsTruncated=true không có NextContinuationToken
+    globalThis.fetch = async () =>
+      new Response(
+        `<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>users/u1/a.jpg</Key><Size>10</Size></Contents></ListBucketResult>`,
+        { status: 200 },
+      );
+    const missingToken = await listR2FilesDetailed("users/u1");
+    assert.equal(missingToken.complete, false);
+    assert.match(missingToken.error ?? "", /NextContinuationToken/);
+
+    // Case 2: XML không hợp lệ
+    globalThis.fetch = async () => new Response("<html>error</html>", { status: 200 });
+    const badXml = await listR2FilesDetailed("users/u1");
+    assert.equal(badXml.complete, false);
+    assert.match(badXml.error ?? "", /ListBucketResult/);
+
+    // Case 3: Vòng lặp continuation token
+    globalThis.fetch = async () =>
+      new Response(
+        `<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>loop-tok</NextContinuationToken></ListBucketResult>`,
+        { status: 200 },
+      );
+    const loopRes = await listR2FilesDetailed("users/u1");
+    assert.equal(loopRes.complete, false);
+    assert.match(loopRes.error ?? "", /vòng lặp/);
+
+    // Case 4: HTTP 403
+    globalThis.fetch = async () => new Response("Forbidden", { status: 403 });
+    const httpErr = await listR2FilesDetailed("users/u1");
+    assert.equal(httpErr.complete, false);
+    assert.match(httpErr.error ?? "", /HTTP 403/);
+  } finally {
+    globalThis.fetch = savedFetch;
+    for (const [k, v] of Object.entries(savedEnv)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("assertValidObjectPath từ chối double-encoded traversal và encoded backslash", () => {
+  assert.equal(assertValidObjectPath("users/u1/%5c/a.jpg").valid, false);
+  assert.equal(assertValidObjectPath("users/u1/..%2fsecret.jpg").valid, false);
+  assert.equal(assertValidObjectPath("users/u1/./a.jpg").valid, false);
+  assert.equal(assertValidObjectPath("users/u1/a//b.jpg").valid, false);
+  assert.equal(assertValidObjectPath("users/u1/%ZZ.jpg").valid, false);
+  assert.equal(assertValidObjectPath("users/u1/bản-nhạc mùa chay.pdf").valid, true);
+});

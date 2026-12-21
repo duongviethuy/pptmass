@@ -14,7 +14,8 @@ import {
   deleteFromR2Storage,
   downloadFromR2Storage,
 } from "@/lib/r2-storage";
-import { markStorageObjectsDeleted } from "@/lib/storage-quota";
+import { lookupStorageObjectIdentity, markStorageObjectsDeletedInternal } from "@/lib/storage-quota";
+import { getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { buildAttachmentHeaders, isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
@@ -415,9 +416,12 @@ export async function DELETE(
     }
 
     const provider = row.storage_provider === "supabase" ? "supabase" : "r2";
+    const ledgerIdentity = await lookupStorageObjectIdentity(supabase, user.id, row.object_path);
+    const bucket = ledgerIdentity?.bucket ?? getDefaultBucketForProvider(provider);
+
     let storageDeleted = false;
     if (provider === "supabase") {
-      const rm = await supabase.storage.from(STORAGE_BUCKET).remove([row.object_path]);
+      const rm = await supabase.storage.from(bucket).remove([row.object_path]);
       storageDeleted = !rm.error;
     } else {
       storageDeleted = await deleteFromR2Storage(row.object_path);
@@ -433,9 +437,17 @@ export async function DELETE(
       return NextResponse.json({ error: "Đã xóa tệp nhưng chưa cập nhật được danh sách." }, { status: 500 });
     }
 
-    await markStorageObjectsDeleted(supabase, [row.object_path], provider);
+    const ledgerRes = await markStorageObjectsDeletedInternal({
+      ownerId: user.id,
+      identities: [{ provider, bucket, objectPath: row.object_path }],
+    });
 
-    return NextResponse.json({ deleted: true, id, objectPath: row.object_path });
+    return NextResponse.json({
+      deleted: true,
+      id,
+      objectPath: row.object_path,
+      ledgerSynced: ledgerRes.ok,
+    });
   } catch (error) {
     console.error("[api/images/[id]] Unexpected DELETE error:", error);
     return NextResponse.json({ error: "Không thể xóa hình ảnh." }, { status: 500 });

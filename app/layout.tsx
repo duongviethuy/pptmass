@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { Be_Vietnam_Pro } from "next/font/google";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { UserThemeClientSync } from "@/components/user-theme-client-sync";
 import { getCurrentUser } from "@/lib/auth";
@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   description: "Tạo bài trình chiếu Thánh lễ.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="vi" className={`${beVietnamPro.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col">

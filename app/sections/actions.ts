@@ -6,11 +6,12 @@ import { z } from "zod";
 
 import { getCurrentUser } from "@/lib/auth";
 import {
-  deleteDirectoryFromR2Storage,
+  deleteDirectoryFromR2StorageDetailed,
   deleteFromR2Storage,
   extractR2ObjectPathFromUrl,
 } from "@/lib/r2-storage";
-import { markStorageObjectsDeleted } from "@/lib/storage-quota";
+import { markStorageObjectsDeletedInternal } from "@/lib/storage-quota";
+import { getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
@@ -238,12 +239,16 @@ export async function updateSavedSection(input: {
       }
     }
     if (deletedPaths.length > 0) {
+      const r2Bucket = getDefaultBucketForProvider("r2");
       await supabase
         .from("library_images")
         .delete()
         .eq("owner_id", user.id)
         .in("object_path", deletedPaths);
-      await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
+      await markStorageObjectsDeletedInternal({
+        ownerId: user.id,
+        identities: deletedPaths.map((objectPath) => ({ provider: "r2", bucket: r2Bucket, objectPath })),
+      });
     }
   }
 
@@ -292,14 +297,22 @@ export async function deleteSavedSection(id: string): Promise<SavedSectionAction
       const ok = await deleteFromR2Storage(objectPath).catch(() => false);
       if (ok) deletedPaths.push(objectPath);
     }
-    const dirDeleted = await deleteDirectoryFromR2Storage(mainDir).catch(() => false);
+    const dirResult = await deleteDirectoryFromR2StorageDetailed(mainDir);
+    const dirDeleted = dirResult.complete;
+    for (const p of dirResult.deleted) {
+      if (!deletedPaths.includes(p)) deletedPaths.push(p);
+    }
     if (deletedPaths.length > 0) {
+      const r2Bucket = getDefaultBucketForProvider("r2");
       await supabase
         .from("library_images")
         .delete()
         .eq("owner_id", user.id)
         .in("object_path", deletedPaths);
-      await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
+      await markStorageObjectsDeletedInternal({
+        ownerId: user.id,
+        identities: deletedPaths.map((objectPath) => ({ provider: "r2", bucket: r2Bucket, objectPath })),
+      });
     }
     if (dirDeleted) {
       await supabase

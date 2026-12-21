@@ -5,12 +5,13 @@ import { z } from "zod";
 
 import { getCurrentUser } from "@/lib/auth";
 import {
-  deleteDirectoryFromR2Storage,
+  deleteDirectoryFromR2StorageDetailed,
   deleteFromR2Storage,
   extractR2ObjectPathFromUrl,
   isR2StorageConfigured,
 } from "@/lib/r2-storage";
-import { markStorageObjectsDeleted } from "@/lib/storage-quota";
+import { markStorageObjectsDeletedInternal } from "@/lib/storage-quota";
+import { getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { DATE_ISO_RE, formatDateTimeVi, isValidUuid } from "@/lib/format";
 import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
@@ -165,6 +166,11 @@ async function collectPathsReferencedElsewhere(
     supabase.from("slides").select("sections").eq("created_by", userId).neq("id", excludeSlideId),
     supabase.from("saved_sections").select("section_data").eq("created_by", userId),
   ]);
+
+  // Fail-closed: nếu truy vấn kiểm tra tham chiếu lỗi, ném lỗi để KHÔNG bao giờ xóa nhầm ảnh dùng chung
+  if (otherSlidesRes.error || savedSectionsRes.error) {
+    throw new Error("REFERENCE_LOOKUP_FAILED");
+  }
 
   const allOtherSections: MassSection[] = [];
   for (const row of (otherSlidesRes.data ?? []) as Array<{ sections: MassSection[] | null }>) {
@@ -352,19 +358,31 @@ export async function saveMassSlide(input: {
     ]);
     const candidateRemovals = [...oldPaths].filter((p) => !newPaths.has(p));
     if (candidateRemovals.length > 0) {
-      const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, input.id);
-      const deletedPaths: string[] = [];
-      for (const oldPath of candidateRemovals) {
-        if (usedElsewhere.has(oldPath)) continue;
-        const deleted = await deleteFromR2Storage(oldPath).catch(() => false);
-        if (deleted) {
-          cleanedImagesCount += 1;
-          deletedPaths.push(oldPath);
-        }
+      let usedElsewhere: Set<string> | null = null;
+      try {
+        usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, input.id);
+      } catch {
+        // Fail-closed: bỏ qua dọn ảnh rác lượt này nếu truy vấn tham chiếu lỗi
+        usedElsewhere = null;
       }
-      if (deletedPaths.length > 0) {
-        await deleteLibraryImageRecords(supabase, user.id, deletedPaths);
-        await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
+      if (usedElsewhere) {
+        const r2Bucket = getDefaultBucketForProvider("r2");
+        const deletedPaths: string[] = [];
+        for (const oldPath of candidateRemovals) {
+          if (usedElsewhere.has(oldPath)) continue;
+          const deleted = await deleteFromR2Storage(oldPath).catch(() => false);
+          if (deleted) {
+            cleanedImagesCount += 1;
+            deletedPaths.push(oldPath);
+          }
+        }
+        if (deletedPaths.length > 0) {
+          await deleteLibraryImageRecords(supabase, user.id, deletedPaths);
+          await markStorageObjectsDeletedInternal({
+            ownerId: user.id,
+            identities: deletedPaths.map((objectPath) => ({ provider: "r2", bucket: r2Bucket, objectPath })),
+          });
+        }
       }
     }
   }
@@ -421,27 +439,44 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
   const r2Paths = await resolveObjectPathsFromSections(supabase, user.id, sections, [`${mainSlideDir}/`]);
 
   let cleanedImagesCount = 0;
-  if (isR2StorageConfigured()) {
-    const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
-    const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
+  let usedElsewhere: Set<string>;
+  try {
+    usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
+  } catch {
+    return {
+      status: "error",
+      message: "Không thể xác minh các hình ảnh dùng chung nên bài trình chiếu chưa bị xóa. Vui lòng thử lại.",
+    };
+  }
+  const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
 
-    const deletedPaths: string[] = [];
+  if (isR2StorageConfigured()) {
+    const r2Bucket = getDefaultBucketForProvider("r2");
+    const deletedPathsSet = new Set<string>();
     const failedDeletes: string[] = [];
     for (const objectPath of r2Paths) {
       if (usedElsewhere.has(objectPath)) continue;
       const ok = await deleteFromR2Storage(objectPath).catch(() => false);
       if (ok) {
         cleanedImagesCount += 1;
-        deletedPaths.push(objectPath);
+        deletedPathsSet.add(objectPath);
       } else {
         failedDeletes.push(objectPath);
       }
     }
 
-    // Chỉ xóa cả thư mục chứa ảnh của slide trên Cloudflare R2 nếu không còn ảnh nào đang được dùng chung ở slide/section khác
-    const mainDirDeleted = hasSharedInMainDir
-      ? true
-      : await deleteDirectoryFromR2Storage(mainSlideDir).catch(() => false);
+    // Chỉ xóa cả thư mục chứa ảnh của slide trên R2 nếu không còn ảnh dùng chung ở slide/section khác
+    let mainDirDeleted = true;
+    if (!hasSharedInMainDir) {
+      const dirResult = await deleteDirectoryFromR2StorageDetailed(mainSlideDir);
+      mainDirDeleted = dirResult.complete;
+      for (const p of dirResult.deleted) {
+        deletedPathsSet.add(p);
+      }
+      for (const f of dirResult.failed) {
+        failedDeletes.push(f.objectPath);
+      }
+    }
 
     if (failedDeletes.length > 0 && !mainDirDeleted) {
       console.error("[slides] Failed to delete R2 images before slide removal:", failedDeletes);
@@ -451,7 +486,7 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
       };
     }
 
-    // Đồng bộ xóa bản ghi trong `library_images` và đánh dấu `deleted` trong `storage_objects`
+    const deletedPaths = [...deletedPathsSet];
     await deleteLibraryImageRecords(
       supabase,
       user.id,
@@ -459,12 +494,12 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
       !hasSharedInMainDir && mainDirDeleted ? mainSlideDir : undefined,
     );
     if (deletedPaths.length > 0) {
-      await markStorageObjectsDeleted(supabase, deletedPaths, "r2");
+      await markStorageObjectsDeletedInternal({
+        ownerId: user.id,
+        identities: deletedPaths.map((objectPath) => ({ provider: "r2", bucket: r2Bucket, objectPath })),
+      });
     }
   } else {
-    // Ngay cả khi không cấu hình R2, dọn sạch bản ghi `library_images` mồ côi của slide nếu không còn dùng ở nơi khác
-    const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
-    const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
     const removable = [...r2Paths].filter((p) => !usedElsewhere.has(p));
     await deleteLibraryImageRecords(supabase, user.id, removable, !hasSharedInMainDir ? mainSlideDir : undefined);
   }

@@ -2,7 +2,8 @@ import { headers } from "next/headers";
 
 import { getCurrentUser, getUserRole, type CurrentUser, type UserRole } from "@/lib/auth";
 import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
-import { markStorageObjectsDeleted } from "@/lib/storage-quota";
+import { markStorageObjectsDeletedInternal } from "@/lib/storage-quota";
+import { getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { createClient } from "@/lib/supabase/server";
 
 function firstHeaderValue(raw: string | null | undefined): string {
@@ -131,7 +132,10 @@ export async function deleteSongPdfFromR2(pdfUrl?: string | null): Promise<boole
 
   const deleted = await deleteFromR2Storage(objectPath).catch(() => false);
   if (deleted) {
-    await markStorageObjectsDeleted(supabase, [objectPath], "r2");
+    await markStorageObjectsDeletedInternal({
+      ownerId: null,
+      identities: [{ provider: "r2", bucket: getDefaultBucketForProvider("r2"), objectPath }],
+    });
   }
   return deleted;
 }

@@ -134,12 +134,41 @@ export async function runStorageReconciliationDryRun(options: {
   const startedAt = new Date().toISOString();
   const scanId = crypto.randomUUID();
   const bucket = getDefaultBucketForProvider(provider);
+  const normalizedPrefix = prefix.replace(/^\/+|\/+$/g, "");
+
+  const persistRun = async (report: ReconciliationReport): Promise<ReconciliationReport> => {
+    try {
+      await adminClient.rpc("svc_record_reconciliation_run", {
+        p_scan_id: report.scanId,
+        p_storage_provider: report.provider,
+        p_bucket: report.bucket,
+        p_dry_run: report.dryRun,
+        p_complete: report.complete,
+        p_pages_scanned: report.pagesScanned,
+        p_storage_object_count: report.storageObjectCount,
+        p_storage_total_bytes: report.storageTotalBytes,
+        p_ledger_object_count: report.ledgerObjectCount,
+        p_ledger_total_bytes: report.ledgerTotalBytes,
+        p_discrepancy_count: report.discrepancies.length,
+        p_report: {
+          prefix: normalizedPrefix,
+          discrepancySummary: report.discrepancies.slice(0, 200),
+        },
+        p_error: report.error ?? null,
+        p_started_at: report.startedAt,
+        p_finished_at: report.finishedAt,
+      });
+    } catch {
+      // Bảng/RPC lịch sử chưa được áp dụng ở môi trường hiện tại — vẫn trả báo cáo đầy đủ cho caller
+    }
+    return report;
+  };
 
   let listResult: StorageListResult;
   if (provider === "r2") {
     const r2Cfg = getR2StorageConfig();
     if (!r2Cfg) {
-      return {
+      return persistRun({
         scanId,
         provider,
         bucket,
@@ -154,9 +183,9 @@ export async function runStorageReconciliationDryRun(options: {
         ledgerTotalBytes: 0,
         discrepancies: [],
         error: "Cloudflare R2 chưa được cấu hình.",
-      };
+      });
     }
-    const detailed = await listR2FilesDetailed(prefix, { maxDepth: 10 });
+    const detailed = await listR2FilesDetailed(normalizedPrefix, { maxDepth: Number.POSITIVE_INFINITY });
     listResult = {
       complete: detailed.complete,
       pagesScanned: detailed.pagesScanned,
@@ -172,32 +201,58 @@ export async function runStorageReconciliationDryRun(options: {
       })),
     };
   } else {
-    listResult = await listSupabaseBucketRecursive(adminClient, bucket, prefix);
+    listResult = await listSupabaseBucketRecursive(adminClient, bucket, normalizedPrefix);
   }
 
-  const { data: ledgerRows, error: ledgerErr } = await adminClient
-    .from("storage_objects")
-    .select("id, owner_id, storage_provider, bucket, object_path, actual_size_bytes, lifecycle_status, updated_at")
-    .eq("storage_provider", provider)
-    .neq("lifecycle_status", "deleted");
+  // Đọc PHÂN TRANG toàn bộ sổ cái `storage_objects` trong đúng phạm vi provider + bucket + prefix
+  type LedgerRow = {
+    owner_id: string;
+    storage_provider: StorageProviderName;
+    bucket: string;
+    object_path: string;
+    actual_size_bytes: number;
+    lifecycle_status: string;
+    updated_at: string;
+  };
+  const ledgerRows: LedgerRow[] = [];
+  const PAGE_SIZE = 1000;
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    let query = adminClient
+      .from("storage_objects")
+      .select("owner_id, storage_provider, bucket, object_path, actual_size_bytes, lifecycle_status, updated_at")
+      .eq("storage_provider", provider)
+      .eq("bucket", bucket)
+      .neq("lifecycle_status", "deleted")
+      .order("id", { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
 
-  if (ledgerErr) {
-    return {
-      scanId,
-      provider,
-      bucket,
-      dryRun: true,
-      startedAt,
-      finishedAt: new Date().toISOString(),
-      complete: false,
-      pagesScanned: listResult.pagesScanned,
-      storageObjectCount: listResult.items.length,
-      storageTotalBytes: listResult.items.reduce((sum, i) => sum + i.sizeBytes, 0),
-      ledgerObjectCount: 0,
-      ledgerTotalBytes: 0,
-      discrepancies: [],
-      error: `Không thể đọc sổ cái storage_objects: ${ledgerErr.message}`,
-    };
+    if (normalizedPrefix) {
+      query = query.like("object_path", `${normalizedPrefix}/%`);
+    }
+
+    const { data, error: ledgerErr } = await query;
+    if (ledgerErr) {
+      return persistRun({
+        scanId,
+        provider,
+        bucket,
+        dryRun: true,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        complete: false,
+        pagesScanned: listResult.pagesScanned,
+        storageObjectCount: listResult.items.length,
+        storageTotalBytes: listResult.items.reduce((sum, i) => sum + i.sizeBytes, 0),
+        ledgerObjectCount: ledgerRows.length,
+        ledgerTotalBytes: ledgerRows.reduce((sum, i) => sum + Number(i.actual_size_bytes ?? 0), 0),
+        discrepancies: [],
+        error: `Không thể đọc sổ cái storage_objects: ${ledgerErr.message}`,
+      });
+    }
+
+    const batch = (data ?? []) as LedgerRow[];
+    ledgerRows.push(...batch);
+    if (batch.length < PAGE_SIZE) break;
   }
 
   const storageMap = new Map<string, StorageListItem>();
@@ -284,34 +339,60 @@ export async function runStorageReconciliationDryRun(options: {
     }
   }
 
-  // Kiểm tra reservation hết hạn cần đối soát
-  const { data: staleResRows } = await adminClient
-    .from("storage_quota_reservations")
-    .select("id, owner_id, reserved_bytes, object_path, storage_provider, bucket, status")
-    .in("status", ["reserved", "reconciliation_required"])
-    .lt("expires_at", new Date().toISOString())
-    .limit(500);
+  // Kiểm tra PHÂN TRANG toàn bộ reservation hết hạn cần đối soát (không giới hạn 500 dòng)
+  for (let offset = 0; ; offset += PAGE_SIZE) {
+    const { data: staleResRows, error: resErr } = await adminClient
+      .from("storage_quota_reservations")
+      .select("id, owner_id, reserved_bytes, object_path, storage_provider, bucket, status")
+      .in("status", ["reserved", "uploading", "reconciliation_required"])
+      .lt("expires_at", new Date().toISOString())
+      .order("id", { ascending: true })
+      .range(offset, offset + PAGE_SIZE - 1);
 
-  for (const res of (staleResRows ?? []) as Array<{
-    id: string;
-    owner_id: string;
-    reserved_bytes: number;
-    object_path: string | null;
-    storage_provider: StorageProviderName | null;
-    bucket: string | null;
-  }>) {
-    discrepancies.push({
-      kind: "stale_reservation",
-      provider: res.storage_provider ?? provider,
-      bucket: res.bucket ?? bucket,
-      objectPath: res.object_path ?? `(reservation:${res.id})`,
-      ownerId: res.owner_id,
-      ledgerBytes: Number(res.reserved_bytes ?? 0),
-      detail: "Reservation đã quá TTL — cần xác minh object vật lý trước khi giải phóng quota.",
-    });
+    if (resErr) {
+      return persistRun({
+        scanId,
+        provider,
+        bucket,
+        dryRun: true,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        complete: false,
+        pagesScanned: listResult.pagesScanned,
+        storageObjectCount: listResult.items.length,
+        storageTotalBytes,
+        ledgerObjectCount: ledgerMap.size,
+        ledgerTotalBytes,
+        discrepancies,
+        error: `Không thể đọc storage_quota_reservations: ${resErr.message}`,
+      });
+    }
+
+    const batch = (staleResRows ?? []) as Array<{
+      id: string;
+      owner_id: string;
+      reserved_bytes: number;
+      object_path: string | null;
+      storage_provider: StorageProviderName | null;
+      bucket: string | null;
+    }>;
+
+    for (const res of batch) {
+      discrepancies.push({
+        kind: "stale_reservation",
+        provider: res.storage_provider ?? provider,
+        bucket: res.bucket ?? bucket,
+        objectPath: res.object_path ?? `(reservation:${res.id})`,
+        ownerId: res.owner_id,
+        ledgerBytes: Number(res.reserved_bytes ?? 0),
+        detail: "Reservation đã quá TTL — cần xác minh object vật lý trước khi giải phóng quota.",
+      });
+    }
+
+    if (batch.length < PAGE_SIZE) break;
   }
 
-  return {
+  return persistRun({
     scanId,
     provider,
     bucket,
@@ -326,5 +407,5 @@ export async function runStorageReconciliationDryRun(options: {
     ledgerTotalBytes,
     discrepancies,
     error: listResult.error,
-  };
+  });
 }

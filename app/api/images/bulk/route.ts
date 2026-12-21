@@ -6,13 +6,12 @@ import { isValidUuid } from "@/lib/format";
 import { normalizeImageVisibility, type ImageVisibility } from "@/lib/library-images";
 import { deleteFromR2Storage } from "@/lib/r2-storage";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { markStorageObjectsDeleted } from "@/lib/storage-quota";
+import { lookupStorageObjectIdentity, markStorageObjectsDeletedInternal } from "@/lib/storage-quota";
+import { getDefaultBucketForProvider, type StorageObjectIdentity } from "@/lib/storage/provider";
 import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 
 export const maxDuration = 60;
-
-const STORAGE_BUCKET = "mass-images";
 
 const bulkActionSchema = z.discriminatedUnion("action", [
   z.object({
@@ -170,27 +169,31 @@ export async function POST(request: NextRequest) {
 
     const deletedIds: string[] = [];
     const failedIds: string[] = [];
+    const pendingReconciliationIds: string[] = [];
 
-    // Xóa song song theo nhóm nhỏ (tối đa 8 ảnh/lượt) thay vì tuần tự từng ảnh để tăng tốc độ rõ rệt
+    // Xóa song song theo nhóm nhỏ (tối đa 8 ảnh/lượt) với identity 3 phần (provider + bucket + object_path)
     const BATCH_SIZE = 8;
-    const storageDeletedItems: Array<{ id: string; objectPath: string; provider: "r2" | "supabase" }> = [];
+    const storageDeletedItems: Array<{ id: string; identity: StorageObjectIdentity }> = [];
     for (let i = 0; i < ownedRows.length; i += BATCH_SIZE) {
       const batch = ownedRows.slice(i, i + BATCH_SIZE);
       const results = await Promise.all(
         batch.map(async (item) => {
-          const provider: "r2" | "supabase" = item.storage_provider === "supabase" ? "supabase" : "r2";
+          const fallbackProvider: "r2" | "supabase" = item.storage_provider === "supabase" ? "supabase" : "r2";
+          const ledgerIdentity = await lookupStorageObjectIdentity(supabase, user.id, item.object_path);
+          const provider = ledgerIdentity?.provider ?? fallbackProvider;
+          const bucket = ledgerIdentity?.bucket ?? getDefaultBucketForProvider(provider);
           let ok = false;
           if (provider === "supabase") {
-            const rm = await supabase.storage.from(STORAGE_BUCKET).remove([item.object_path]);
+            const rm = await supabase.storage.from(bucket).remove([item.object_path]);
             ok = !rm.error;
           } else {
             ok = await deleteFromR2Storage(item.object_path).catch(() => false);
           }
-          return { id: item.id, objectPath: item.object_path, provider, ok };
+          return { id: item.id, identity: { provider, bucket, objectPath: item.object_path }, ok };
         }),
       );
       for (const r of results) {
-        if (r.ok) storageDeletedItems.push({ id: r.id, objectPath: r.objectPath, provider: r.provider });
+        if (r.ok) storageDeletedItems.push({ id: r.id, identity: r.identity });
         else failedIds.push(r.id);
       }
     }
@@ -203,19 +206,24 @@ export async function POST(request: NextRequest) {
         .eq("owner_id", user.id)
         .in("id", storageDeletedIds);
       if (!delErr) {
-        deletedIds.push(...storageDeletedIds);
-        const r2Paths = storageDeletedItems.filter((i) => i.provider === "r2").map((i) => i.objectPath);
-        const supaPaths = storageDeletedItems.filter((i) => i.provider === "supabase").map((i) => i.objectPath);
-        if (r2Paths.length > 0) await markStorageObjectsDeleted(supabase, r2Paths, "r2");
-        if (supaPaths.length > 0) await markStorageObjectsDeleted(supabase, supaPaths, "supabase");
+        const ledgerRes = await markStorageObjectsDeletedInternal({
+          ownerId: user.id,
+          identities: storageDeletedItems.map((i) => i.identity),
+        });
+        if (ledgerRes.ok) {
+          deletedIds.push(...storageDeletedIds);
+        } else {
+          pendingReconciliationIds.push(...storageDeletedIds);
+        }
       } else {
-        failedIds.push(...storageDeletedIds);
+        pendingReconciliationIds.push(...storageDeletedIds);
       }
     }
 
     return NextResponse.json({
       deletedIds,
       failedIds,
+      pendingReconciliationIds,
       skippedUnauthorizedCount: Math.max(0, uniqueIds.length - ownedRows.length),
     });
   } catch (error) {

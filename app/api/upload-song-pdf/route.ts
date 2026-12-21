@@ -11,13 +11,15 @@ import {
   uploadToR2Storage,
 } from "@/lib/r2-storage";
 import {
-  commitStorageReservation,
+  commitStorageReservationInternal,
   formatStorageBytesCompact,
-  markStorageObjectsDeleted,
-  markStoragePendingCleanup,
-  releaseStorageReservation,
-  reserveStorageQuota,
+  lookupStorageObjectIdentity,
+  markStorageObjectsDeletedInternal,
+  markStoragePendingCleanupInternal,
+  releaseStorageReservationInternal,
+  reserveStorageQuotaInternal,
 } from "@/lib/storage-quota";
+import { assertValidObjectPath, getDefaultBucketForProvider } from "@/lib/storage/provider";
 import { createClient } from "@/lib/supabase/server";
 import { MAX_PDF_UPLOAD_BYTES, compressPdfForStorage } from "@/lib/pdf-processor";
 
@@ -85,8 +87,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const supabase = await createClient();
-
     // Giữ nguyên tên tệp PDF gốc người dùng tải lên; nếu trùng tên tệp đã có trong thư mục user thì gắn mã định danh duy nhất
     const fallbackSlug = buildSafeStorageSlug(songTitle, "sheet-nhac");
     const preservedName = sanitizePreservedPdfFileName(entry.name, fallbackSlug);
@@ -100,21 +100,34 @@ export async function POST(request: NextRequest) {
       objectPath = `users/${user.id}/songs/${finalFileName}`;
     }
 
-    const bucketName = process.env.R2_BUCKET_NAME?.trim() || "r2";
-    const reservation = await reserveStorageQuota(supabase, {
+    const bucketName = getDefaultBucketForProvider("r2");
+    const operationId = crypto.randomUUID();
+    const reservation = await reserveStorageQuotaInternal({
+      ownerId: user.id,
+      operationId,
       reservedBytes: compressed.compressedBytes,
       fileCategory: "song-pdf",
       storageProvider: "r2",
+      bucket: bucketName,
       objectPath,
     });
     if (!reservation.allowed) {
+      const status =
+        reservation.reason === "account_disabled"
+          ? 403
+          : reservation.reason === "rpc_error" ||
+              reservation.reason === "service_role_missing" ||
+              reservation.reason === "provider_disabled" ||
+              reservation.reason === "provider_accounting_incomplete"
+            ? 503
+            : 413;
       return NextResponse.json(
         {
           error: reservation.message,
-          quotaExceeded: true,
+          quotaExceeded: reservation.reason.includes("quota_exceeded"),
           reason: reservation.reason,
         },
-        { status: reservation.reason === "account_disabled" ? 403 : reservation.reason === "rpc_error" ? 500 : 413 },
+        { status },
       );
     }
 
@@ -126,12 +139,19 @@ export async function POST(request: NextRequest) {
         contentType: "application/pdf",
       });
     } catch (uploadErr) {
-      await releaseStorageReservation(supabase, reservation.reservationId);
+      await releaseStorageReservationInternal({
+        ownerId: user.id,
+        reservationId: reservation.reservationId,
+        operationId,
+        reason: "r2_pdf_put_failed",
+      });
       throw uploadErr;
     }
 
-    const committed = await commitStorageReservation(supabase, {
+    const committed = await commitStorageReservationInternal({
+      ownerId: user.id,
       reservationId: reservation.reservationId,
+      operationId,
       storageProvider: "r2",
       bucket: bucketName,
       objectPath: uploaded.objectPath,
@@ -146,16 +166,24 @@ export async function POST(request: NextRequest) {
     if (!committed.ok) {
       const rolledBack = await deleteFromR2Storage(uploaded.objectPath).catch(() => false);
       if (rolledBack) {
-        await releaseStorageReservation(supabase, reservation.reservationId);
-      } else {
-        await markStoragePendingCleanup(supabase, {
+        await releaseStorageReservationInternal({
+          ownerId: user.id,
           reservationId: reservation.reservationId,
+          operationId,
+          reason: committed.error ?? "pdf_commit_failed",
+        });
+      } else {
+        await markStoragePendingCleanupInternal({
+          ownerId: user.id,
+          reservationId: reservation.reservationId,
+          operationId,
           storageProvider: "r2",
           bucket: bucketName,
           objectPath: uploaded.objectPath,
           fileCategory: "song-pdf",
           mimeType: "application/pdf",
           actualSizeBytes: compressed.compressedBytes,
+          errorDetail: committed.error ?? "pdf_commit_failed",
         });
       }
       return NextResponse.json(
@@ -209,14 +237,21 @@ export async function DELETE(request: NextRequest) {
     const body = (await request.json().catch(() => null)) as { objectPath?: string } | null;
     const objectPath = typeof body?.objectPath === "string" ? body.objectPath.trim() : "";
 
-    if (!objectPath.startsWith(`users/${user.id}/songs/`) || !isObjectPathOwnedByUser(objectPath, user.id)) {
+    const pathCheck = assertValidObjectPath(objectPath);
+    if (!pathCheck.valid || !objectPath.startsWith(`users/${user.id}/songs/`) || !isObjectPathOwnedByUser(objectPath, user.id)) {
       return NextResponse.json({ error: "Đường dẫn tệp không hợp lệ." }, { status: 400 });
     }
 
-    const deleted = await deleteFromR2Storage(objectPath);
+    const supabase = await createClient();
+    const identity = await lookupStorageObjectIdentity(supabase, user.id, pathCheck.normalized);
+    const bucket = identity?.bucket ?? getDefaultBucketForProvider("r2");
+
+    const deleted = await deleteFromR2Storage(pathCheck.normalized);
     if (deleted) {
-      const supabase = await createClient();
-      await markStorageObjectsDeleted(supabase, [objectPath], "r2");
+      await markStorageObjectsDeletedInternal({
+        ownerId: user.id,
+        identities: [{ provider: "r2", bucket, objectPath: pathCheck.normalized }],
+      });
     }
     return NextResponse.json({ deleted });
   } catch (error) {

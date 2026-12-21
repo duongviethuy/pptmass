@@ -1,15 +1,14 @@
 import { deleteFromR2Storage } from "@/lib/r2-storage";
-import { getDefaultBucketForProvider } from "@/lib/storage/provider";
+import {
+  getDefaultBucketForProvider,
+  type StorageFileCategory,
+  type StorageObjectIdentity,
+  type StorageProviderName,
+} from "@/lib/storage/provider";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
-export type StorageProviderName = "r2" | "supabase";
-
-export type StorageFileCategory =
-  | "library-image"
-  | "slide-image"
-  | "section-image"
-  | "song-pdf"
-  | "avatar-image";
+export type { StorageFileCategory, StorageObjectIdentity, StorageProviderName };
 
 export type StorageQuotaSnapshot = {
   userId: string;
@@ -36,7 +35,9 @@ export type QuotaReservationResult =
   | {
       allowed: true;
       reservationId: string;
+      operationId: string;
       expiresAt: string;
+      idempotent?: boolean;
       snapshot: {
         userUsedBytes: number;
         userReservedBytes: number;
@@ -48,7 +49,16 @@ export type QuotaReservationResult =
     }
   | {
       allowed: false;
-      reason: "user_quota_exceeded" | "global_quota_exceeded" | "account_disabled" | "rpc_error";
+      reason:
+        | "user_quota_exceeded"
+        | "global_quota_exceeded"
+        | "provider_quota_exceeded"
+        | "provider_disabled"
+        | "provider_accounting_incomplete"
+        | "idempotency_payload_mismatch"
+        | "account_disabled"
+        | "service_role_missing"
+        | "rpc_error";
       message: string;
       snapshot?: {
         userUsedBytes: number;
@@ -101,7 +111,7 @@ export function getQuotaUsageLevel(
   return { percent, level: "ok" };
 }
 
-/** Đọc ảnh chụp nhanh hạn mức lưu trữ của người dùng hiện tại (hoặc user mục tiêu nếu là Admin). */
+/** Đọc ảnh chụp nhanh hạn mức lưu trữ (chỉ đọc qua session authenticated; RLS & RPC giới hạn chính chủ hoặc Admin). */
 export async function getStorageQuotaSnapshot(
   supabase: Awaited<ReturnType<typeof createClient>>,
   targetUserId?: string,
@@ -141,32 +151,44 @@ export async function getStorageQuotaSnapshot(
 }
 
 /**
- * Đặt chỗ dung lượng nguyên tử (sử dụng `pg_advisory_xact_lock` trên Postgres)
- * trước khi ghi byte thật lên R2 / Supabase Storage để triệt tiêu race condition.
+ * Đặt chỗ dung lượng nguyên tử qua service-role RPC `svc_reserve_storage_quota`.
+ * Fail-closed: nếu thiếu `SUPABASE_SERVICE_ROLE_KEY` sẽ TỪ CHỐI, tuyệt đối không fallback sang RPC authenticated cũ.
  */
-export async function reserveStorageQuota(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  input: {
-    reservedBytes: number;
-    fileCategory: StorageFileCategory;
-    storageProvider: StorageProviderName;
-    objectPath?: string | null;
-  },
-): Promise<QuotaReservationResult> {
+export async function reserveStorageQuotaInternal(input: {
+  ownerId: string;
+  operationId: string;
+  reservedBytes: number;
+  fileCategory: StorageFileCategory;
+  storageProvider: StorageProviderName;
+  bucket: string;
+  objectPath: string;
+}): Promise<QuotaReservationResult> {
+  const adminClient = createAdminClient();
+  if (!adminClient) {
+    return {
+      allowed: false,
+      reason: "service_role_missing",
+      message: "Dịch vụ kiểm soát hạn mức lưu trữ chưa sẵn sàng trên máy chủ (thiếu service role).",
+    };
+  }
+
   const safeBytes = Math.max(1, Math.round(input.reservedBytes));
-  const { data, error } = await supabase.rpc("reserve_storage_quota", {
+  const { data, error } = await adminClient.rpc("svc_reserve_storage_quota", {
+    p_owner_id: input.ownerId,
+    p_operation_id: input.operationId,
     p_reserved_bytes: safeBytes,
     p_file_category: input.fileCategory,
     p_storage_provider: input.storageProvider,
-    p_object_path: input.objectPath ?? null,
+    p_bucket: input.bucket,
+    p_object_path: input.objectPath,
   });
 
   if (error || !data || typeof data !== "object") {
-    console.error("[storage-quota] reserve_storage_quota failed:", error?.code, error?.message);
+    console.error("[storage-quota] svc_reserve_storage_quota failed:", error?.code, error?.message);
     return {
       allowed: false,
       reason: "rpc_error",
-      message: "Không thể kiểm tra hạn mức lưu trữ lúc này. Vui lòng thử lại sau.",
+      message: "Không thể đặt chỗ hạn mức lưu trữ lúc này. Vui lòng thử lại sau.",
     };
   }
 
@@ -184,17 +206,33 @@ export async function reserveStorageQuota(
     return {
       allowed: true,
       reservationId: raw.reservationId,
+      operationId: input.operationId,
       expiresAt: String(raw.expiresAt ?? ""),
+      idempotent: raw.idempotent === true,
       snapshot,
     };
   }
 
   const reasonRaw = String(raw.reason ?? "user_quota_exceeded");
   if (reasonRaw === "account_disabled") {
+    return { allowed: false, reason: "account_disabled", message: "Tài khoản đang bị tạm khóa.", snapshot };
+  }
+  if (reasonRaw === "provider_disabled") {
+    return { allowed: false, reason: "provider_disabled", message: "Kho lưu trữ hiện đang tạm ngưng nhận tệp mới.", snapshot };
+  }
+  if (reasonRaw === "provider_accounting_incomplete") {
     return {
       allowed: false,
-      reason: "account_disabled",
-      message: "Tài khoản đang bị tạm khóa nên không thể tải tệp lên.",
+      reason: "provider_accounting_incomplete",
+      message: "Kho lưu trữ chưa hoàn tất đối soát dung lượng. Tạm dừng tải tệp mới để bảo đảm chính xác hạn mức.",
+      snapshot,
+    };
+  }
+  if (reasonRaw === "provider_quota_exceeded") {
+    return {
+      allowed: false,
+      reason: "provider_quota_exceeded",
+      message: "Dung lượng của kho lưu trữ đã chạm ngưỡng an toàn. Vui lòng liên hệ quản trị viên.",
       snapshot,
     };
   }
@@ -202,8 +240,15 @@ export async function reserveStorageQuota(
     return {
       allowed: false,
       reason: "global_quota_exceeded",
-      message:
-        "Dung lượng lưu trữ toàn hệ thống đã đạt giới hạn. Vui lòng liên hệ quản trị viên để mở rộng hoặc dọn dẹp tệp cũ.",
+      message: "Dung lượng lưu trữ toàn hệ thống đã đạt giới hạn.",
+      snapshot,
+    };
+  }
+  if (reasonRaw === "idempotency_payload_mismatch") {
+    return {
+      allowed: false,
+      reason: "idempotency_payload_mismatch",
+      message: "Mã thao tác đã được sử dụng với thông tin tệp khác.",
       snapshot,
     };
   }
@@ -212,29 +257,35 @@ export async function reserveStorageQuota(
   return {
     allowed: false,
     reason: "user_quota_exceeded",
-    message: `Không đủ dung lượng lưu trữ. Tệp sau nén cần ${formatStorageBytesCompact(safeBytes)}, nhưng bạn chỉ còn ${formatStorageBytesCompact(remaining)} / ${formatStorageBytesCompact(snapshot.userQuotaBytes)}. Hãy xóa bớt tệp cũ hoặc liên hệ Admin nâng hạn mức.`,
+    message: `Không đủ dung lượng lưu trữ. Tệp sau nén cần ${formatStorageBytesCompact(safeBytes)}, bạn chỉ còn ${formatStorageBytesCompact(remaining)} / ${formatStorageBytesCompact(snapshot.userQuotaBytes)}.`,
     snapshot,
   };
 }
 
-/** Chốt đặt chỗ sau khi đã ghi tệp thành công lên R2 / Supabase Storage. */
-export async function commitStorageReservation(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  input: {
-    reservationId: string;
-    storageProvider: StorageProviderName;
-    bucket: string;
-    objectPath: string;
-    fileCategory: StorageFileCategory;
-    mimeType: string;
-    actualSizeBytes: number;
-    originalSizeBytes: number;
-    checksumSha256?: string | null;
-    sourceSha256?: string | null;
-  },
-): Promise<{ ok: boolean; storageObjectId?: string }> {
-  const { data, error } = await supabase.rpc("commit_storage_reservation", {
+/** Chốt đặt chỗ qua service-role RPC `svc_commit_storage_reservation` (khớp đầy đủ identity 3 phần & operationId). */
+export async function commitStorageReservationInternal(input: {
+  ownerId: string;
+  reservationId: string;
+  operationId: string;
+  storageProvider: StorageProviderName;
+  bucket: string;
+  objectPath: string;
+  fileCategory: StorageFileCategory;
+  mimeType: string;
+  actualSizeBytes: number;
+  originalSizeBytes: number;
+  checksumSha256?: string | null;
+  sourceSha256?: string | null;
+}): Promise<{ ok: boolean; storageObjectId?: string; error?: string }> {
+  const adminClient = createAdminClient();
+  if (!adminClient) {
+    return { ok: false, error: "SERVICE_ROLE_MISSING" };
+  }
+
+  const { data, error } = await adminClient.rpc("svc_commit_storage_reservation", {
+    p_owner_id: input.ownerId,
     p_reservation_id: input.reservationId,
+    p_operation_id: input.operationId,
     p_storage_provider: input.storageProvider,
     p_bucket: input.bucket,
     p_object_path: input.objectPath,
@@ -247,8 +298,8 @@ export async function commitStorageReservation(
   });
 
   if (error || !data || typeof data !== "object") {
-    console.error("[storage-quota] commit_storage_reservation failed:", error?.code, error?.message);
-    return { ok: false };
+    console.error("[storage-quota] svc_commit_storage_reservation failed:", error?.code, error?.message);
+    return { ok: false, error: error?.message ?? "COMMIT_FAILED" };
   }
   const raw = data as Record<string, unknown>;
   return {
@@ -257,106 +308,151 @@ export async function commitStorageReservation(
   };
 }
 
-/** Giải phóng đặt chỗ khi ghi Storage thất bại hoặc đã xóa rollback thành công. */
-export async function releaseStorageReservation(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  reservationId: string,
-): Promise<boolean> {
-  const { data, error } = await supabase.rpc("release_storage_reservation", {
-    p_reservation_id: reservationId,
+/** Giải phóng đặt chỗ qua service-role RPC `svc_release_storage_reservation`. */
+export async function releaseStorageReservationInternal(input: {
+  ownerId: string;
+  reservationId: string;
+  operationId: string;
+  reason?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const adminClient = createAdminClient();
+  if (!adminClient) return { ok: false, error: "SERVICE_ROLE_MISSING" };
+
+  const { data, error } = await adminClient.rpc("svc_release_storage_reservation", {
+    p_owner_id: input.ownerId,
+    p_reservation_id: input.reservationId,
+    p_operation_id: input.operationId,
+    p_reason: input.reason ?? "upload_aborted",
   });
   if (error) {
-    console.error("[storage-quota] release_storage_reservation failed:", error.code, error.message);
-    return false;
+    console.error("[storage-quota] svc_release_storage_reservation failed:", error.code, error.message);
+    return { ok: false, error: error.message };
   }
-  return data === true;
+  return { ok: data === true };
 }
 
-/** Ghi nhận trạng thái `pending_cleanup` (giữ nguyên quota) khi ghi DB lỗi và xóa rollback tức thì thất bại. */
-export async function markStoragePendingCleanup(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  input: {
-    reservationId?: string | null;
-    storageProvider: StorageProviderName;
-    bucket: string;
-    objectPath: string;
-    fileCategory: StorageFileCategory;
-    mimeType: string;
-    actualSizeBytes: number;
-  },
-): Promise<boolean> {
-  const { error } = await supabase.rpc("mark_storage_pending_cleanup", {
+/** Ghi nhận `pending_cleanup` qua service-role RPC (giữ quota cho tới khi xác minh object vật lý đã xóa). */
+export async function markStoragePendingCleanupInternal(input: {
+  ownerId: string;
+  reservationId?: string | null;
+  operationId?: string | null;
+  storageProvider: StorageProviderName;
+  bucket: string;
+  objectPath: string;
+  fileCategory: StorageFileCategory;
+  mimeType: string;
+  actualSizeBytes: number;
+  errorDetail?: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const adminClient = createAdminClient();
+  if (!adminClient) return { ok: false, error: "SERVICE_ROLE_MISSING" };
+
+  const { error } = await adminClient.rpc("svc_mark_storage_pending_cleanup", {
+    p_owner_id: input.ownerId,
     p_reservation_id: input.reservationId ?? null,
+    p_operation_id: input.operationId ?? null,
     p_storage_provider: input.storageProvider,
     p_bucket: input.bucket,
     p_object_path: input.objectPath,
     p_file_category: input.fileCategory,
     p_mime_type: input.mimeType,
     p_actual_size_bytes: Math.max(0, Math.round(input.actualSizeBytes)),
+    p_error_detail: input.errorDetail ?? null,
   });
-  return !error;
+  if (error) {
+    console.error("[storage-quota] svc_mark_storage_pending_cleanup failed:", error.code, error.message);
+    return { ok: false, error: error.message };
+  }
+  return { ok: true };
 }
 
-/** Đánh dấu tệp đã bị xóa vật lý khỏi Storage để giải phóng dung lượng trên sổ cái. */
-export async function markStorageObjectsDeleted(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  objectPaths: string[],
-  storageProvider?: StorageProviderName,
-): Promise<number> {
-  if (objectPaths.length === 0) return 0;
-  const { data, error } = await supabase.rpc("mark_storage_objects_deleted", {
-    p_object_paths: objectPaths,
-    p_storage_provider: storageProvider ?? null,
+/** Đánh dấu danh sách object (identity 3 phần!) đã bị xóa vật lý khỏi Storage. */
+export async function markStorageObjectsDeletedInternal(input: {
+  ownerId: string | null;
+  identities: StorageObjectIdentity[];
+}): Promise<{ ok: boolean; updatedCount: number; error?: string }> {
+  if (input.identities.length === 0) return { ok: true, updatedCount: 0 };
+  const adminClient = createAdminClient();
+  if (!adminClient) return { ok: false, updatedCount: 0, error: "SERVICE_ROLE_MISSING" };
+
+  const { data, error } = await adminClient.rpc("svc_mark_storage_objects_deleted", {
+    p_owner_id: input.ownerId,
+    p_identities: input.identities,
   });
-  if (error) return 0;
-  return toNum(data, 0);
+  if (error) {
+    console.error("[storage-quota] svc_mark_storage_objects_deleted failed:", error.code, error.message);
+    return { ok: false, updatedCount: 0, error: error.message };
+  }
+  return { ok: true, updatedCount: toNum(data, 0) };
 }
 
-/** Xóa tệp vật lý đúng theo provider (`r2` hoặc `supabase`). */
+/** Xóa tệp vật lý đúng theo provider & bucket (`r2` hoặc `supabase`). */
 export async function deleteStoredObjectByProvider(
   supabase: Awaited<ReturnType<typeof createClient>>,
-  input: { provider: StorageProviderName; bucket?: string; objectPath: string },
+  input: { provider: StorageProviderName; bucket: string; objectPath: string },
 ): Promise<boolean> {
   if (input.provider === "supabase") {
-    const bucket = input.bucket?.trim() || "mass-images";
-    const { error } = await supabase.storage.from(bucket).remove([input.objectPath]);
+    const adminClient = createAdminClient() ?? supabase;
+    const { error } = await adminClient.storage.from(input.bucket).remove([input.objectPath]);
     return !error;
   }
   return deleteFromR2Storage(input.objectPath).catch(() => false);
 }
 
-/** Đọc thông tin provider/bucket chính xác của một object từ sổ cái `storage_objects`. */
+/**
+ * Tra cứu TẤT CẢ identity ứng viên khớp `(owner_id, object_path)` để xử lý mơ hồ (ambiguity)
+ * và fail-closed khi truy vấn lỗi. Không bao giờ âm thầm chọn 1 bản ghi ngẫu nhiên.
+ */
+export async function lookupStorageObjectIdentities(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  ownerId: string,
+  objectPath: string,
+): Promise<
+  | { ok: true; matches: Array<StorageObjectIdentity & { lifecycleStatus: string; actualSizeBytes: number }> }
+  | { ok: false; error: string }
+> {
+  const { data, error } = await supabase
+    .from("storage_objects")
+    .select("storage_provider, bucket, object_path, lifecycle_status, actual_size_bytes")
+    .eq("owner_id", ownerId)
+    .eq("object_path", objectPath)
+    .neq("lifecycle_status", "deleted");
+
+  if (error) {
+    return { ok: false, error: error.message };
+  }
+  const matches = (data ?? []).map((row) => {
+    const provider: StorageProviderName = row.storage_provider === "supabase" ? "supabase" : "r2";
+    return {
+      provider,
+      bucket:
+        typeof row.bucket === "string" && row.bucket.trim()
+          ? row.bucket.trim()
+          : getDefaultBucketForProvider(provider),
+      objectPath: String(row.object_path ?? objectPath),
+      lifecycleStatus: String(row.lifecycle_status ?? "active"),
+      actualSizeBytes: toNum(row.actual_size_bytes),
+    };
+  });
+  return { ok: true, matches };
+}
+
+/**
+ * Trả về duy nhất identity khi khớp chính xác 1 bản ghi (trả `null` nếu 0, mơ hồ >= 2, hoặc lỗi).
+ */
 export async function lookupStorageObjectIdentity(
   supabase: Awaited<ReturnType<typeof createClient>>,
   ownerId: string,
   objectPath: string,
-): Promise<{ provider: StorageProviderName; bucket: string; lifecycleStatus: string; actualSizeBytes: number } | null> {
-  const { data, error } = await supabase
-    .from("storage_objects")
-    .select("storage_provider, bucket, lifecycle_status, actual_size_bytes")
-    .eq("owner_id", ownerId)
-    .eq("object_path", objectPath)
-    .neq("lifecycle_status", "deleted")
-    .order("updated_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || !data) return null;
-  const provider: StorageProviderName = data.storage_provider === "supabase" ? "supabase" : "r2";
-  return {
-    provider,
-    bucket:
-      typeof data.bucket === "string" && data.bucket.trim()
-        ? data.bucket.trim()
-        : getDefaultBucketForProvider(provider),
-    lifecycleStatus: String(data.lifecycle_status ?? "active"),
-    actualSizeBytes: Number(data.actual_size_bytes ?? 0),
-  };
+): Promise<(StorageObjectIdentity & { lifecycleStatus: string; actualSizeBytes: number }) | null> {
+  const res = await lookupStorageObjectIdentities(supabase, ownerId, objectPath);
+  if (!res.ok || res.matches.length !== 1) return null;
+  return res.matches[0];
 }
 
 /**
- * Tìm tệp trùng lặp 100% theo mã băm SHA-256 trong phạm vi CÙNG MỘT người dùng
- * để tái sử dụng âm thầm (không tốn thêm byte lưu trữ).
+ * Tìm tệp ảnh trùng lặp 100% theo SHA-256 trong phạm vi CÙNG một người dùng,
+ * CHỈ tái sử dụng khi bản ghi trong `storage_objects` vẫn đang `active` và khớp provider/path.
  */
 export async function findExistingUserImageBySha(
   supabase: Awaited<ReturnType<typeof createClient>>,
@@ -369,6 +465,7 @@ export async function findExistingUserImageBySha(
   visibility: string;
   folderId: string | null;
   storageProvider: StorageProviderName;
+  bucket: string;
   sizeBytes: number;
   width: number | null;
   height: number | null;
@@ -379,19 +476,40 @@ export async function findExistingUserImageBySha(
     .select("id, object_path, display_name, visibility, folder_id, storage_provider, size_bytes, width, height")
     .eq("owner_id", ownerId)
     .eq("checksum_sha256", checksumSha256)
-    .limit(1)
-    .maybeSingle();
+    .limit(5);
 
-  if (error || !data) return null;
-  return {
-    id: data.id,
-    objectPath: data.object_path,
-    displayName: data.display_name,
-    visibility: data.visibility,
-    folderId: data.folder_id ?? null,
-    storageProvider: data.storage_provider === "supabase" ? "supabase" : "r2",
-    sizeBytes: toNum(data.size_bytes),
-    width: typeof data.width === "number" ? data.width : null,
-    height: typeof data.height === "number" ? data.height : null,
-  };
+  if (error || !Array.isArray(data) || data.length === 0) return null;
+
+  for (const candidate of data) {
+    const provider: StorageProviderName = candidate.storage_provider === "supabase" ? "supabase" : "r2";
+    const { data: activeLedger } = await supabase
+      .from("storage_objects")
+      .select("bucket, actual_size_bytes, lifecycle_status")
+      .eq("owner_id", ownerId)
+      .eq("storage_provider", provider)
+      .eq("object_path", candidate.object_path)
+      .eq("lifecycle_status", "active")
+      .limit(1)
+      .maybeSingle();
+
+    if (!activeLedger) continue;
+
+    return {
+      id: candidate.id,
+      objectPath: candidate.object_path,
+      displayName: candidate.display_name,
+      visibility: candidate.visibility,
+      folderId: candidate.folder_id ?? null,
+      storageProvider: provider,
+      bucket:
+        typeof activeLedger.bucket === "string" && activeLedger.bucket.trim()
+          ? activeLedger.bucket.trim()
+          : getDefaultBucketForProvider(provider),
+      sizeBytes: toNum(activeLedger.actual_size_bytes, toNum(candidate.size_bytes)),
+      width: typeof candidate.width === "number" ? candidate.width : null,
+      height: typeof candidate.height === "number" ? candidate.height : null,
+    };
+  }
+
+  return null;
 }

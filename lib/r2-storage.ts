@@ -1,5 +1,36 @@
 import { createHash, createHmac } from "node:crypto";
 
+/** Kiểm tra nghiêm ngặt `objectPath` (KHÔNG âm thầm lọc bỏ `.`/`..`; tương thích cả `tsc` lẫn Node ESM test runner). */
+function assertValidObjectPath(objectPath: string): { valid: true; normalized: string } | { valid: false; error: string } {
+  if (typeof objectPath !== "string" || objectPath.length === 0) {
+    return { valid: false, error: "Đường dẫn tệp bị rỗng." };
+  }
+  if (/[\u0000-\u001f\u007f]/.test(objectPath)) {
+    return { valid: false, error: "Đường dẫn tệp chứa ký tự điều khiển không hợp lệ." };
+  }
+  if (objectPath.includes("\\")) {
+    return { valid: false, error: "Đường dẫn tệp không được chứa dấu gạch chéo ngược." };
+  }
+  if (objectPath.startsWith("/")) {
+    return { valid: false, error: "Đường dẫn tệp không được là đường dẫn tuyệt đối." };
+  }
+  let decoded = objectPath;
+  try {
+    decoded = decodeURIComponent(objectPath);
+  } catch {
+    return { valid: false, error: "Đường dẫn tệp có mã hóa URL không hợp lệ." };
+  }
+  if (decoded.includes("\\") || /[\u0000-\u001f\u007f]/.test(decoded)) {
+    return { valid: false, error: "Đường dẫn tệp giải mã chứa ký tự không hợp lệ." };
+  }
+  const rawSegments = objectPath.split("/");
+  const decodedSegments = decoded.split("/");
+  if (rawSegments.some((s) => s === "" || s === "." || s === "..") || decodedSegments.some((s) => s === "" || s === "." || s === "..")) {
+    return { valid: false, error: "Đường dẫn tệp chứa thành phần traversal hoặc rỗng không hợp lệ." };
+  }
+  return { valid: true, normalized: objectPath };
+}
+
 export type R2StorageConfig = {
   accountId: string;
   accessKeyId: string;
@@ -93,15 +124,16 @@ function encodeRfc3986(value: string): string {
   return encodeURIComponent(value).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
 }
 
-function sanitizeSegments(objectPath: string): string[] {
-  return objectPath
-    .split("/")
-    .map((segment) => segment.trim())
-    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..");
+function assertAndSplitObjectPath(objectPath: string): string[] {
+  const check = assertValidObjectPath(objectPath);
+  if (!check.valid) {
+    throw new Error(check.error);
+  }
+  return check.normalized.split("/");
 }
 
 function encodeObjectPath(objectPath: string): string {
-  return sanitizeSegments(objectPath).map(encodeRfc3986).join("/");
+  return assertAndSplitObjectPath(objectPath).map(encodeRfc3986).join("/");
 }
 
 function sha256Hex(data: Buffer | Uint8Array | string): string {
@@ -208,8 +240,9 @@ export function buildR2PresignedGetUrl(options: {
   now?: Date;
 }): string | null {
   const { config, objectPath, expiresInSeconds = 300, now = new Date() } = options;
-  const segments = sanitizeSegments(objectPath);
-  if (segments.length === 0) return null;
+  const check = assertValidObjectPath(objectPath);
+  if (!check.valid) return null;
+  const segments = check.normalized.split("/");
 
   const clampedExpires = Math.min(3600, Math.max(30, Math.round(expiresInSeconds)));
   const encodedBucket = encodeRfc3986(config.bucketName);
@@ -310,10 +343,11 @@ export async function uploadToR2Storage(options: {
     );
   }
 
-  const segments = sanitizeSegments(options.objectPath);
-  if (segments.length === 0) {
-    throw new Error("Đường dẫn tệp trên Cloudflare R2 không hợp lệ.");
+  const check = assertValidObjectPath(options.objectPath);
+  if (!check.valid) {
+    throw new Error(`Đường dẫn tệp trên Cloudflare R2 không hợp lệ: ${check.error}`);
   }
+  const segments = check.normalized.split("/");
 
   const bytes = options.buffer instanceof Uint8Array ? options.buffer : new Uint8Array(options.buffer);
   const { url, headers } = buildR2SignedRequest({
@@ -355,8 +389,9 @@ export async function downloadFromR2Storage(
   const config = getR2StorageConfig();
   if (!config) return null;
 
-  const segments = sanitizeSegments(objectPath);
-  if (segments.length === 0) return null;
+  const check = assertValidObjectPath(objectPath);
+  if (!check.valid) return null;
+  const segments = check.normalized.split("/");
 
   const maxBytes = Math.max(1024, Math.round(options?.maxBytes ?? R2_DEFAULT_MAX_DOWNLOAD_BYTES));
 
@@ -416,8 +451,9 @@ export async function deleteFromR2Storage(objectPath: string): Promise<boolean> 
   const config = getR2StorageConfig();
   if (!config) return false;
 
-  const segments = sanitizeSegments(objectPath);
-  if (segments.length === 0) return false;
+  const check = assertValidObjectPath(objectPath);
+  if (!check.valid) return false;
+  const segments = check.normalized.split("/");
 
   const { url, headers } = buildR2SignedRequest({
     config,
@@ -453,17 +489,19 @@ export async function listR2FilesDetailed(
     };
   }
 
-  const rootSegments = sanitizeSegments(rootDirPath);
-  if (rootSegments.length === 0) {
+  const trimmedRoot = rootDirPath.replace(/\/+$/, "");
+  const rootCheck = assertValidObjectPath(trimmedRoot);
+  if (!rootCheck.valid) {
     return {
       complete: false,
       items: [],
       pagesScanned: 0,
       hasMore: false,
-      error: "Tiền tố thư mục R2 không hợp lệ.",
+      error: `Tiền tố thư mục R2 không hợp lệ: ${rootCheck.error}`,
     };
   }
-  const maxDepth = options?.maxDepth ?? 4;
+  const rootSegments = rootCheck.normalized.split("/");
+  const maxDepth = options?.maxDepth ?? Number.POSITIVE_INFINITY;
   const maxPages = Math.max(1, options?.maxPages ?? R2_MAX_PAGINATION_PAGES);
   const prefix = `${rootSegments.join("/")}/`;
 
@@ -471,6 +509,7 @@ export async function listR2FilesDetailed(
   const seenTokens = new Set<string>();
   let continuationToken: string | undefined;
   let pagesScanned = 0;
+  let skippedByDepth = 0;
 
   for (let page = 0; page < maxPages; page += 1) {
     pagesScanned += 1;
@@ -518,13 +557,29 @@ export async function listR2FilesDetailed(
     }
 
     const xml = await response.text();
+    if (!xml.includes("<ListBucketResult")) {
+      return {
+        complete: false,
+        items,
+        pagesScanned,
+        hasMore: true,
+        error: "Phản hồi XML từ Cloudflare R2 không hợp lệ (thiếu ListBucketResult).",
+      };
+    }
+
     const contentBlocks = xml.match(/<Contents>[\s\S]*?<\/Contents>/g) ?? [];
     for (const block of contentBlocks) {
       const key = extractXmlTag(block, "Key");
       if (!key || key.endsWith("/")) continue;
-      const keySegments = sanitizeSegments(key);
+      const keyCheck = assertValidObjectPath(key);
+      if (!keyCheck.valid) continue;
+      const keySegments = keyCheck.normalized.split("/");
       const relativeDepth = keySegments.length - rootSegments.length - 1;
-      if (relativeDepth < 0 || relativeDepth > maxDepth) continue;
+      if (relativeDepth < 0) continue;
+      if (relativeDepth > maxDepth) {
+        skippedByDepth += 1;
+        continue;
+      }
 
       const sizeRaw = extractXmlTag(block, "Size");
       const sizeBytes = sizeRaw ? Number.parseInt(sizeRaw, 10) : 0;
@@ -542,9 +597,30 @@ export async function listR2FilesDetailed(
       });
     }
 
-    const isTruncated = extractXmlTag(xml, "IsTruncated") === "true";
+    const isTruncatedRaw = extractXmlTag(xml, "IsTruncated");
+    const isTruncated = isTruncatedRaw === "true";
     const nextToken = extractXmlTag(xml, "NextContinuationToken");
-    if (!isTruncated || !nextToken) {
+
+    if (isTruncated && (!nextToken || !nextToken.trim())) {
+      return {
+        complete: false,
+        items,
+        pagesScanned,
+        hasMore: true,
+        error: "Cloudflare R2 trả IsTruncated=true nhưng thiếu NextContinuationToken.",
+      };
+    }
+
+    if (!isTruncated) {
+      if (skippedByDepth > 0) {
+        return {
+          complete: false,
+          items,
+          pagesScanned,
+          hasMore: false,
+          error: `Đã bỏ qua ${skippedByDepth} tệp vượt giới hạn maxDepth=${maxDepth}.`,
+        };
+      }
       return {
         complete: true,
         items,
@@ -552,7 +628,8 @@ export async function listR2FilesDetailed(
         hasMore: false,
       };
     }
-    if (seenTokens.has(nextToken)) {
+
+    if (seenTokens.has(nextToken!)) {
       return {
         complete: false,
         items,
@@ -561,8 +638,8 @@ export async function listR2FilesDetailed(
         error: "Phát hiện vòng lặp continuation token từ Cloudflare R2.",
       };
     }
-    seenTokens.add(nextToken);
-    continuationToken = nextToken;
+    seenTokens.add(nextToken!);
+    continuationToken = nextToken!;
   }
 
   return {
@@ -593,12 +670,16 @@ export async function deleteDirectoryFromR2StorageDetailed(dirPath: string): Pro
     return { complete: false, deleted: [], failed: [], error: "Chưa cấu hình Cloudflare R2." };
   }
 
-  const segments = sanitizeSegments(dirPath);
+  const dirCheck = assertValidObjectPath(dirPath.replace(/\/+$/, ""));
+  if (!dirCheck.valid) {
+    return { complete: false, deleted: [], failed: [], error: `Đường dẫn thư mục không hợp lệ: ${dirCheck.error}` };
+  }
+  const segments = dirCheck.normalized.split("/");
   if (segments.length < 2) {
     return { complete: false, deleted: [], failed: [], error: "Đường dẫn thư mục quá ngắn (tối thiểu 2 cấp)." };
   }
 
-  const listed = await listR2FilesDetailed(segments.join("/"), { maxDepth: 10 });
+  const listed = await listR2FilesDetailed(segments.join("/"), { maxDepth: Number.POSITIVE_INFINITY });
   if (!listed.complete) {
     return {
       complete: false,
@@ -703,8 +784,9 @@ export async function r2FileExists(objectPath: string): Promise<boolean> {
   const config = getR2StorageConfig();
   if (!config) return false;
 
-  const segments = sanitizeSegments(objectPath);
-  if (segments.length === 0) return false;
+  const check = assertValidObjectPath(objectPath);
+  if (!check.valid) return false;
+  const segments = check.normalized.split("/");
 
   const { url, headers } = buildR2SignedRequest({
     config,
