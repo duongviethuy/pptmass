@@ -11,6 +11,12 @@ import { buildLibraryImageUrl, normalizeAvatarDisplayUrl } from "@/lib/library-i
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections } from "@/lib/section-media";
 import { DEFAULT_SLIDE_PADDING, normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
+import {
+  getQuotaUsageLevel,
+  getStorageQuotaSnapshot,
+  type QuotaWarningLevel,
+  type StorageProviderName,
+} from "@/lib/storage-quota";
 import { isMissingTableError } from "@/lib/supabase/errors";
 import { createClient } from "@/lib/supabase/server";
 import {
@@ -35,11 +41,31 @@ export type ManagedUploadedFile = {
   extension: string;
   kind: "image" | "pdf";
   category: UploadedFileCategory;
+  storageProvider: StorageProviderName;
   sizeBytes: number;
+  originalSizeBytes: number;
+  savedBytes: number;
   lastChanged: string;
   lastChangedLabel: string;
   linkedTo: UploadedFileLink[];
   isOrphaned: boolean;
+};
+
+export type AccountQuotaSummary = {
+  userUsedBytes: number;
+  userReservedBytes: number;
+  userQuotaBytes: number;
+  userCustomQuotaBytes: number | null;
+  remainingBytes: number;
+  usagePercent: number;
+  level: QuotaWarningLevel;
+  userOriginalBytes: number;
+  userSavedBytes: number;
+  warnSoftPct: number;
+  warnMediumPct: number;
+  warnCriticalPct: number;
+  globalUsedBytes: number;
+  globalQuotaBytes: number;
 };
 
 export type AccountProfileData = {
@@ -98,11 +124,15 @@ export type AccountStats = {
   imageBytes: number;
   pdfBytes: number;
   orphanedBytes: number;
+  originalBytes: number;
+  savedBytes: number;
+  largestFileBytes: number;
 };
 
 export type AccountOverviewResult = {
   profile: AccountProfileData | null;
   stats: AccountStats;
+  quota: AccountQuotaSummary | null;
   files: ManagedUploadedFile[];
   storageConfigured: boolean;
   profileTableMissing: boolean;
@@ -173,6 +203,9 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     imageBytes: 0,
     pdfBytes: 0,
     orphanedBytes: 0,
+    originalBytes: 0,
+    savedBytes: 0,
+    largestFileBytes: 0,
   };
 
   const supabase = await createClient();
@@ -184,6 +217,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     return {
       profile: null,
       stats: emptyStats,
+      quota: null,
       files: [],
       storageConfigured: isR2StorageConfigured(),
       profileTableMissing: false,
@@ -199,13 +233,19 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
 
   const storageConfigured = isR2StorageConfigured();
 
-  // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát/kho ảnh của user, và toàn bộ tệp dưới `users/{userId}/`
-  const [profileRes, slidesRes, sectionsRes, songsRes, libraryImagesRes, allRawFiles, cookieStore] = await Promise.all([
+  // Tải song song: hồ sơ, bài trình chiếu/section/bài hát/kho ảnh, sổ cái `storage_objects`, snapshot quota và tệp R2
+  const [profileRes, slidesRes, sectionsRes, songsRes, libraryImagesRes, ledgerRes, quotaSnapshot, allRawFiles, cookieStore] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
     supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
     supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
     supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
-    supabase.from("library_images").select("id, object_path, display_name").eq("owner_id", user.id),
+    supabase.from("library_images").select("id, object_path, display_name, storage_provider").eq("owner_id", user.id),
+    supabase
+      .from("storage_objects")
+      .select("storage_provider, object_path, file_category, mime_type, actual_size_bytes, original_size_bytes, updated_at, lifecycle_status")
+      .eq("owner_id", user.id)
+      .in("lifecycle_status", ["active", "pending_cleanup"]),
+    getStorageQuotaSnapshot(supabase),
     storageConfigured ? listR2FilesRecursive(`users/${user.id}`, 4) : Promise.resolve([]),
     cookies(),
   ]);
@@ -306,6 +346,19 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     });
   }
 
+  const ledgerRows = (!ledgerRes.error && Array.isArray(ledgerRes.data)
+    ? (ledgerRes.data as Array<{
+        storage_provider: string;
+        object_path: string;
+        file_category: string;
+        mime_type: string;
+        actual_size_bytes: number;
+        original_size_bytes: number;
+        updated_at: string;
+      }>)
+    : []);
+  const ledgerByPath = new Map(ledgerRows.map((row) => [row.object_path, row]));
+
   const seenPaths = new Set<string>();
   const files: ManagedUploadedFile[] = [];
 
@@ -313,6 +366,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     if (seenPaths.has(raw.objectPath)) continue;
     seenPaths.add(raw.objectPath);
 
+    const ledgerRow = ledgerByPath.get(raw.objectPath);
     const kind = detectFileKind(raw.fileName, raw.contentType, raw.objectPath);
     const category = detectFileCategory(raw.objectPath, user.id);
     const linkedTo = usageMap.get(raw.objectPath) ?? [];
@@ -323,6 +377,8 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       : category === "avatar-image"
         ? normalizeAvatarDisplayUrl(raw.publicUrl)
         : raw.publicUrl;
+    const sizeBytes = raw.sizeBytes;
+    const originalSizeBytes = Math.max(sizeBytes, Number(ledgerRow?.original_size_bytes ?? sizeBytes));
 
     files.push({
       objectPath: raw.objectPath,
@@ -331,9 +387,45 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       extension: getFileExtension(displayFileName),
       kind,
       category,
-      sizeBytes: raw.sizeBytes,
+      storageProvider: "r2",
+      sizeBytes,
+      originalSizeBytes,
+      savedBytes: Math.max(0, originalSizeBytes - sizeBytes),
       lastChanged: raw.lastChanged,
       lastChangedLabel: raw.lastChanged ? formatDateTimeVi(raw.lastChanged) : "Không rõ",
+      linkedTo,
+      isOrphaned: linkedTo.length === 0,
+    });
+  }
+
+  // Bổ sung các tệp chỉ có trong sổ cái (VD: tệp nằm trên Supabase Storage dự phòng) để không giấu dung lượng khỏi trang tài khoản
+  for (const ledgerRow of ledgerRows) {
+    if (seenPaths.has(ledgerRow.object_path)) continue;
+    seenPaths.add(ledgerRow.object_path);
+
+    const fileName = ledgerRow.object_path.split("/").pop() ?? ledgerRow.object_path;
+    const kind = detectFileKind(fileName, ledgerRow.mime_type, ledgerRow.object_path);
+    const category = detectFileCategory(ledgerRow.object_path, user.id);
+    const linkedTo = usageMap.get(ledgerRow.object_path) ?? [];
+    const libMeta = libraryByPath.get(ledgerRow.object_path);
+    const displayFileName = libMeta?.display_name?.trim() || fileName;
+    const displayUrl = libMeta ? buildLibraryImageUrl(libMeta.id) : "";
+    const sizeBytes = Math.max(0, Number(ledgerRow.actual_size_bytes ?? 0));
+    const originalSizeBytes = Math.max(sizeBytes, Number(ledgerRow.original_size_bytes ?? sizeBytes));
+
+    files.push({
+      objectPath: ledgerRow.object_path,
+      publicUrl: displayUrl,
+      fileName: displayFileName,
+      extension: getFileExtension(displayFileName),
+      kind,
+      category,
+      storageProvider: ledgerRow.storage_provider === "supabase" ? "supabase" : "r2",
+      sizeBytes,
+      originalSizeBytes,
+      savedBytes: Math.max(0, originalSizeBytes - sizeBytes),
+      lastChanged: ledgerRow.updated_at,
+      lastChangedLabel: ledgerRow.updated_at ? formatDateTimeVi(ledgerRow.updated_at) : "Không rõ",
       linkedTo,
       isOrphaned: linkedTo.length === 0,
     });
@@ -354,10 +446,18 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     imageBytes: 0,
     pdfBytes: 0,
     orphanedBytes: 0,
+    originalBytes: 0,
+    savedBytes: 0,
+    largestFileBytes: 0,
   };
 
   for (const file of files) {
     stats.totalBytes += file.sizeBytes;
+    stats.originalBytes += file.originalSizeBytes;
+    stats.savedBytes += file.savedBytes;
+    if (file.sizeBytes > stats.largestFileBytes) {
+      stats.largestFileBytes = file.sizeBytes;
+    }
     if (file.kind === "pdf") {
       stats.pdfFilesCount += 1;
       stats.pdfBytes += file.sizeBytes;
@@ -370,6 +470,40 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       stats.orphanedBytes += file.sizeBytes;
     }
   }
+
+  const quota: AccountQuotaSummary | null = quotaSnapshot
+    ? (() => {
+        const effectiveUsed = Math.max(quotaSnapshot.userUsedBytes, stats.totalBytes);
+        const { percent, level } = getQuotaUsageLevel(
+          effectiveUsed + quotaSnapshot.userReservedBytes,
+          quotaSnapshot.userQuotaBytes,
+          {
+            soft: quotaSnapshot.warnSoftPct,
+            medium: quotaSnapshot.warnMediumPct,
+            critical: quotaSnapshot.warnCriticalPct,
+          },
+        );
+        return {
+          userUsedBytes: effectiveUsed,
+          userReservedBytes: quotaSnapshot.userReservedBytes,
+          userQuotaBytes: quotaSnapshot.userQuotaBytes,
+          userCustomQuotaBytes: quotaSnapshot.userCustomQuotaBytes,
+          remainingBytes: Math.max(
+            0,
+            quotaSnapshot.userQuotaBytes - effectiveUsed - quotaSnapshot.userReservedBytes,
+          ),
+          usagePercent: percent,
+          level,
+          userOriginalBytes: Math.max(quotaSnapshot.userOriginalBytes, stats.originalBytes),
+          userSavedBytes: Math.max(quotaSnapshot.userSavedBytes, stats.savedBytes),
+          warnSoftPct: quotaSnapshot.warnSoftPct,
+          warnMediumPct: quotaSnapshot.warnMediumPct,
+          warnCriticalPct: quotaSnapshot.warnCriticalPct,
+          globalUsedBytes: quotaSnapshot.globalUsedBytes,
+          globalQuotaBytes: quotaSnapshot.globalQuotaBytes,
+        };
+      })()
+    : null;
 
   return {
     profile: {
@@ -406,6 +540,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       providerLabel,
     },
     stats,
+    quota,
     files,
     storageConfigured,
     profileTableMissing,

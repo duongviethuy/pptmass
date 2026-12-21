@@ -7,6 +7,11 @@ import { z } from "zod";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
 import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
+import {
+  deleteStoredObjectByProvider,
+  markStorageObjectsDeleted,
+  type StorageProviderName,
+} from "@/lib/storage-quota";
 import { DATE_ISO_RE } from "@/lib/format";
 import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
@@ -454,16 +459,33 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     return { status: "error", message: "Bạn không có quyền xóa tệp này." };
   }
 
-  // Tra cứu trước bản ghi `library_images` (nếu có) để vừa gỡ liên kết `/api/images/[id]` vừa xóa đồng bộ trong DB
-  const { data: libRow } = await supabase
-    .from("library_images")
-    .select("id")
-    .eq("owner_id", user.id)
-    .eq("object_path", trimmedPath)
-    .maybeSingle();
+  // Tra cứu đồng thời `library_images` và sổ cái `storage_objects` để xóa đúng provider (R2 hoặc Supabase)
+  const [{ data: libRow }, { data: ledgerRow }] = await Promise.all([
+    supabase
+      .from("library_images")
+      .select("id, storage_provider")
+      .eq("owner_id", user.id)
+      .eq("object_path", trimmedPath)
+      .maybeSingle(),
+    supabase
+      .from("storage_objects")
+      .select("storage_provider, bucket")
+      .eq("owner_id", user.id)
+      .eq("object_path", trimmedPath)
+      .maybeSingle(),
+  ]);
   const libraryImageId = (libRow as { id?: string } | null)?.id ?? null;
+  const provider: StorageProviderName =
+    ledgerRow?.storage_provider === "supabase" ||
+    (libRow as { storage_provider?: string } | null)?.storage_provider === "supabase"
+      ? "supabase"
+      : "r2";
 
-  const deleted = await deleteFromR2Storage(trimmedPath).catch(() => false);
+  const deleted = await deleteStoredObjectByProvider(supabase, {
+    provider,
+    bucket: ledgerRow?.bucket ?? undefined,
+    objectPath: trimmedPath,
+  });
   if (!deleted) {
     return { status: "error", message: "Không thể xóa tệp khỏi hệ thống lưu trữ. Vui lòng thử lại." };
   }
@@ -472,6 +494,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
   if (libraryImageId) {
     await supabase.from("library_images").delete().eq("id", libraryImageId).eq("owner_id", user.id);
   }
+  await markStorageObjectsDeleted(supabase, [trimmedPath], provider);
 
   let unlinkedCount = 0;
 
@@ -608,14 +631,36 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
   const deletedPaths: string[] = [];
   let skippedCount = 0;
 
+  const { data: ledgerRows } = await supabase
+    .from("storage_objects")
+    .select("object_path, storage_provider, bucket")
+    .eq("owner_id", user.id)
+    .in("object_path", candidatePaths);
+  const ledgerMap = new Map(
+    ((ledgerRows ?? []) as Array<{ object_path: string; storage_provider: string; bucket: string }>).map((r) => [
+      r.object_path,
+      r,
+    ]),
+  );
+
   for (const path of candidatePaths) {
     if (activePaths.has(path)) {
       skippedCount += 1;
       continue;
     }
-    const ok = await deleteFromR2Storage(path).catch(() => false);
+    const ledger = ledgerMap.get(path);
+    const provider: StorageProviderName = ledger?.storage_provider === "supabase" ? "supabase" : "r2";
+    const ok = await deleteStoredObjectByProvider(supabase, {
+      provider,
+      bucket: ledger?.bucket ?? undefined,
+      objectPath: path,
+    });
     if (ok) deletedPaths.push(path);
     else skippedCount += 1;
+  }
+
+  if (deletedPaths.length > 0) {
+    await markStorageObjectsDeleted(supabase, deletedPaths);
   }
 
   revalidatePath("/", "layout");

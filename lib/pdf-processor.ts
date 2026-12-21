@@ -1,15 +1,25 @@
+import { createHash } from "node:crypto";
+
 import * as mupdf from "mupdf";
 import { PDFDocument } from "pdf-lib";
 import sharp from "sharp";
 
 export const MAX_PDF_UPLOAD_BYTES = 30 * 1024 * 1024; // 30MB đầu vào tối đa
 export const MAX_PDF_PAGES = 30;
-/** Ngân sách dung lượng mục tiêu cho mỗi trang PDF sau khi nén: 200 KB/trang (2 trang <= 400 KB, 3 trang <= 600 KB...). */
-export const PDF_TARGET_BYTES_PER_PAGE = 200 * 1024;
+/** Ngân sách dung lượng mục tiêu cho mỗi trang PDF sau khi nén: 180 KB/trang. */
+export const PDF_TARGET_BYTES_PER_PAGE = 180 * 1024;
+/** Trần mềm tự chấp nhận cho mỗi trang PDF sau khi nén (350 KB/trang, giữ nốt nhạc sắc nét). */
+export const PDF_SOFT_CAP_BYTES_PER_PAGE = 350 * 1024;
+/** Trần cứng tối đa cho 1 tệp PDF sau nén (8 MB). Vượt trần cứng sẽ bị từ chối rõ ràng. */
+export const PDF_HARD_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+/** Sàn độ phân giải tối thiểu khi buộc phải rasterize trang scan: 200 PPI để nốt nhạc & dấu hóa rõ nét. */
+export const PDF_MIN_RASTER_PPI = 200;
 /** Chuẩn độ phân giải in ấn A4 300 PPI (2480 × 3508 px). */
 export const PDF_TARGET_PPI = 300;
 export const PDF_MAX_A4_WIDTH_PX = 2480;
 export const PDF_MAX_A4_HEIGHT_PX = 3508;
+
+export type PdfContentClass = "vector" | "scanned-grayscale" | "scanned-color" | "mixed";
 
 export type PdfValidationFailureCode =
   | "empty"
@@ -40,10 +50,18 @@ export type PdfCompressionResult = {
   originalBytes: number;
   compressedBytes: number;
   maxBudgetBytes: number;
+  softCapBytes: number;
+  hardMaxBytes: number;
+  pdfClass: PdfContentClass;
   strategy: "original" | "lossless-repack" | "raster-300ppi" | "raster-adaptive";
   appliedPpi: number;
   appliedQuality?: number;
   withinBudget: boolean;
+  withinSoftCap: boolean;
+  withinHardLimit: boolean;
+  sha256: string;
+  sourceSha256: string;
+  peakMemoryEstimateBytes: number;
 };
 
 /** Kiểm tra nhanh chữ ký nhị phân `%PDF-` trong 1024 byte đầu tiên. */
@@ -261,11 +279,12 @@ async function assembleJpegsToPdf(
 }
 
 /**
- * Xác thực & nén PDF tờ nhạc tối ưu cho lưu trữ trên Cloudflare R2:
+ * Xác thực & nén PDF bản nhạc theo hướng bảo toàn vector & giới hạn bộ nhớ chặt chẽ:
  * 1) Kiểm tra toàn diện PDF có khả dụng không (`validatePdfBuffer`).
- * 2) Nếu PDF gốc (hoặc sau nén không mất dữ liệu `useObjectStreams`) đã <= 200 KB/trang -> giữ nguyên nét vector!
- * 3) Nếu vượt 200 KB/trang -> render ở chuẩn 300 PPI (tối đa A4 2480 × 3508 px) bằng MuPDF WASM,
- *    tự phát hiện tờ nhạc đen trắng (Grayscale) và nén MozJPEG thích ứng theo ngân sách 200 KB × số trang.
+ * 2) Thử nén không mất dữ liệu (`useObjectStreams`). Nếu <= trần mềm (350 KB/trang) và <= trần cứng (8 MB)
+ *    thì GIỮ NGUYÊN 100% vector để nốt nhạc, lời và dấu hóa luôn sắc nét tuyệt đối khi xem & in.
+ * 3) Nếu vượt ngưỡng: xử lý tuần tự từng trang (tối đa 1 buffer RGB trong RAM tại một thời điểm,
+ *    hủy ngay `pixmap` sau khi mã hóa JPEG) với sàn tối thiểu 200 PPI (không làm mờ nốt nhạc).
  */
 export async function compressPdfForStorage(input: Buffer | Uint8Array): Promise<PdfCompressionResult> {
   const validation = await validatePdfBuffer(input);
@@ -274,11 +293,15 @@ export async function compressPdfForStorage(input: Buffer | Uint8Array): Promise
   }
 
   const originalBuf = Buffer.isBuffer(input) ? input : Buffer.from(input);
+  const sourceSha256 = createHash("sha256").update(originalBuf).digest("hex");
   const { pageCount, maxBudgetBytes, pages: pageDims } = validation;
+  const softCapBytes = Math.min(PDF_HARD_MAX_OUTPUT_BYTES, pageCount * PDF_SOFT_CAP_BYTES_PER_PAGE);
+  const hardMaxBytes = PDF_HARD_MAX_OUTPUT_BYTES;
 
-  // Bước 1: Thử nén không mất dữ liệu (object streams) — bảo toàn 100% độ sắc nét cho PDF vector (MuseScore, Encore, Finale...)
+  // Bước 1: Nén không mất dữ liệu (object streams) — bảo toàn 100% vector
   let losslessBuf = originalBuf;
   let usedRepack = false;
+  let pdfClass: PdfContentClass = "vector";
   try {
     const parsed = await PDFDocument.load(originalBuf, { ignoreEncryption: false });
     parsed.setTitle("");
@@ -292,131 +315,182 @@ export async function compressPdfForStorage(input: Buffer | Uint8Array): Promise
       usedRepack = true;
     }
   } catch {
-    // Nếu pdf-lib không repack được một số PDF cũ, chuyển sang bước raster 300 PPI nếu vượt ngân sách
+    // Nếu pdf-lib không repack được một số PDF cũ, chuyển sang bước tối ưu trang scan nếu vượt ngưỡng
   }
 
-  if (losslessBuf.byteLength <= maxBudgetBytes) {
-    return {
-      buffer: losslessBuf,
-      pageCount,
-      originalBytes: originalBuf.byteLength,
-      compressedBytes: losslessBuf.byteLength,
-      maxBudgetBytes,
-      strategy: usedRepack ? "lossless-repack" : "original",
-      appliedPpi: PDF_TARGET_PPI,
-      withinBudget: true,
-    };
-  }
-
-  // Bước 2: Render từng trang ở chuẩn 300 PPI (trần A4 2480 × 3508 px) bằng MuPDF
-  type RenderedPage = {
-    widthPt: number;
-    heightPt: number;
-    widthPx: number;
-    heightPx: number;
-    rgb: Buffer;
-    grayscale: boolean;
-  };
-
-  const renderedPages: RenderedPage[] = [];
-  const doc = mupdf.Document.openDocument(originalBuf, "application/pdf");
+  // Phát hiện nhanh phân loại nội dung PDF (vector vs scan vs mixed) mà không giữ RGB lâu trong RAM
+  const classifyDoc = mupdf.Document.openDocument(originalBuf, "application/pdf");
+  let vectorPages = 0;
+  let scannedPages = 0;
+  let colorPages = 0;
   try {
     for (let i = 0; i < pageCount; i += 1) {
-      const page = doc.loadPage(i);
+      const page = classifyDoc.loadPage(i);
       try {
-        const { widthPt, heightPt } = pageDims[i];
-        const scale = computePageTargetScale(widthPt, heightPt, PDF_TARGET_PPI);
-        const pixmap = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
-        try {
-          const widthPx = pixmap.getWidth();
-          const heightPx = pixmap.getHeight();
-          const pixels = pixmap.getPixels();
-          const grayscale = isNearGrayscaleRgb(pixels, widthPx, heightPx);
-          // Sao chép buffer RGB ra khỏi bộ nhớ WASM trước khi hủy pixmap
-          const rgb = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
-          renderedPages.push({ widthPt, heightPt, widthPx, heightPx, rgb: Buffer.from(rgb), grayscale });
-        } finally {
-          pixmap.destroy();
+        const text = page.toStructuredText("").asText().trim();
+        const hasVectorText = text.length > 20;
+        if (hasVectorText) {
+          vectorPages += 1;
+        } else {
+          scannedPages += 1;
+          const thumb = page.toPixmap(mupdf.Matrix.scale(0.35, 0.35), mupdf.ColorSpace.DeviceRGB, false);
+          try {
+            const isGray = isNearGrayscaleRgb(thumb.getPixels(), thumb.getWidth(), thumb.getHeight());
+            if (!isGray) colorPages += 1;
+          } finally {
+            thumb.destroy();
+          }
         }
       } finally {
         page.destroy();
       }
     }
   } finally {
-    doc.destroy();
+    classifyDoc.destroy();
   }
 
-  // Bước 3: Nén thích ứng giữ tối đa 300 PPI trước, sau đó mới hạ dần PPI nếu trang quá phức tạp/nhiều màu
+  if (scannedPages === 0) {
+    pdfClass = "vector";
+  } else if (vectorPages === 0) {
+    pdfClass = colorPages > 0 ? "scanned-color" : "scanned-grayscale";
+  } else {
+    pdfClass = "mixed";
+  }
+
+  const finalize = (
+    buffer: Buffer,
+    strategy: PdfCompressionResult["strategy"],
+    appliedPpi: number,
+    appliedQuality: number | undefined,
+    peakMemoryEstimateBytes: number,
+  ): PdfCompressionResult => {
+    const compressedBytes = buffer.byteLength;
+    return {
+      buffer,
+      pageCount,
+      originalBytes: originalBuf.byteLength,
+      compressedBytes,
+      maxBudgetBytes,
+      softCapBytes,
+      hardMaxBytes,
+      pdfClass,
+      strategy,
+      appliedPpi,
+      appliedQuality,
+      withinBudget: compressedBytes <= maxBudgetBytes,
+      withinSoftCap: compressedBytes <= softCapBytes,
+      withinHardLimit: compressedBytes <= hardMaxBytes,
+      sha256: createHash("sha256").update(buffer).digest("hex"),
+      sourceSha256,
+      peakMemoryEstimateBytes,
+    };
+  };
+
+  // Bảo toàn 100% vector khi PDF nằm trong ngân sách mục tiêu (180 KB/trang) hoặc là PDF vector <= trần mềm (350 KB/trang)
+  if (
+    losslessBuf.byteLength <= maxBudgetBytes ||
+    (pdfClass === "vector" && losslessBuf.byteLength <= softCapBytes && losslessBuf.byteLength <= hardMaxBytes)
+  ) {
+    return finalize(
+      losslessBuf,
+      usedRepack ? "lossless-repack" : "original",
+      PDF_TARGET_PPI,
+      undefined,
+      losslessBuf.byteLength,
+    );
+  }
+
+  // Bước 2: Tối ưu tuần tự từng trang với giới hạn bộ nhớ chặt chẽ (chỉ 1 buffer RGB trong RAM tại 1 thời điểm)
+  // và TUÂN THỦ SÀN 200 PPI để giữ nguyên độ sắc nét của nốt nhạc, dấu hóa, dấu luyến.
   const attempts: { ppi: number; quality: number }[] = [
-    // Ưu tiên tuyệt đối chuẩn 300 PPI (2480 × 3508 px)
     { ppi: 300, quality: 78 },
     { ppi: 300, quality: 62 },
-    { ppi: 300, quality: 48 },
-    { ppi: 300, quality: 36 },
-    // Chỉ hạ PPI khi 300 PPI vẫn lớn hơn 200 KB/trang (VD: ảnh scan màu độ phức tạp cao)
-    { ppi: 240, quality: 52 },
-    { ppi: 240, quality: 38 },
+    { ppi: 250, quality: 66 },
+    { ppi: 250, quality: 52 },
+    { ppi: 200, quality: 62 },
     { ppi: 200, quality: 48 },
-    { ppi: 200, quality: 35 },
-    { ppi: 165, quality: 42 },
-    { ppi: 140, quality: 36 },
-    { ppi: 115, quality: 30 },
+    { ppi: PDF_MIN_RASTER_PPI, quality: 42 },
   ];
 
   let bestResult: { buffer: Buffer; ppi: number; quality: number } | null = null;
+  let peakMemoryEstimateBytes = originalBuf.byteLength;
 
-  for (const attempt of attempts) {
-    const scaleFactor = attempt.ppi / PDF_TARGET_PPI;
-    const encodedPages = await Promise.all(
-      renderedPages.map(async (page) => ({
-        widthPt: page.widthPt,
-        heightPt: page.heightPt,
-        jpeg: await encodeRenderedPageToJpeg(
-          page.rgb,
-          page.widthPx,
-          page.heightPx,
-          page.grayscale,
+  const doc = mupdf.Document.openDocument(originalBuf, "application/pdf");
+  try {
+    for (const attempt of attempts) {
+      const encodedPages: { widthPt: number; heightPt: number; jpeg: Buffer }[] = [];
+
+      for (let i = 0; i < pageCount; i += 1) {
+        const page = doc.loadPage(i);
+        try {
+          const { widthPt, heightPt } = pageDims[i];
+          const scale = computePageTargetScale(widthPt, heightPt, attempt.ppi);
+          const pixmap = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
+          let jpeg: Buffer;
+          try {
+            const widthPx = pixmap.getWidth();
+            const heightPx = pixmap.getHeight();
+            const pixels = pixmap.getPixels();
+            const grayscale = isNearGrayscaleRgb(pixels, widthPx, heightPx);
+            const rgbCopy = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
+            peakMemoryEstimateBytes = Math.max(peakMemoryEstimateBytes, rgbCopy.byteLength);
+            jpeg = await encodeRenderedPageToJpeg(Buffer.from(rgbCopy), widthPx, heightPx, grayscale, attempt.quality, 1);
+          } finally {
+            pixmap.destroy();
+          }
+          encodedPages.push({ widthPt, heightPt, jpeg });
+        } finally {
+          page.destroy();
+        }
+      }
+
+      const candidatePdf = await assembleJpegsToPdf(encodedPages);
+      if (!bestResult || candidatePdf.byteLength < bestResult.buffer.byteLength) {
+        bestResult = { buffer: candidatePdf, ppi: attempt.ppi, quality: attempt.quality };
+      }
+
+      // Đạt ngân sách mục tiêu (180 KB/trang) hoặc trần mềm (350 KB/trang) thì dừng sớm, giữ chất lượng cao nhất
+      if (candidatePdf.byteLength <= maxBudgetBytes) {
+        return finalize(
+          candidatePdf,
+          attempt.ppi === PDF_TARGET_PPI ? "raster-300ppi" : "raster-adaptive",
+          attempt.ppi,
           attempt.quality,
-          scaleFactor,
-        ),
-      })),
-    );
-
-    const candidatePdf = await assembleJpegsToPdf(encodedPages);
-    if (!bestResult || candidatePdf.byteLength < bestResult.buffer.byteLength) {
-      bestResult = { buffer: candidatePdf, ppi: attempt.ppi, quality: attempt.quality };
+          peakMemoryEstimateBytes,
+        );
+      }
+      if (candidatePdf.byteLength <= softCapBytes && attempt.ppi <= 250) {
+        return finalize(
+          candidatePdf,
+          "raster-adaptive",
+          attempt.ppi,
+          attempt.quality,
+          peakMemoryEstimateBytes,
+        );
+      }
     }
-
-    if (candidatePdf.byteLength <= maxBudgetBytes) {
-      return {
-        buffer: candidatePdf,
-        pageCount,
-        originalBytes: originalBuf.byteLength,
-        compressedBytes: candidatePdf.byteLength,
-        maxBudgetBytes,
-        strategy: attempt.ppi === PDF_TARGET_PPI ? "raster-300ppi" : "raster-adaptive",
-        appliedPpi: attempt.ppi,
-        appliedQuality: attempt.quality,
-        withinBudget: true,
-      };
-    }
+  } finally {
+    doc.destroy();
   }
 
-  // Trường hợp cực hiếm vẫn vượt nhẹ ngân sách: chọn bản nhỏ nhất giữa losslessBuf và bestResult
-  const finalBuf =
-    bestResult && bestResult.buffer.byteLength < losslessBuf.byteLength ? bestResult.buffer : losslessBuf;
+  // Chọn bản nhỏ nhất nhưng bảo đảm không làm xấu bản vector nếu lossless đã nằm trong trần cứng
+  const candidateBest = bestResult;
+  const useLossless =
+    !candidateBest ||
+    losslessBuf.byteLength <= candidateBest.buffer.byteLength ||
+    (pdfClass === "vector" && losslessBuf.byteLength <= hardMaxBytes);
 
-  return {
-    buffer: finalBuf,
-    pageCount,
-    originalBytes: originalBuf.byteLength,
-    compressedBytes: finalBuf.byteLength,
-    maxBudgetBytes,
-    strategy: finalBuf === losslessBuf ? "lossless-repack" : "raster-adaptive",
-    appliedPpi: bestResult?.ppi ?? PDF_TARGET_PPI,
-    appliedQuality: bestResult?.quality,
-    withinBudget: finalBuf.byteLength <= maxBudgetBytes,
-  };
+  if (useLossless) {
+    return finalize(losslessBuf, "lossless-repack", PDF_TARGET_PPI, undefined, peakMemoryEstimateBytes);
+  }
+
+  return finalize(
+    candidateBest.buffer,
+    "raster-adaptive",
+    candidateBest.ppi,
+    candidateBest.quality,
+    peakMemoryEstimateBytes,
+  );
 }
 
 const VNI_LOOKUP: Record<string, string> = {

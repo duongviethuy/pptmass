@@ -16,12 +16,20 @@ import {
   uploadToR2Storage,
 } from "@/lib/r2-storage";
 import { checkRateLimit } from "@/lib/rate-limit";
+import {
+  commitStorageReservation,
+  deleteStoredObjectByProvider,
+  findExistingUserImageBySha,
+  markStorageObjectsDeleted,
+  markStoragePendingCleanup,
+  releaseStorageReservation,
+  reserveStorageQuota,
+  type StorageFileCategory,
+  type StorageProviderName,
+} from "@/lib/storage-quota";
 import { isMissingColumnError, isMissingTableError } from "@/lib/supabase/errors";
 import {
   IMAGE_ALLOWED_MIME_TYPES,
-  IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
-  IMAGE_FULL_HD_MAX_HEIGHT,
-  IMAGE_FULL_HD_MAX_WIDTH,
   IMAGE_MAX_INPUT_BYTES,
   ImageValidationError,
   validateAndCompressImage,
@@ -148,15 +156,43 @@ export async function POST(request: NextRequest) {
 
     const inputBuffer = Buffer.from(await entry.arrayBuffer());
     const compressed = await validateAndCompressImage(inputBuffer, {
-      maxBytes: scope === "avatar" ? 250 * 1024 : IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
-      maxWidth: scope === "avatar" ? 512 : IMAGE_FULL_HD_MAX_WIDTH,
-      maxHeight: scope === "avatar" ? 512 : IMAGE_FULL_HD_MAX_HEIGHT,
-      preserveTransparency: false,
-      allowWebpFallback: false,
+      profile: scope === "avatar" ? "avatar" : "photo",
     });
 
-    // Cấu trúc lưu trữ thống nhất trên Cloudflare R2 (`users/{userId}/...`):
-    // - Ảnh đại diện: users/{userId}/avatar.jpg (ghi đè trực tiếp, kèm ?v=timestamp để xóa cache trình duyệt)
+    const fileCategory: StorageFileCategory =
+      scope === "avatar"
+        ? "avatar-image"
+        : scope === "section"
+          ? "section-image"
+          : scope === "library"
+            ? "library-image"
+            : "slide-image";
+
+    // Khử trùng lặp âm thầm theo mã băm SHA-256 trong phạm vi CÙNG một người dùng (không tốn thêm dung lượng)
+    if (scope !== "avatar") {
+      const existing = await findExistingUserImageBySha(supabase, user.id, compressed.sha256);
+      if (existing) {
+        return NextResponse.json({
+          id: existing.id,
+          folderId: existing.folderId ?? validatedFolderId,
+          displayName: existing.displayName,
+          visibility: existing.visibility,
+          url: buildLibraryImageUrl(existing.id),
+          objectPath: existing.objectPath,
+          storage: existing.storageProvider,
+          width: existing.width ?? compressed.width,
+          height: existing.height ?? compressed.height,
+          sizeBytes: existing.sizeBytes || compressed.compressedBytes,
+          originalBytes: compressed.originalBytes,
+          savedPercent: compressed.savedPercent,
+          format: compressed.format,
+          reused: true,
+        });
+      }
+    }
+
+    // Cấu trúc lưu trữ thống nhất (`users/{userId}/...`):
+    // - Ảnh đại diện: users/{userId}/avatar.{ext} (ghi đè trực tiếp, kèm ?v=timestamp để xóa cache trình duyệt)
     // - Slide Thánh lễ: users/{userId}/slides/{slideId}/{ten-anh}
     // - Section cá nhân: users/{userId}/sections/{sectionId}/{ten-anh}
     // - Kho ảnh dùng chung: users/{userId}/library/{ten-anh}
@@ -171,7 +207,7 @@ export async function POST(request: NextRequest) {
     const objectPath = relativePath;
 
     const recordLibraryMetadata = async (
-      provider: "r2" | "supabase",
+      provider: StorageProviderName,
       savedObjectPath: string,
     ): Promise<{ id?: string; displayName: string; tableMissing: boolean }> => {
       const fallbackFileName = savedObjectPath.split("/").pop() ?? "Hinh-anh.jpg";
@@ -185,6 +221,8 @@ export async function POST(request: NextRequest) {
         visibility: effectiveVisibility,
         storage_provider: provider,
         size_bytes: compressed.compressedBytes,
+        original_size_bytes: compressed.originalBytes,
+        checksum_sha256: compressed.sha256,
         mime_type: compressed.contentType,
         width: compressed.width,
         height: compressed.height,
@@ -199,7 +237,7 @@ export async function POST(request: NextRequest) {
         return { displayName: cleanName, tableMissing: true };
       }
 
-      // Dự phòng nếu DB chưa thêm các cột mới `folder_id` / `storage_provider`
+      // Dự phòng nếu DB chưa thêm các cột mới `folder_id` / `storage_provider` / `checksum_sha256`
       if (firstTry.error && isMissingColumnError(firstTry.error)) {
         const legacyTry = await supabase
           .from("library_images")
@@ -224,12 +262,39 @@ export async function POST(request: NextRequest) {
       throw new Error("METADATA_INSERT_FAILED");
     };
 
-    if (isR2StorageConfigured()) {
-      const uploaded = await uploadToR2Storage({
-        buffer: compressed.buffer,
-        objectPath,
-        contentType: compressed.contentType,
-      });
+    const preferredProvider: StorageProviderName = isR2StorageConfigured() ? "r2" : "supabase";
+    const bucketName = preferredProvider === "r2" ? process.env.R2_BUCKET_NAME?.trim() || "r2" : STORAGE_BUCKET;
+
+    // Đặt chỗ quota nguyên tử TRƯỚC khi ghi byte thật lên kho lưu trữ
+    const reservation = await reserveStorageQuota(supabase, {
+      reservedBytes: compressed.compressedBytes,
+      fileCategory,
+      storageProvider: preferredProvider,
+      objectPath,
+    });
+    if (!reservation.allowed) {
+      return NextResponse.json(
+        {
+          error: reservation.message,
+          quotaExceeded: true,
+          reason: reservation.reason,
+        },
+        { status: reservation.reason === "account_disabled" ? 403 : reservation.reason === "rpc_error" ? 500 : 413 },
+      );
+    }
+
+    if (preferredProvider === "r2") {
+      let uploaded;
+      try {
+        uploaded = await uploadToR2Storage({
+          buffer: compressed.buffer,
+          objectPath,
+          contentType: compressed.contentType,
+        });
+      } catch (uploadErr) {
+        await releaseStorageReservation(supabase, reservation.reservationId);
+        throw uploadErr;
+      }
 
       let imageId: string | undefined;
       let displayName: string | undefined;
@@ -246,13 +311,39 @@ export async function POST(request: NextRequest) {
           }
         } catch {
           // Chống sinh file mồ côi trên R2 khi ghi metadata DB thất bại
-          await deleteFromR2Storage(uploaded.objectPath).catch(() => false);
+          const rolledBack = await deleteFromR2Storage(uploaded.objectPath).catch(() => false);
+          if (rolledBack) {
+            await releaseStorageReservation(supabase, reservation.reservationId);
+          } else {
+            await markStoragePendingCleanup(supabase, {
+              reservationId: reservation.reservationId,
+              storageProvider: "r2",
+              bucket: bucketName,
+              objectPath: uploaded.objectPath,
+              fileCategory,
+              mimeType: compressed.contentType,
+              actualSizeBytes: compressed.compressedBytes,
+            });
+          }
           return NextResponse.json(
             { error: "Không thể lưu thông tin ảnh vào cơ sở dữ liệu. Tệp tải lên đã được hoàn tác an toàn." },
             { status: 500 },
           );
         }
       }
+
+      await commitStorageReservation(supabase, {
+        reservationId: reservation.reservationId,
+        storageProvider: "r2",
+        bucket: bucketName,
+        objectPath: uploaded.objectPath,
+        fileCategory,
+        mimeType: compressed.contentType,
+        actualSizeBytes: compressed.compressedBytes,
+        originalSizeBytes: compressed.originalBytes,
+        checksumSha256: compressed.sha256,
+        sourceSha256: compressed.sourceSha256,
+      });
 
       return NextResponse.json({
         id: imageId,
@@ -268,6 +359,8 @@ export async function POST(request: NextRequest) {
         originalBytes: compressed.originalBytes,
         savedPercent: compressed.savedPercent,
         format: compressed.format,
+        hasTransparency: compressed.hasTransparency,
+        profile: compressed.profile,
       });
     }
 
@@ -282,6 +375,18 @@ export async function POST(request: NextRequest) {
       if (scope === "avatar") {
         const signed = await supabase.storage.from(STORAGE_BUCKET).createSignedUrl(relativePath, 3600);
         if (signed.data?.signedUrl) {
+          await commitStorageReservation(supabase, {
+            reservationId: reservation.reservationId,
+            storageProvider: "supabase",
+            bucket: STORAGE_BUCKET,
+            objectPath: relativePath,
+            fileCategory,
+            mimeType: compressed.contentType,
+            actualSizeBytes: compressed.compressedBytes,
+            originalSizeBytes: compressed.originalBytes,
+            checksumSha256: compressed.sha256,
+            sourceSha256: compressed.sourceSha256,
+          });
           return NextResponse.json({
             url: signed.data.signedUrl,
             objectPath: relativePath,
@@ -292,12 +397,27 @@ export async function POST(request: NextRequest) {
             originalBytes: compressed.originalBytes,
             savedPercent: compressed.savedPercent,
             format: compressed.format,
+            hasTransparency: compressed.hasTransparency,
+            profile: compressed.profile,
           });
         }
+        await releaseStorageReservation(supabase, reservation.reservationId);
       } else {
         try {
           const metaRes = await recordLibraryMetadata("supabase", relativePath);
           if (metaRes.id) {
+            await commitStorageReservation(supabase, {
+              reservationId: reservation.reservationId,
+              storageProvider: "supabase",
+              bucket: STORAGE_BUCKET,
+              objectPath: relativePath,
+              fileCategory,
+              mimeType: compressed.contentType,
+              actualSizeBytes: compressed.compressedBytes,
+              originalSizeBytes: compressed.originalBytes,
+              checksumSha256: compressed.sha256,
+              sourceSha256: compressed.sourceSha256,
+            });
             return NextResponse.json({
               id: metaRes.id,
               folderId: validatedFolderId,
@@ -312,16 +432,37 @@ export async function POST(request: NextRequest) {
               originalBytes: compressed.originalBytes,
               savedPercent: compressed.savedPercent,
               format: compressed.format,
+              hasTransparency: compressed.hasTransparency,
+              profile: compressed.profile,
             });
           }
         } catch {
-          await supabase.storage.from(STORAGE_BUCKET).remove([relativePath]).catch(() => undefined);
+          const removed = await supabase.storage
+            .from(STORAGE_BUCKET)
+            .remove([relativePath])
+            .then(({ error }) => !error)
+            .catch(() => false);
+          if (removed) {
+            await releaseStorageReservation(supabase, reservation.reservationId);
+          } else {
+            await markStoragePendingCleanup(supabase, {
+              reservationId: reservation.reservationId,
+              storageProvider: "supabase",
+              bucket: STORAGE_BUCKET,
+              objectPath: relativePath,
+              fileCategory,
+              mimeType: compressed.contentType,
+              actualSizeBytes: compressed.compressedBytes,
+            });
+          }
           return NextResponse.json(
             { error: "Không thể lưu thông tin ảnh vào cơ sở dữ liệu. Tệp tải lên đã được hoàn tác an toàn." },
             { status: 500 },
           );
         }
       }
+    } else {
+      await releaseStorageReservation(supabase, reservation.reservationId);
     }
 
     const missingR2Vars = ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET_NAME"].filter(
@@ -360,16 +501,35 @@ export async function DELETE(request: NextRequest) {
     const body = (await request.json().catch(() => null)) as { objectPaths?: unknown } | null;
     const rawPaths = Array.isArray(body?.objectPaths) ? body.objectPaths : [];
 
-    let deleted = 0;
+    const deletedPaths: string[] = [];
     for (const item of rawPaths) {
       if (typeof item !== "string") continue;
       const trimmed = item.trim();
       if (!isObjectPathOwnedByUser(trimmed, user.id)) continue;
-      const ok = await deleteFromR2Storage(trimmed).catch(() => false);
-      if (ok) deleted += 1;
+
+      const { data: meta } = await supabase
+        .from("storage_objects")
+        .select("storage_provider, bucket")
+        .eq("owner_id", user.id)
+        .eq("object_path", trimmed)
+        .maybeSingle();
+
+      const provider: StorageProviderName = meta?.storage_provider === "supabase" ? "supabase" : "r2";
+      const ok = await deleteStoredObjectByProvider(supabase, {
+        provider,
+        bucket: meta?.bucket ?? undefined,
+        objectPath: trimmed,
+      });
+      if (ok) {
+        deletedPaths.push(trimmed);
+      }
     }
 
-    return NextResponse.json({ deleted });
+    if (deletedPaths.length > 0) {
+      await markStorageObjectsDeleted(supabase, deletedPaths);
+    }
+
+    return NextResponse.json({ deleted: deletedPaths.length });
   } catch (error) {
     console.error("[api/upload-image] Failed to rollback images:", error);
     return NextResponse.json({ error: "Không thể dọn dẹp ảnh tạm." }, { status: 500 });

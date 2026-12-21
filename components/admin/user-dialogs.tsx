@@ -21,6 +21,7 @@ import {
   adminSendPasswordReset,
   adminSetUserPasswordDirect,
   adminSetUserRole,
+  adminSetUserStorageQuota,
   adminToggleUserActive,
   adminUpdateUserProfile,
 } from "@/app/admin/actions";
@@ -829,6 +830,181 @@ export function DeleteUserDialog({
           >
             {isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <Trash2 className="size-3.5" />}
             Xóa vĩnh viễn
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/** Hộp thoại chỉ dành cho Admin: điều chỉnh hạn mức lưu trữ riêng (MB) hoặc đặt lại về mặc định theo vai trò. */
+export function StorageQuotaDialog({
+  user,
+  onClose,
+  onSuccess,
+  onNotify,
+}: {
+  user: AdminUserRecord;
+  onClose: () => void;
+  onSuccess: (updated: Partial<AdminUserRecord>) => void;
+  onNotify: (type: "success" | "error", message: string) => void;
+}) {
+  const [useDefault, setUseDefault] = useState(user.storageQuotaBytes === null);
+  const [quotaMbText, setQuotaMbText] = useState(
+    String(Math.max(0, Math.round((user.storageQuotaBytes ?? user.effectiveQuotaBytes) / (1024 * 1024)))),
+  );
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEscapeClose(onClose, isSubmitting);
+
+  const presets = [25, 50, 100, 250, 500, 1024];
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (isSubmitting) return;
+    setError(null);
+
+    let quotaMb: number | null = null;
+    if (!useDefault) {
+      const parsed = Number(quotaMbText.trim());
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1_048_576) {
+        setError("Hạn mức hợp lệ từ 0 MB đến 1.048.576 MB (1 TB).");
+        return;
+      }
+      quotaMb = Math.round(parsed);
+    }
+
+    setIsSubmitting(true);
+    try {
+      const res = await adminSetUserStorageQuota({
+        targetUserId: user.id,
+        targetEmail: user.email,
+        quotaMb,
+      });
+      if (res.status === "error") {
+        setError(res.message);
+        return;
+      }
+      onSuccess({
+        storageQuotaBytes: quotaMb === null ? null : quotaMb * 1024 * 1024,
+        effectiveQuotaBytes: quotaMb === null ? user.effectiveQuotaBytes : quotaMb * 1024 * 1024,
+      });
+      onNotify("success", res.message);
+      onClose();
+    } finally {
+      setIsSubmitting(false);
+    }
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="quota-dialog-title"
+      className="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-2xs"
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white shadow-2xl"
+      >
+        <div className="flex items-center justify-between rounded-t-2xl border-b border-slate-200 px-5 py-3.5">
+          <div>
+            <h3 id="quota-dialog-title" className="text-sm font-bold text-slate-900">
+              Điều chỉnh hạn mức lưu trữ
+            </h3>
+            <p className="text-xs text-slate-500">
+              {user.displayName} ({user.email})
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            aria-label="Đóng"
+            className="inline-flex size-7 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        <div className="space-y-4 p-5 text-xs">
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-slate-600">
+            Đang dùng: <strong className="text-slate-900">{formatFileSize(user.usedStorageBytes)}</strong> (
+            {user.usedFilesCount} tệp) · Hạn mức hiện tại:{" "}
+            <strong className="text-slate-900">{formatFileSize(user.effectiveQuotaBytes)}</strong>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 font-semibold text-slate-800">
+            <input
+              type="checkbox"
+              checked={useDefault}
+              onChange={(e) => setUseDefault(e.target.checked)}
+              className="size-4 rounded border-slate-300 text-violet-700 focus:ring-violet-200"
+            />
+            Dùng hạn mức mặc định theo vai trò ({ROLE_BADGE_META[user.role].shortLabel})
+          </label>
+
+          {!useDefault && (
+            <div className="space-y-2.5">
+              <div>
+                <label htmlFor="user-quota-mb-input" className="mb-1 block font-semibold text-slate-700">
+                  Hạn mức riêng (MB)
+                </label>
+                <input
+                  id="user-quota-mb-input"
+                  type="number"
+                  min={0}
+                  max={1048576}
+                  step={1}
+                  value={quotaMbText}
+                  onChange={(e) => setQuotaMbText(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3 text-slate-900 outline-none focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {presets.map((mb) => (
+                  <button
+                    key={mb}
+                    type="button"
+                    onClick={() => setQuotaMbText(String(mb))}
+                    className={cn(
+                      "rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition",
+                      Number(quotaMbText) === mb
+                        ? "border-violet-300 bg-violet-50 text-violet-800"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
+                    )}
+                  >
+                    {mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {error && (
+            <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 font-medium text-rose-700">
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 rounded-b-2xl border-t border-slate-200 bg-slate-50/70 px-5 py-3">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={onClose}
+            className="h-9 rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            Hủy
+          </button>
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white hover:bg-violet-800 disabled:opacity-45"
+          >
+            {isSubmitting ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+            Lưu hạn mức
           </button>
         </div>
       </form>

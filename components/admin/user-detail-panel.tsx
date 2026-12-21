@@ -29,7 +29,7 @@ import type { AdminUserRecord } from "@/lib/admin";
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export type UserDetailActionType = "edit" | "role" | "status" | "password" | "delete";
+export type UserDetailActionType = "edit" | "role" | "quota" | "status" | "password" | "delete";
 
 export function UserDetailPanel({
   user,
@@ -160,7 +160,10 @@ export function UserDetailPanel({
                 <HardDrive className="size-3.5 text-emerald-600" /> Dung lượng lưu trữ
               </span>
               <p className="mt-1 truncate text-xs font-extrabold tabular-nums text-slate-900">
-                {formatFileSize(user.usedStorageBytes)} ({user.usedFilesCount})
+                {formatFileSize(user.usedStorageBytes)} / {formatFileSize(user.effectiveQuotaBytes)}
+              </p>
+              <p className="text-[10px] text-slate-500">
+                {user.usedFilesCount} tệp · {user.storageQuotaBytes !== null ? "Hạn mức riêng" : "Mặc định vai trò"}
               </p>
             </div>
           </div>
@@ -265,6 +268,14 @@ export function UserDetailPanel({
             {user.isActive ? "Tạm khóa" : "Mở khóa"}
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => onAction("quota")}
+          className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-800 transition hover:bg-emerald-100"
+        >
+          <HardDrive className="size-3.5" /> Điều chỉnh hạn mức lưu trữ
+        </button>
 
         <button
           type="button"

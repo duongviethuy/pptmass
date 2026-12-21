@@ -1,5 +1,6 @@
 import { getCurrentUser, getUserRole, resolveProfileDisplayNames, type UserRole } from "@/lib/auth";
-import { isR2StorageConfigured, listR2FilesRecursive } from "@/lib/r2-storage";
+import { isR2StorageConfigured } from "@/lib/r2-storage";
+import { getStorageQuotaSnapshot } from "@/lib/storage-quota";
 import { formatDateTimeVi } from "@/lib/format";
 import { normalizeAvatarDisplayUrl } from "@/lib/library-images";
 import { isSupabaseAdminKeyConfigured } from "@/lib/supabase/admin";
@@ -32,6 +33,8 @@ export type AdminUserRecord = {
   sectionsCount: number;
   usedStorageBytes: number;
   usedFilesCount: number;
+  storageQuotaBytes: number | null;
+  effectiveQuotaBytes: number;
 };
 
 export type AdminModeratedSongItem = {
@@ -80,6 +83,14 @@ export type AdminSystemStats = {
   totalSections: number;
   totalStorageBytes: number;
   totalStorageFiles: number;
+  globalQuotaBytes: number;
+  globalReservedBytes: number;
+  memberQuotaBytes: number;
+  moderatorQuotaBytes: number;
+  adminQuotaBytes: number;
+  warnSoftPct: number;
+  warnMediumPct: number;
+  warnCriticalPct: number;
   signupTrend: AdminSignupTrendPoint[];
 };
 
@@ -124,14 +135,11 @@ type AdminUserRpcRow = {
   slides_count?: number | string | null;
   sections_count?: number | string | null;
   prayers_count?: number | string | null;
+  storage_quota_bytes?: number | string | null;
+  effective_quota_bytes?: number | string | null;
+  used_storage_bytes?: number | string | null;
+  used_files_count?: number | string | null;
 };
-
-function extractOwnerIdFromR2Path(objectPath: string): string | null {
-  const segments = objectPath.split("/").filter(Boolean);
-  // Cấu trúc chuẩn: users/{userId}/...
-  if (segments[0] === "users" && segments[1]) return segments[1];
-  return null;
-}
 
 function toNumber(val: number | string | null | undefined): number {
   if (typeof val === "number" && Number.isFinite(val)) return val;
@@ -220,6 +228,14 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         totalSections: 0,
         totalStorageBytes: 0,
         totalStorageFiles: 0,
+        globalQuotaBytes: 0,
+        globalReservedBytes: 0,
+        memberQuotaBytes: 0,
+        moderatorQuotaBytes: 0,
+        adminQuotaBytes: 0,
+        warnSoftPct: 70,
+        warnMediumPct: 85,
+        warnCriticalPct: 95,
         signupTrend: [],
       },
       rpcMissing: false,
@@ -231,8 +247,8 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
   const storageConfigured = isR2StorageConfigured();
   const serviceRoleConfigured = isSupabaseAdminKeyConfigured();
 
-  // Tải song song: RPC danh sách tài khoản, toàn bộ bài hát (công khai & riêng tư), nhật ký quản trị và thống kê dung lượng R2
-  const [usersRpcRes, publicSongsRes, auditLogsRes, allUserFiles] =
+  // Tải song song: RPC danh sách tài khoản (đã gộp usage từ sổ cái `storage_objects`), bài hát, nhật ký và cấu hình quota toàn hệ thống
+  const [usersRpcRes, publicSongsRes, auditLogsRes, quotaSnap] =
     await Promise.all([
       supabase.rpc("admin_list_users"),
       supabase
@@ -245,7 +261,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
         .select("id, actor_id, target_user_id, target_label, action, details, created_at")
         .order("created_at", { ascending: false })
         .limit(60),
-      storageConfigured ? listR2FilesRecursive("users", 5) : Promise.resolve([]),
+      getStorageQuotaSnapshot(supabase),
     ]);
 
   let rpcMissing = false;
@@ -262,29 +278,34 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     rawUserRows = (fallbackProfiles ?? []) as AdminUserRpcRow[];
   }
 
-  // Tổng hợp dung lượng lưu trữ thực tế theo từng userId từ Cloudflare R2
-  const storageByUser = new Map<string, { bytes: number; count: number }>();
+  const defaultMemberQuota = quotaSnap?.memberQuotaBytes ?? 52428800;
+  const defaultModQuota = quotaSnap?.moderatorQuotaBytes ?? 209715200;
+  const defaultAdminQuota = quotaSnap?.adminQuotaBytes ?? 524288000;
+
   let totalStorageBytes = 0;
   let totalStorageFiles = 0;
-
-  for (const file of allUserFiles) {
-    totalStorageBytes += file.sizeBytes;
-    totalStorageFiles += 1;
-    const ownerId = extractOwnerIdFromR2Path(file.objectPath);
-    if (ownerId) {
-      const prev = storageByUser.get(ownerId) ?? { bytes: 0, count: 0 };
-      prev.bytes += file.sizeBytes;
-      prev.count += 1;
-      storageByUser.set(ownerId, prev);
-    }
-  }
 
   const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
 
   const users: AdminUserRecord[] = rawUserRows.map((row) => {
-    const storageUsage = storageByUser.get(row.id) ?? { bytes: 0, count: 0 };
+    const usedBytes = toNumber(row.used_storage_bytes);
+    const usedFiles = toNumber(row.used_files_count);
+    totalStorageBytes += usedBytes;
+    totalStorageFiles += usedFiles;
+
     const role: UserRole =
       row.role === "admin" ? "admin" : row.role === "moderator" ? "moderator" : "member";
+    const customQuota =
+      row.storage_quota_bytes === null || row.storage_quota_bytes === undefined
+        ? null
+        : toNumber(row.storage_quota_bytes);
+    const fallbackRoleQuota =
+      role === "admin" ? defaultAdminQuota : role === "moderator" ? defaultModQuota : defaultMemberQuota;
+    const effectiveQuota =
+      row.effective_quota_bytes !== null && row.effective_quota_bytes !== undefined
+        ? toNumber(row.effective_quota_bytes)
+        : (customQuota ?? fallbackRoleQuota);
+
     return {
       id: row.id,
       email: row.email || "",
@@ -309,8 +330,10 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       songsCount: toNumber(row.songs_count),
       slidesCount: toNumber(row.slides_count),
       sectionsCount: toNumber(row.sections_count),
-      usedStorageBytes: storageUsage.bytes,
-      usedFilesCount: storageUsage.count,
+      usedStorageBytes: usedBytes,
+      usedFilesCount: usedFiles,
+      storageQuotaBytes: customQuota,
+      effectiveQuotaBytes: effectiveQuota,
     };
   });
 
@@ -449,8 +472,16 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       publicSongs: publicSongs.filter((s) => s.isPublic).length,
       totalSlides,
       totalSections,
-      totalStorageBytes,
+      totalStorageBytes: Math.max(totalStorageBytes, quotaSnap?.globalUsedBytes ?? 0),
       totalStorageFiles,
+      globalQuotaBytes: quotaSnap?.globalQuotaBytes ?? 5368709120,
+      globalReservedBytes: quotaSnap?.globalReservedBytes ?? 0,
+      memberQuotaBytes: defaultMemberQuota,
+      moderatorQuotaBytes: defaultModQuota,
+      adminQuotaBytes: defaultAdminQuota,
+      warnSoftPct: quotaSnap?.warnSoftPct ?? 70,
+      warnMediumPct: quotaSnap?.warnMediumPct ?? 85,
+      warnCriticalPct: quotaSnap?.warnCriticalPct ?? 95,
       signupTrend,
     },
     rpcMissing,
@@ -486,9 +517,8 @@ export async function queryAdminUsersPage(query: AdminUsersPageQuery): Promise<{
   const page = Math.max(1, Math.round(query.page ?? 1));
 
   const supabase = await createClient();
-  const storageConfigured = isR2StorageConfigured();
 
-  const [rpcRes, allUserFiles] = await Promise.all([
+  const [rpcRes, quotaSnap] = await Promise.all([
     supabase.rpc("admin_query_users", {
       p_search: search,
       p_role: role,
@@ -497,24 +527,26 @@ export async function queryAdminUsersPage(query: AdminUsersPageQuery): Promise<{
       p_page: page,
       p_page_size: pageSize,
     }),
-    storageConfigured ? listR2FilesRecursive("users", 5) : Promise.resolve([]),
+    getStorageQuotaSnapshot(supabase),
   ]);
 
-  const storageByUser = new Map<string, { bytes: number; count: number }>();
-  for (const file of allUserFiles) {
-    const ownerId = extractOwnerIdFromR2Path(file.objectPath);
-    if (ownerId) {
-      const prev = storageByUser.get(ownerId) ?? { bytes: 0, count: 0 };
-      prev.bytes += file.sizeBytes;
-      prev.count += 1;
-      storageByUser.set(ownerId, prev);
-    }
-  }
+  const defaultMemberQuota = quotaSnap?.memberQuotaBytes ?? 52428800;
+  const defaultModQuota = quotaSnap?.moderatorQuotaBytes ?? 209715200;
+  const defaultAdminQuota = quotaSnap?.adminQuotaBytes ?? 524288000;
 
   const mapRow = (row: AdminUserRpcRow): AdminUserRecord => {
-    const storageUsage = storageByUser.get(row.id) ?? { bytes: 0, count: 0 };
     const normalizedRole: UserRole =
       row.role === "admin" ? "admin" : row.role === "moderator" ? "moderator" : "member";
+    const customQuota =
+      row.storage_quota_bytes === null || row.storage_quota_bytes === undefined
+        ? null
+        : toNumber(row.storage_quota_bytes);
+    const fallbackRoleQuota =
+      normalizedRole === "admin"
+        ? defaultAdminQuota
+        : normalizedRole === "moderator"
+          ? defaultModQuota
+          : defaultMemberQuota;
     return {
       id: row.id,
       email: row.email || "",
@@ -539,8 +571,13 @@ export async function queryAdminUsersPage(query: AdminUsersPageQuery): Promise<{
       songsCount: toNumber(row.songs_count),
       slidesCount: toNumber(row.slides_count),
       sectionsCount: toNumber(row.sections_count),
-      usedStorageBytes: storageUsage.bytes,
-      usedFilesCount: storageUsage.count,
+      usedStorageBytes: toNumber(row.used_storage_bytes),
+      usedFilesCount: toNumber(row.used_files_count),
+      storageQuotaBytes: customQuota,
+      effectiveQuotaBytes:
+        row.effective_quota_bytes !== null && row.effective_quota_bytes !== undefined
+          ? toNumber(row.effective_quota_bytes)
+          : (customQuota ?? fallbackRoleQuota),
     };
   };
 

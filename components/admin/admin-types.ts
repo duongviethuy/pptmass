@@ -91,4 +91,14 @@ export const AUDIT_ACTION_META: Record<
     badgeClass: "border-rose-200 bg-rose-50 text-rose-800",
     category: "content",
   },
+  update_user_storage_quota: {
+    label: "Chỉnh hạn mức lưu trữ",
+    badgeClass: "border-violet-200 bg-violet-50 text-violet-800",
+    category: "user",
+  },
+  update_storage_config: {
+    label: "Cấu hình hạn mức hệ thống",
+    badgeClass: "border-indigo-200 bg-indigo-50 text-indigo-800",
+    category: "security",
+  },
 };

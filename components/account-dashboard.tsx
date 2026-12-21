@@ -52,7 +52,7 @@ import {
 } from "@/app/account/actions";
 import { AccountFileManager, formatFileSize } from "@/components/account-file-manager";
 import { AvatarCropModal } from "@/components/avatar-crop-modal";
-import type { AccountProfileData, AccountStats, ManagedUploadedFile } from "@/lib/account";
+import type { AccountProfileData, AccountQuotaSummary, AccountStats, ManagedUploadedFile } from "@/lib/account";
 import { rollbackUploadedImages, validateLocalImageFile } from "@/lib/pending-images";
 import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import {
@@ -90,6 +90,7 @@ function evaluatePasswordStrength(password: string): { score: number; label: str
 export default function AccountDashboard({
   initialProfile,
   initialStats,
+  initialQuota = null,
   initialFiles,
   storageConfigured,
   profileTableMissing = false,
@@ -97,6 +98,7 @@ export default function AccountDashboard({
 }: {
   initialProfile: AccountProfileData;
   initialStats: AccountStats;
+  initialQuota?: AccountQuotaSummary | null;
   initialFiles: ManagedUploadedFile[];
   storageConfigured: boolean;
   profileTableMissing?: boolean;
@@ -1444,6 +1446,7 @@ export default function AccountDashboard({
           {activeTab === "files" && (
             <AccountFileManager
               files={files}
+              quota={initialQuota}
               storageConfigured={storageConfigured}
               onFilesChange={(nextFiles) => {
                 const hadAvatarInFiles = Boolean(

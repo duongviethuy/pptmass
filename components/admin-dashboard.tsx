@@ -15,6 +15,7 @@ import {
   PasswordManageDialog,
   RoleChangeDialog,
   StatusConfirmDialog,
+  StorageQuotaDialog,
   UserEditDialog,
 } from "@/components/admin/user-dialogs";
 import { UsersTable } from "@/components/admin/users-table";
@@ -346,6 +347,15 @@ export default function AdminDashboard({
           user={selectedUser}
           onClose={() => setActiveUserDialog(null)}
           onSuccess={(nextRole) => handleRoleChanged(selectedUser, nextRole)}
+          onNotify={notify}
+        />
+      )}
+
+      {selectedUser && activeUserDialog === "quota" && (
+        <StorageQuotaDialog
+          user={selectedUser}
+          onClose={() => setActiveUserDialog(null)}
+          onSuccess={(patch) => patchUserRecord(selectedUser.id, patch)}
           onNotify={notify}
         />
       )}

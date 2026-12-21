@@ -28,7 +28,7 @@ import { useMemo, useState } from "react";
 import { cleanupOrphanedFiles, deleteUploadedFile } from "@/app/account/actions";
 import { PdfViewer } from "@/components/pdf-viewer";
 import { CustomSelect } from "@/components/ui/custom-select";
-import type { ManagedUploadedFile } from "@/lib/account";
+import type { AccountQuotaSummary, ManagedUploadedFile } from "@/lib/account";
 import { formatFileSize } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -39,10 +39,12 @@ type FileSort = "newest" | "largest" | "name";
 
 export function AccountFileManager({
   files,
+  quota = null,
   storageConfigured,
   onFilesChange,
 }: {
   files: ManagedUploadedFile[];
+  quota?: AccountQuotaSummary | null;
   storageConfigured: boolean;
   onFilesChange: (nextFiles: ManagedUploadedFile[]) => void;
 }) {
@@ -67,9 +69,13 @@ export function AccountFileManager({
     let imageBytes = 0;
     let pdfBytes = 0;
     let orphanedBytes = 0;
+    let savedBytes = 0;
+    let largestBytes = 0;
 
     for (const f of files) {
       totalBytes += f.sizeBytes;
+      savedBytes += f.savedBytes ?? 0;
+      if (f.sizeBytes > largestBytes) largestBytes = f.sizeBytes;
       if (f.kind === "pdf") {
         pdfCount += 1;
         pdfBytes += f.sizeBytes;
@@ -92,8 +98,25 @@ export function AccountFileManager({
       imageBytes,
       pdfBytes,
       orphanedBytes,
+      savedBytes,
+      largestBytes,
     };
   }, [files]);
+
+  const effectiveQuotaBytes = quota?.userQuotaBytes ?? 0;
+  const effectivePercent =
+    effectiveQuotaBytes > 0
+      ? Math.min(100, Math.round((summary.totalBytes / effectiveQuotaBytes) * 1000) / 10)
+      : 0;
+  const remainingBytes = effectiveQuotaBytes > 0 ? Math.max(0, effectiveQuotaBytes - summary.totalBytes) : 0;
+  const quotaBarTone =
+    effectivePercent >= 95
+      ? "bg-rose-600"
+      : effectivePercent >= 85
+        ? "bg-amber-500"
+        : effectivePercent >= 70
+          ? "bg-sky-500"
+          : "bg-violet-600";
 
   const filteredFiles = useMemo(() => {
     const keyword = query.trim().toLocaleLowerCase("vi-VN");
@@ -230,7 +253,15 @@ export function AccountFileManager({
               <h2 className="text-base font-bold text-slate-900">Kho tệp đã tải lên</h2>
               <p className="text-xs text-slate-500">
                 Tổng cộng <strong className="text-slate-800">{summary.totalCount} tệp</strong> ·{" "}
-                <strong className="text-slate-800">{formatFileSize(summary.totalBytes)}</strong> đã sử dụng
+                <strong className="text-slate-800">{formatFileSize(summary.totalBytes)}</strong>
+                {effectiveQuotaBytes > 0 ? (
+                  <>
+                    {" "}/ <strong className="text-slate-800">{formatFileSize(effectiveQuotaBytes)}</strong> (còn{" "}
+                    <strong className="text-emerald-700">{formatFileSize(remainingBytes)}</strong>)
+                  </>
+                ) : (
+                  " đã sử dụng"
+                )}
               </p>
             </div>
           </div>
@@ -246,6 +277,32 @@ export function AccountFileManager({
             </button>
           )}
         </div>
+
+        {/* Thanh hạn mức lưu trữ (chỉ hiện khi có snapshot quota từ server) */}
+        {effectiveQuotaBytes > 0 && (
+          <div className="mt-4 rounded-lg border border-slate-200/80 bg-slate-50/70 p-3">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-slate-700">
+                Mức sử dụng hạn mức ({effectivePercent}%)
+              </span>
+              <span className="text-slate-500">
+                {effectivePercent >= 95
+                  ? "Sắp hết dung lượng — hãy dọn tệp cũ hoặc liên hệ Admin."
+                  : effectivePercent >= 85
+                    ? "Cảnh báo: đã dùng hơn 85% hạn mức."
+                    : effectivePercent >= 70
+                      ? "Lưu ý: đã dùng hơn 70% hạn mức."
+                      : "Dung lượng trong ngưỡng an toàn."}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200/80">
+              <div
+                style={{ width: `${Math.max(effectivePercent > 0 ? 2 : 0, effectivePercent)}%` }}
+                className={cn("h-full transition-all", quotaBarTone)}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Thanh phân bổ dung lượng */}
         <div className="mt-4">
@@ -266,7 +323,7 @@ export function AccountFileManager({
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
             <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
                 <span className="size-2.5 rounded-sm bg-violet-600" /> Hình ảnh ({summary.imageCount})
@@ -281,9 +338,19 @@ export function AccountFileManager({
             </div>
             <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700">
-                <span className="size-2.5 rounded-sm bg-amber-500" /> Chưa sử dụng ({summary.orphanedCount})
+                <span className="size-2.5 rounded-sm bg-amber-500" /> Chưa dùng ({summary.orphanedCount})
               </span>
               <span className="text-xs font-bold text-slate-900">{formatFileSize(summary.orphanedBytes)}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2">
+              <span className="text-xs font-semibold text-slate-700">Tệp lớn nhất</span>
+              <span className="text-xs font-bold text-slate-900">{formatFileSize(summary.largestBytes)}</span>
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-slate-200/80 bg-emerald-50/60 px-3 py-2">
+              <span className="text-xs font-semibold text-emerald-800">Tiết kiệm nhờ nén</span>
+              <span className="text-xs font-bold text-emerald-700">
+                {formatFileSize(Math.max(summary.savedBytes, quota?.userSavedBytes ?? 0))}
+              </span>
             </div>
           </div>
         </div>

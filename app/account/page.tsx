@@ -48,6 +48,7 @@ async function AccountLoader({
     <AccountDashboard
       initialProfile={overview.profile}
       initialStats={overview.stats}
+      initialQuota={overview.quota}
       initialFiles={overview.files}
       storageConfigured={overview.storageConfigured}
       profileTableMissing={overview.profileTableMissing}

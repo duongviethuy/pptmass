@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import sharp, { type Metadata } from "sharp";
 
 export const IMAGE_ALLOWED_MIME_TYPES = new Set([
@@ -20,20 +22,92 @@ export const IMAGE_FULL_HD_MAX_HEIGHT = 1080;
 const MAX_INPUT_PIXELS = 100_000_000;
 
 export type ImageOutputFormat = "jpeg" | "png" | "webp";
+export type ImageCompressionProfile =
+  | "photo"
+  | "slide-background"
+  | "graphic"
+  | "transparent-asset"
+  | "avatar";
+
+export type ImageProfileSpec = {
+  maxInputBytes: number;
+  maxBytes: number;
+  maxWidth: number;
+  maxHeight: number;
+  minQuality: number;
+  maxQuality: number;
+  preserveTransparency: boolean;
+  allowWebpFallback: boolean;
+};
+
+export const IMAGE_PROFILES: Record<ImageCompressionProfile, ImageProfileSpec> = {
+  photo: {
+    maxInputBytes: IMAGE_MAX_INPUT_BYTES,
+    maxBytes: IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
+    maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
+    maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
+    minQuality: 55,
+    maxQuality: 88,
+    preserveTransparency: true,
+    allowWebpFallback: true,
+  },
+  "slide-background": {
+    maxInputBytes: IMAGE_MAX_INPUT_BYTES,
+    maxBytes: 900 * 1024,
+    maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
+    maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
+    minQuality: 52,
+    maxQuality: 86,
+    preserveTransparency: true,
+    allowWebpFallback: true,
+  },
+  graphic: {
+    maxInputBytes: IMAGE_MAX_INPUT_BYTES,
+    maxBytes: 750 * 1024,
+    maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
+    maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
+    minQuality: 60,
+    maxQuality: 90,
+    preserveTransparency: true,
+    allowWebpFallback: true,
+  },
+  "transparent-asset": {
+    maxInputBytes: IMAGE_MAX_INPUT_BYTES,
+    maxBytes: IMAGE_DEFAULT_MAX_OUTPUT_BYTES,
+    maxWidth: IMAGE_FULL_HD_MAX_WIDTH,
+    maxHeight: IMAGE_FULL_HD_MAX_HEIGHT,
+    minQuality: 62,
+    maxQuality: 92,
+    preserveTransparency: true,
+    allowWebpFallback: true,
+  },
+  avatar: {
+    maxInputBytes: IMAGE_MAX_INPUT_BYTES,
+    maxBytes: 200 * 1024,
+    maxWidth: 512,
+    maxHeight: 512,
+    minQuality: 58,
+    maxQuality: 88,
+    preserveTransparency: false,
+    allowWebpFallback: true,
+  },
+};
 
 export type CompressImageOptions = {
-  /** Dung lượng mục tiêu tối đa (bytes). Mặc định 980 KB (< 1MB). */
+  /** Cấu hình nén theo loại ảnh (photo, slide-background, graphic, transparent-asset, avatar). */
+  profile?: ImageCompressionProfile;
+  /** Dung lượng mục tiêu tối đa (bytes). Mặc định lấy theo profile (980 KB < 1MB). */
   maxBytes?: number;
-  /** Chiều rộng tối đa (mặc định 1920px - Full HD). */
+  /** Chiều rộng tối đa (mặc định theo profile: 1920px - Full HD). */
   maxWidth?: number;
-  /** Chiều cao tối đa (mặc định 1080px - Full HD). */
+  /** Chiều cao tối đa (mặc định theo profile: 1080px - Full HD). */
   maxHeight?: number;
   /**
-   * Giữ kênh trong suốt (PNG/WebP) nếu ảnh có alpha.
-   * Mặc định `false`: luôn chuyển đổi tất cả hình ảnh sang chuẩn `.jpg` (MozJPEG) để đồng nhất và tối ưu dung lượng.
+   * Giữ kênh trong suốt (PNG/WebP) nếu ảnh thực sự có alpha.
+   * Mặc định `true` (trừ profile `avatar`).
    */
   preserveTransparency?: boolean;
-  /** Cho phép chuyển sang WebP khi `preserveTransparency: true` hoặc khi cần dự phòng nén cực đoan. Mặc định `false` để giữ chuẩn JPEG. */
+  /** Cho phép chọn WebP khi nhẹ hơn MozJPEG hoặc giữ alpha tốt hơn. Mặc định `true`. */
   allowWebpFallback?: boolean;
 };
 
@@ -42,6 +116,7 @@ export type CompressedImageResult = {
   format: ImageOutputFormat;
   contentType: "image/jpeg" | "image/png" | "image/webp";
   extension: "jpg" | "png" | "webp";
+  profile: ImageCompressionProfile;
   width: number;
   height: number;
   originalWidth: number;
@@ -52,10 +127,19 @@ export type CompressedImageResult = {
   quality: number;
   hasTransparency: boolean;
   wasResized: boolean;
+  sha256: string;
+  sourceSha256: string;
 };
 
 export class ImageValidationError extends Error {
-  readonly code: "EMPTY" | "TOO_LARGE" | "UNSUPPORTED_FORMAT" | "CORRUPT" | "DIMENSION_INVALID";
+  readonly code:
+    | "EMPTY"
+    | "TOO_LARGE"
+    | "UNSUPPORTED_FORMAT"
+    | "CORRUPT"
+    | "DIMENSION_INVALID"
+    | "ANIMATED_NOT_SUPPORTED"
+    | "OUTPUT_TOO_LARGE";
 
   constructor(code: ImageValidationError["code"], message: string) {
     super(message);
@@ -262,11 +346,14 @@ export async function validateAndCompressImage(
     );
   }
 
-  const maxBytes = Math.max(64 * 1024, Math.round(options?.maxBytes ?? IMAGE_DEFAULT_MAX_OUTPUT_BYTES));
-  const maxWidth = Math.max(320, Math.round(options?.maxWidth ?? IMAGE_FULL_HD_MAX_WIDTH));
-  const maxHeight = Math.max(240, Math.round(options?.maxHeight ?? IMAGE_FULL_HD_MAX_HEIGHT));
-  const preserveTransparency = options?.preserveTransparency === true;
-  const allowWebpFallback = options?.allowWebpFallback === true;
+  const profileName: ImageCompressionProfile = options?.profile ?? "photo";
+  const profileSpec = IMAGE_PROFILES[profileName];
+  const maxBytes = Math.max(32 * 1024, Math.round(options?.maxBytes ?? profileSpec.maxBytes));
+  const maxWidth = Math.max(256, Math.round(options?.maxWidth ?? profileSpec.maxWidth));
+  const maxHeight = Math.max(240, Math.round(options?.maxHeight ?? profileSpec.maxHeight));
+  const preserveTransparency = options?.preserveTransparency ?? profileSpec.preserveTransparency;
+  const allowWebpFallback = options?.allowWebpFallback ?? profileSpec.allowWebpFallback;
+  const sourceSha256 = createHash("sha256").update(inputBuffer).digest("hex");
 
   let meta: Metadata;
   try {
@@ -277,7 +364,15 @@ export async function validateAndCompressImage(
 
   const supportedSharpFormats = new Set(["jpeg", "png", "webp", "gif", "avif", "heif", "tiff"]);
   if (!meta.format || !supportedSharpFormats.has(meta.format)) {
-    throw new ImageValidationError("UNSUPPORTED_FORMAT", "Chỉ hỗ trợ định dạng ảnh JPG, PNG, WebP hoặc GIF.");
+    throw new ImageValidationError("UNSUPPORTED_FORMAT", "Chỉ hỗ trợ định dạng ảnh JPG, PNG, WebP hoặc GIF tĩnh.");
+  }
+
+  // Từ chối ảnh động (GIF/WebP/HEIF động nhiều khung hình) vì bài trình chiếu chỉ hiển thị ảnh tĩnh
+  if ((meta.format === "gif" || meta.format === "webp" || meta.format === "heif") && (meta.pages ?? 1) > 1) {
+    throw new ImageValidationError(
+      "ANIMATED_NOT_SUPPORTED",
+      "Ảnh động (GIF/WebP động) chưa được hỗ trợ vì bài trình chiếu chỉ hiển thị ảnh tĩnh. Vui lòng chọn ảnh tĩnh JPG, PNG hoặc WebP.",
+    );
   }
 
   if (!meta.width || !meta.height || meta.width <= 0 || meta.height <= 0) {
@@ -321,14 +416,22 @@ export async function validateAndCompressImage(
     height: number,
   ): CompressedImageResult => {
     const compressedBytes = buffer.byteLength;
+    if (compressedBytes > maxBytes) {
+      throw new ImageValidationError(
+        "OUTPUT_TOO_LARGE",
+        `Ảnh sau khi nén tối ưu (${Math.round(compressedBytes / 1024)} KB) vẫn vượt giới hạn cho phép (${Math.round(maxBytes / 1024)} KB). Vui lòng giảm độ phân giải hoặc chọn ảnh nhẹ hơn.`,
+      );
+    }
     const savedPercent =
       originalBytes > 0 ? Math.max(0, Math.round(((originalBytes - compressedBytes) / originalBytes) * 100)) : 0;
     const fmt = FORMAT_META[format];
+    const sha256 = createHash("sha256").update(buffer).digest("hex");
     return {
       buffer,
       format,
       contentType: fmt.contentType,
       extension: fmt.extension,
+      profile: hasTransparency ? "transparent-asset" : profileName,
       width,
       height,
       originalWidth,
@@ -339,68 +442,85 @@ export async function validateAndCompressImage(
       quality,
       hasTransparency,
       wasResized: width < originalWidth || height < originalHeight || wasResized,
+      sha256,
+      sourceSha256,
     };
   };
 
-  // === NHÁNH 1: ẢNH CÓ NỀN TRONG SUỐT THỰC SỰ ===
+  // === NHÁNH 1: ẢNH CÓ NỀN TRONG SUỐT THỰC SỰ (logo, ảnh thánh tách nền, khung trang trí) ===
   if (hasTransparency) {
     // 1a. Thử giữ PNG nén cao không mất nét ở đúng Full HD
     const losslessPng = await sharp(fullHdBuffer)
       .png({ compressionLevel: 9, adaptiveFiltering: true, effort: 8 })
       .toBuffer();
-    if (losslessPng.byteLength <= maxBytes) {
-      return finalize(losslessPng, "png", 100, targetWidth, targetHeight);
-    }
 
-    // 1b. Dùng WebP có kênh alpha (nén nhẹ hơn PNG 3–6 lần, giữ nguyên 100% độ phân giải Full HD & viền trong suốt mượt)
-    if (allowWebpFallback) {
-      const webpAlpha = await binarySearchMaxQuality(
-        (q) => encodeWebp(fullHdBuffer, q, true),
-        62,
-        92,
-        maxBytes,
-      );
-      if (webpAlpha) {
-        return finalize(webpAlpha.buffer, "webp", webpAlpha.quality, targetWidth, targetHeight);
-      }
-    }
+    // 1b. Thử WebP có kênh alpha (thường nhẹ hơn PNG 3–6 lần, giữ nguyên viền trong suốt mượt)
+    const webpAlpha = allowWebpFallback
+      ? await binarySearchMaxQuality(
+          (q) => encodeWebp(fullHdBuffer, q, true),
+          profileSpec.minQuality,
+          Math.max(profileSpec.maxQuality, 90),
+          maxBytes,
+        )
+      : null;
 
-    // 1c. Thử PNG bảng màu 256 (palette quantization) ở Full HD
+    // 1c. Thử PNG bảng màu 256 (tốt cho logo/icon màu giới hạn)
     const palettePng = await sharp(fullHdBuffer)
       .png({ palette: true, quality: 85, compressionLevel: 9, effort: 8 })
       .toBuffer();
+
+    const candidates: Array<{ buffer: Buffer; format: ImageOutputFormat; quality: number }> = [];
+    if (losslessPng.byteLength <= maxBytes) {
+      candidates.push({ buffer: losslessPng, format: "png", quality: 100 });
+    }
     if (palettePng.byteLength <= maxBytes) {
-      return finalize(palettePng, "png", 85, targetWidth, targetHeight);
+      candidates.push({ buffer: palettePng, format: "png", quality: 85 });
+    }
+    if (webpAlpha && webpAlpha.buffer.byteLength <= maxBytes) {
+      candidates.push({ buffer: webpAlpha.buffer, format: "webp", quality: webpAlpha.quality });
+    }
+
+    if (candidates.length > 0) {
+      // Chọn phương án tiết kiệm dung lượng nhất mà vẫn nằm trong dải chất lượng an toàn
+      candidates.sort((a, b) => a.buffer.byteLength - b.buffer.byteLength);
+      const best = candidates[0];
+      return finalize(best.buffer, best.format, best.quality, targetWidth, targetHeight);
     }
   } else {
-    // === NHÁNH 2: MẶC ĐỊNH CHUYỂN VỀ JPEG (MOZJPEG FULL HD < 1MB) ===
-    // 2a. Tìm kiếm nhị phân chất lượng MozJPEG cao nhất (55..90) ở đúng độ phân giải Full HD
+    // === NHÁNH 2: ẢNH ĐỤC — TỰ CHỌN ĐỊNH DẠNG NHẸ NHẤT (MOZJPEG VS WEBP) ===
     const mozJpeg = await binarySearchMaxQuality(
       (q) => encodeMozJpeg(fullHdBuffer, q, maybeHasAlpha),
-      55,
-      90,
+      profileSpec.minQuality,
+      profileSpec.maxQuality,
       maxBytes,
     );
+
+    const webpBest = allowWebpFallback
+      ? await binarySearchMaxQuality(
+          (q) => encodeWebp(fullHdBuffer, q, false),
+          profileSpec.minQuality,
+          Math.min(88, profileSpec.maxQuality),
+          maxBytes,
+        )
+      : null;
+
+    if (mozJpeg && webpBest) {
+      // Nếu WebP nhẹ hơn ít nhất 8%, chọn WebP để tiết kiệm storage tối đa (export-pptx.ts đã giải mã WebP bằng sharp)
+      if (webpBest.buffer.byteLength < mozJpeg.buffer.byteLength * 0.92) {
+        return finalize(webpBest.buffer, "webp", webpBest.quality, targetWidth, targetHeight);
+      }
+      return finalize(mozJpeg.buffer, "jpeg", mozJpeg.quality, targetWidth, targetHeight);
+    }
+    if (webpBest) {
+      return finalize(webpBest.buffer, "webp", webpBest.quality, targetWidth, targetHeight);
+    }
     if (mozJpeg) {
       return finalize(mozJpeg.buffer, "jpeg", mozJpeg.quality, targetWidth, targetHeight);
     }
-
-    // 2b. Chỉ chuyển sang WebP nếu người gọi bật tường minh `allowWebpFallback: true`
-    if (allowWebpFallback) {
-      const webpBest = await binarySearchMaxQuality(
-        (q) => encodeWebp(fullHdBuffer, q, false),
-        58,
-        88,
-        maxBytes,
-      );
-      if (webpBest) {
-        return finalize(webpBest.buffer, "webp", webpBest.quality, targetWidth, targetHeight);
-      }
-    }
   }
 
-  // === NHÁNH 3: DỰ PHÒNG CỰC ĐOAN (chỉ gặp ở ảnh nhiễu trắng/pixel ngẫu nhiên 1920×1080) ===
-  const fallbackScales = [0.9, 0.8, 0.7, 0.6];
+  // === NHÁNH 3: DỰ PHÒNG CỰC ĐOAN (chỉ gặp ở ảnh nhiễu mật độ cao) — bắt buộc đạt <= maxBytes ===
+  const fallbackScales = [0.9, 0.8, 0.7, 0.6, 0.5];
   for (const scale of fallbackScales) {
     const scaled = await sharp(fullHdBuffer)
       .resize({
@@ -413,24 +533,24 @@ export async function validateAndCompressImage(
       .png({ compressionLevel: 1 })
       .toBuffer({ resolveWithObject: true });
 
-    const candidate = allowWebpFallback
+    const webpCandidate = allowWebpFallback
       ? await binarySearchMaxQuality((q) => encodeWebp(scaled.data, q, hasTransparency), 50, 82, maxBytes)
-      : await binarySearchMaxQuality((q) => encodeMozJpeg(scaled.data, q, maybeHasAlpha), 45, 82, maxBytes);
+      : null;
+    const jpegCandidate = !hasTransparency
+      ? await binarySearchMaxQuality((q) => encodeMozJpeg(scaled.data, q, maybeHasAlpha), 48, 82, maxBytes)
+      : null;
 
-    if (candidate) {
-      return finalize(
-        candidate.buffer,
-        allowWebpFallback ? "webp" : "jpeg",
-        candidate.quality,
-        scaled.info.width,
-        scaled.info.height,
-      );
+    if (webpCandidate && (!jpegCandidate || webpCandidate.buffer.byteLength <= jpegCandidate.buffer.byteLength)) {
+      return finalize(webpCandidate.buffer, "webp", webpCandidate.quality, scaled.info.width, scaled.info.height);
+    }
+    if (jpegCandidate) {
+      return finalize(jpegCandidate.buffer, "jpeg", jpegCandidate.quality, scaled.info.width, scaled.info.height);
     }
   }
 
-  // Tối thiểu tuyệt đối (luôn trả về định dạng mặc định JPEG nếu không bật WebP fallback)
-  const finalBuf = allowWebpFallback
-    ? await encodeWebp(fullHdBuffer, 45, hasTransparency)
-    : await encodeMozJpeg(fullHdBuffer, 42, maybeHasAlpha);
-  return finalize(finalBuf, allowWebpFallback ? "webp" : "jpeg", allowWebpFallback ? 45 : 42, targetWidth, targetHeight);
+  // Không bao giờ âm thầm trả về ảnh vượt `maxBytes`
+  throw new ImageValidationError(
+    "OUTPUT_TOO_LARGE",
+    `Ảnh này quá phức tạp và sau khi nén tối đa vẫn vượt giới hạn ${Math.round(maxBytes / 1024)} KB. Vui lòng chọn ảnh nhẹ hơn hoặc cắt nhỏ hơn.`,
+  );
 }

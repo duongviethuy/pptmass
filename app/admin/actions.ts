@@ -554,3 +554,115 @@ export async function adminModerateSong(input: {
     message: `Đã xóa bài hát "${input.songTitle}".`,
   };
 }
+
+/**
+ * Điều chỉnh hạn mức lưu trữ riêng cho từng tài khoản (chỉ Admin được phép).
+ * Truyền `quotaMb: null` để đưa tài khoản về hạn mức mặc định theo vai trò.
+ */
+export async function adminSetUserStorageQuota(input: {
+  targetUserId: string;
+  targetEmail?: string;
+  quotaMb: number | null;
+}): Promise<AdminActionResult> {
+  const admin = await requireAdmin();
+  if (!admin) {
+    return { status: "error", message: "Chỉ Admin mới có quyền điều chỉnh hạn mức lưu trữ tài khoản." };
+  }
+  if (!isValidUuid(input.targetUserId)) {
+    return { status: "error", message: "Mã tài khoản không hợp lệ." };
+  }
+
+  let nextQuotaBytes: number | null = null;
+  if (input.quotaMb !== null) {
+    if (!Number.isFinite(input.quotaMb) || input.quotaMb < 0 || input.quotaMb > 1_048_576) {
+      return { status: "error", message: "Hạn mức phải từ 0 MB đến 1.048.576 MB (1 TB)." };
+    }
+    nextQuotaBytes = Math.round(input.quotaMb * 1024 * 1024);
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_set_user_storage_quota", {
+    target_user_id: input.targetUserId,
+    next_quota_bytes: nextQuotaBytes,
+  });
+
+  if (error) {
+    console.error("[admin] Failed to set user storage quota:", error.code, error.message);
+    return { status: "error", message: "Không thể cập nhật hạn mức lưu trữ tài khoản. Vui lòng thử lại." };
+  }
+
+  await writeAuditLog(supabase, {
+    actorId: admin.id,
+    targetUserId: input.targetUserId,
+    targetLabel: input.targetEmail || input.targetUserId,
+    action: "update_user_storage_quota",
+    details: { quotaMb: input.quotaMb, quotaBytes: nextQuotaBytes },
+  });
+
+  revalidatePath("/admin");
+  revalidatePath("/account");
+  return {
+    status: "success",
+    message:
+      input.quotaMb === null
+        ? `Đã đặt lại hạn mức lưu trữ của ${input.targetEmail || "tài khoản"} về mặc định theo vai trò.`
+        : `Đã cập nhật hạn mức lưu trữ của ${input.targetEmail || "tài khoản"} thành ${input.quotaMb} MB.`,
+  };
+}
+
+/** Cập nhật cấu hình hạn mức lưu trữ toàn hệ thống và định mức mặc định theo vai trò (chỉ Admin). */
+export async function adminUpdateStorageConfig(input: {
+  globalQuotaMb: number;
+  memberQuotaMb: number;
+  moderatorQuotaMb: number;
+  adminQuotaMb: number;
+  warnSoftPct?: number;
+  warnMediumPct?: number;
+  warnCriticalPct?: number;
+}): Promise<AdminActionResult> {
+  const admin = await requireAdmin();
+  if (!admin) {
+    return { status: "error", message: "Chỉ Admin mới có quyền thay đổi cấu hình hạn mức hệ thống." };
+  }
+
+  const globalBytes = Math.round(input.globalQuotaMb * 1024 * 1024);
+  const memberBytes = Math.round(input.memberQuotaMb * 1024 * 1024);
+  const moderatorBytes = Math.round(input.moderatorQuotaMb * 1024 * 1024);
+  const adminBytes = Math.round(input.adminQuotaMb * 1024 * 1024);
+
+  if (globalBytes < 1024 * 1024 || memberBytes < 0 || moderatorBytes < 0 || adminBytes < 0) {
+    return { status: "error", message: "Giá trị hạn mức không hợp lệ (tối thiểu hệ thống 1 MB)." };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.rpc("admin_update_storage_config", {
+    p_global_quota_bytes: globalBytes,
+    p_member_quota_bytes: memberBytes,
+    p_moderator_quota_bytes: moderatorBytes,
+    p_admin_quota_bytes: adminBytes,
+    p_warn_soft_pct: input.warnSoftPct ?? 70,
+    p_warn_medium_pct: input.warnMediumPct ?? 85,
+    p_warn_critical_pct: input.warnCriticalPct ?? 95,
+  });
+
+  if (error) {
+    console.error("[admin] Failed to update storage config:", error.code, error.message);
+    return { status: "error", message: "Không thể lưu cấu hình hạn mức lưu trữ hệ thống." };
+  }
+
+  await writeAuditLog(supabase, {
+    actorId: admin.id,
+    targetLabel: "Cấu hình hạn mức hệ thống",
+    action: "update_storage_config",
+    details: {
+      globalQuotaMb: input.globalQuotaMb,
+      memberQuotaMb: input.memberQuotaMb,
+      moderatorQuotaMb: input.moderatorQuotaMb,
+      adminQuotaMb: input.adminQuotaMb,
+    },
+  });
+
+  revalidatePath("/admin");
+  revalidatePath("/account");
+  return { status: "success", message: "Đã lưu cấu hình hạn mức lưu trữ toàn hệ thống." };
+}

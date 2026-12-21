@@ -10,6 +10,14 @@ import {
   sanitizePreservedPdfFileName,
   uploadToR2Storage,
 } from "@/lib/r2-storage";
+import {
+  commitStorageReservation,
+  formatStorageBytesCompact,
+  markStorageObjectsDeleted,
+  releaseStorageReservation,
+  reserveStorageQuota,
+} from "@/lib/storage-quota";
+import { createClient } from "@/lib/supabase/server";
 import { MAX_PDF_UPLOAD_BYTES, compressPdfForStorage } from "@/lib/pdf-processor";
 
 export const maxDuration = 60;
@@ -65,6 +73,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
+    // Chặn cứng nếu tệp sau tối ưu vẫn vượt trần cứng 8 MB
+    if (!compressed.withinHardLimit) {
+      return NextResponse.json(
+        {
+          error: `Bản nhạc PDF sau khi nén tối ưu (${formatStorageBytesCompact(compressed.compressedBytes)}) vẫn vượt giới hạn tối đa ${formatStorageBytesCompact(compressed.hardMaxBytes)} mỗi tệp. Vui lòng tách bớt trang hoặc giảm dung lượng tệp gốc.`,
+          hardLimitExceeded: true,
+        },
+        { status: 413 },
+      );
+    }
+
+    const supabase = await createClient();
+
     // Giữ nguyên tên tệp PDF gốc người dùng tải lên; nếu trùng tên tệp đã có trong thư mục user thì tự thêm hậu tố (2), (3)...
     const fallbackSlug = buildSafeStorageSlug(songTitle, "sheet-nhac");
     const preservedName = sanitizePreservedPdfFileName(entry.name, fallbackSlug);
@@ -79,11 +100,53 @@ export async function POST(request: NextRequest) {
       objectPath = `users/${user.id}/songs/${finalFileName}`;
     }
 
-    const uploaded = await uploadToR2Storage({
-      buffer: compressed.buffer,
+    const bucketName = process.env.R2_BUCKET_NAME?.trim() || "r2";
+    const reservation = await reserveStorageQuota(supabase, {
+      reservedBytes: compressed.compressedBytes,
+      fileCategory: "song-pdf",
+      storageProvider: "r2",
       objectPath,
-      contentType: "application/pdf",
     });
+    if (!reservation.allowed) {
+      return NextResponse.json(
+        {
+          error: reservation.message,
+          quotaExceeded: true,
+          reason: reservation.reason,
+        },
+        { status: reservation.reason === "account_disabled" ? 403 : reservation.reason === "rpc_error" ? 500 : 413 },
+      );
+    }
+
+    let uploaded;
+    try {
+      uploaded = await uploadToR2Storage({
+        buffer: compressed.buffer,
+        objectPath,
+        contentType: "application/pdf",
+      });
+    } catch (uploadErr) {
+      await releaseStorageReservation(supabase, reservation.reservationId);
+      throw uploadErr;
+    }
+
+    await commitStorageReservation(supabase, {
+      reservationId: reservation.reservationId,
+      storageProvider: "r2",
+      bucket: bucketName,
+      objectPath: uploaded.objectPath,
+      fileCategory: "song-pdf",
+      mimeType: "application/pdf",
+      actualSizeBytes: compressed.compressedBytes,
+      originalSizeBytes: compressed.originalBytes,
+      checksumSha256: compressed.sha256,
+      sourceSha256: compressed.sourceSha256,
+    });
+
+    const savedPercent =
+      compressed.originalBytes > 0
+        ? Math.max(0, Math.round(((compressed.originalBytes - compressed.compressedBytes) / compressed.originalBytes) * 100))
+        : 0;
 
     return NextResponse.json({
       url: uploaded.publicUrl,
@@ -92,10 +155,16 @@ export async function POST(request: NextRequest) {
       pageCount: compressed.pageCount,
       originalBytes: compressed.originalBytes,
       compressedBytes: compressed.compressedBytes,
+      savedPercent,
       maxBudgetBytes: compressed.maxBudgetBytes,
+      softCapBytes: compressed.softCapBytes,
+      hardMaxBytes: compressed.hardMaxBytes,
+      pdfClass: compressed.pdfClass,
       strategy: compressed.strategy,
       appliedPpi: compressed.appliedPpi,
       withinBudget: compressed.withinBudget,
+      withinSoftCap: compressed.withinSoftCap,
+      withinHardLimit: compressed.withinHardLimit,
     });
   } catch (error) {
     console.error("[api/upload-song-pdf] Failed to process or upload PDF:", error);
@@ -123,8 +192,12 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Đường dẫn tệp không hợp lệ." }, { status: 400 });
     }
 
-    await deleteFromR2Storage(objectPath);
-    return NextResponse.json({ deleted: true });
+    const deleted = await deleteFromR2Storage(objectPath);
+    if (deleted) {
+      const supabase = await createClient();
+      await markStorageObjectsDeleted(supabase, [objectPath], "r2");
+    }
+    return NextResponse.json({ deleted });
   } catch (error) {
     console.error("[api/upload-song-pdf] Failed to delete PDF:", error);
     return NextResponse.json({ error: "Không thể xóa tệp PDF." }, { status: 500 });
