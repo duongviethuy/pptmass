@@ -16,8 +16,10 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 
 import { SECTION_META } from "@/components/editor/section-meta";
-import type { SavedSection } from "@/lib/pptmass-types";
-import { PRESET_THEMES, getCustomThemeBackgroundStyle } from "@/lib/slide-utils";
+import { PresentationSlideStage } from "@/components/presentation/presentation-slide-stage";
+import type { PresentationSlide } from "@/lib/presentation";
+import type { SavedSection, SlideAspectRatio, SlidePadding, Song } from "@/lib/pptmass-types";
+import { buildSectionSlides, resolveEffectiveSectionTheme } from "@/lib/slide-utils";
 import { cn } from "@/lib/utils";
 
 type SequenceKindOption = "text" | "image" | "saved";
@@ -29,6 +31,9 @@ const DEFAULT_TITLES: Record<"text" | "image", string> = {
 
 type AddSequenceModalProps = {
   savedSections: SavedSection[];
+  aspectRatio?: SlideAspectRatio;
+  slidePadding?: Partial<SlidePadding> | null;
+  songs?: Song[];
   onAddText: (title: string) => void;
   onAddImage: (title: string) => void;
   onAddSaved: (saved: SavedSection, title: string) => void;
@@ -36,13 +41,16 @@ type AddSequenceModalProps = {
 };
 
 /**
- * Modal "Thêm vào trình tự":
- * - Cho chọn 1 trong 3 loại: Bộ slide mới, Slide ảnh, Bộ slide đã lưu (Slide nhỏ đã lưu).
- * - Có khung xem trước (review) trực quan từng slide của bộ slide đã lưu đang chọn.
- * - Bắt buộc nhập tên trình tự (điền sẵn tên mặc định theo loại hoặc mẫu đã chọn).
+ * Hộp thoại "Thêm mục mới" vào bài trình chiếu:
+ * - 3 loại rõ ràng: Slide chữ, Slide ảnh, Slide nhỏ đã lưu.
+ * - Khung xem trước (review) render chuẩn tỉ lệ 1:1 bằng `PresentationSlideStage` — giống hệt khi soạn và trình chiếu.
+ * - Tự điền sẵn tên mặc định theo loại hoặc slide nhỏ đã chọn.
  */
 export function AddSequenceModal({
   savedSections,
+  aspectRatio = "16:9",
+  slidePadding,
+  songs = [],
   onAddText,
   onAddImage,
   onAddSaved,
@@ -80,64 +88,33 @@ export function AddSequenceModal({
     [savedSections, selectedSavedId, filteredSavedSections],
   );
 
-  const previewSlides = useMemo(() => {
+  // Dựng danh sách PresentationSlide thật (1:1 như màn hình soạn & trình chiếu) cho slide nhỏ đang chọn
+  const previewPresentationSlides = useMemo<PresentationSlide[]>(() => {
     if (!selectedSaved) return [];
     const data = selectedSaved.sectionData;
-    if (data.kind === "image") return [];
-    if (Array.isArray(data.slides) && data.slides.length > 0) {
-      return data.slides;
-    }
-    const fallbackBody = "content" in data && typeof data.content === "string" ? data.content : "";
-    return [
-      {
-        id: "preview-fallback",
-        heading: data.title || selectedSaved.title,
-        showHeading: true,
-        body: fallbackBody,
-        showBody: Boolean(fallbackBody),
-      },
-    ];
-  }, [selectedSaved]);
+    const linkedSong = data.kind === "song" ? songs.find((s) => s.id === data.songId) : undefined;
+    const sectionSlides = buildSectionSlides(data, linkedSong, aspectRatio, slidePadding);
+    const { themeId, customTheme } = resolveEffectiveSectionTheme(data, "pure-white");
 
-  const safePreviewIdx = previewSlides.length > 0 ? Math.min(previewSlideIdx, previewSlides.length - 1) : 0;
-  const activePreviewSlide = previewSlides[safePreviewIdx];
+    return sectionSlides.map((preview, index) => ({
+      globalIndex: index,
+      id: `${selectedSaved.id}::${preview.id}`,
+      sectionId: selectedSaved.id,
+      sectionTitle: data.title || selectedSaved.title,
+      sectionKind: selectedSaved.kind,
+      slideIndexInSection: index,
+      sectionSlideCount: sectionSlides.length,
+      themeId,
+      customTheme,
+      preview,
+    }));
+  }, [selectedSaved, songs, aspectRatio, slidePadding]);
 
-  const previewTheme = useMemo(() => {
-    const data = selectedSaved?.sectionData;
-    const defaultPreset = PRESET_THEMES["pure-white"];
-    if (!data || data.kind === "image") {
-      return {
-        canvasClass: defaultPreset.canvasClass,
-        titleClass: defaultPreset.titleClass,
-        bodyClass: defaultPreset.bodyClass,
-        backgroundStyle: undefined as React.CSSProperties | undefined,
-        titleColor: undefined as string | undefined,
-        bodyColor: undefined as string | undefined,
-      };
-    }
-    if (data.themeId === "custom" && data.customTheme) {
-      const isLightText = data.customTheme.textColor === "light";
-      return {
-        canvasClass: "border border-slate-200",
-        titleClass: isLightText ? "text-amber-300" : "text-red-600",
-        bodyClass: isLightText ? "text-white" : "text-slate-950",
-        backgroundStyle: getCustomThemeBackgroundStyle(data.customTheme),
-        titleColor: undefined as string | undefined,
-        bodyColor: undefined as string | undefined,
-      };
-    }
-    const preset =
-      (data.themeId && data.themeId !== "custom" ? PRESET_THEMES[data.themeId] : undefined) ??
-      defaultPreset;
-    return {
-      canvasClass: preset.canvasClass,
-      titleClass: preset.titleClass,
-      bodyClass: preset.bodyClass,
-      backgroundStyle: undefined as React.CSSProperties | undefined,
-      titleColor: undefined as string | undefined,
-      bodyColor: undefined as string | undefined,
-    };
-  }, [selectedSaved]);
+  const safePreviewIdx =
+    previewPresentationSlides.length > 0
+      ? Math.min(previewSlideIdx, previewPresentationSlides.length - 1)
+      : 0;
+  const activePreviewSlide = previewPresentationSlides[safePreviewIdx];
 
   function handleSelectKind(nextKind: SequenceKindOption) {
     setKind(nextKind);
@@ -168,7 +145,7 @@ export function AddSequenceModal({
     event.preventDefault();
     const cleanedTitle = title.trim();
     if (!cleanedTitle) {
-      setError("Vui lòng nhập tên trình tự trước khi thêm.");
+      setError("Vui lòng nhập tên mục trước khi thêm.");
       return;
     }
 
@@ -215,10 +192,10 @@ export function AddSequenceModal({
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div>
             <h2 id="add-sequence-modal-title" className="text-base font-extrabold text-slate-900">
-              Thêm vào trình tự
+              Thêm mục mới
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Chọn loại trình tự và đặt tên hiển thị cho mục mới.
+              Chọn loại mục muốn thêm vào bài trình chiếu và đặt tên hiển thị.
             </p>
           </div>
           <button
@@ -233,16 +210,16 @@ export function AddSequenceModal({
 
         {/* Body */}
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
-          {/* Chọn loại trình tự */}
+          {/* Chọn loại mục */}
           <div>
-            <p className="mb-2 text-xs font-bold text-slate-700">Loại trình tự</p>
+            <p className="mb-2 text-xs font-bold text-slate-700">Loại mục</p>
             <div className="grid grid-cols-3 gap-2">
               {(
                 [
                   {
                     id: "text",
-                    label: "Bộ slide mới",
-                    desc: "Soạn chữ, kinh, bài hát",
+                    label: "Slide chữ",
+                    desc: "Soạn chữ, bài hát",
                     icon: FileText,
                     activeCls: "border-violet-500 bg-violet-50/80 text-violet-800 ring-1 ring-violet-500/20",
                     iconCls: "bg-violet-100 text-violet-700",
@@ -257,8 +234,8 @@ export function AddSequenceModal({
                   },
                   {
                     id: "saved",
-                    label: "Bộ slide đã lưu",
-                    desc: "Từ slide nhỏ đã lưu",
+                    label: "Slide nhỏ đã lưu",
+                    desc: "Chọn mục đã lưu sẵn",
                     icon: Layers,
                     activeCls: "border-violet-500 bg-violet-50/80 text-violet-800 ring-1 ring-violet-500/20",
                     iconCls: "bg-violet-100 text-violet-700",
@@ -290,10 +267,10 @@ export function AddSequenceModal({
             </div>
           </div>
 
-          {/* Tên trình tự (bắt buộc, có mặc định) */}
+          {/* Tên mục */}
           <div>
             <label htmlFor="new-sequence-title" className="block text-xs font-bold text-slate-700">
-              Tên trình tự <span className="text-rose-500">*</span>
+              Tên mục <span className="text-rose-500">*</span>
             </label>
             <input
               id="new-sequence-title"
@@ -306,12 +283,12 @@ export function AddSequenceModal({
                 setHasCustomTitle(true);
                 if (error) setError(null);
               }}
-              placeholder="Ví dụ: Ca nhập lễ, Kinh Vinh Danh, Ảnh bìa lễ..."
+              placeholder="Ví dụ: Ca nhập lễ, Bài đọc 1, Ảnh bìa lễ..."
               className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-900 outline-none transition placeholder:font-normal placeholder:text-slate-400 focus:border-violet-400 focus:ring-2 focus:ring-violet-100"
             />
           </div>
 
-          {/* Danh sách Bộ slide đã lưu + Xem trước (Review) */}
+          {/* Danh sách Slide nhỏ đã lưu + Xem trước 1:1 */}
           {kind === "saved" && (
             <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
@@ -331,11 +308,11 @@ export function AddSequenceModal({
                 <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
                   <p className="text-xs font-semibold text-slate-700">Bạn chưa lưu slide nhỏ nào</p>
                   <p className="mt-1 text-[11px] text-slate-500">
-                    Bấm biểu tượng lưu mẫu trên một trình tự hoặc tạo mới trong mục Slide nhỏ đã lưu.
+                    Bấm biểu tượng lưu trên một mục hoặc tạo mới trong trang Slide nhỏ đã lưu.
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
                   {/* Danh sách chọn */}
                   <div className="flex flex-col gap-2">
                     <div className="relative">
@@ -387,7 +364,7 @@ export function AddSequenceModal({
                                 </p>
                               </div>
                               {isSelected && (
-                                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white">
+                                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-violet-700 text-white">
                                   <Check className="size-3" />
                                 </span>
                               )}
@@ -398,14 +375,14 @@ export function AddSequenceModal({
                     </div>
                   </div>
 
-                  {/* Khung xem trước (Review) */}
+                  {/* Khung xem trước chuẩn 1:1 PowerPoint */}
                   <div className="flex flex-col rounded-xl border border-slate-200/90 bg-slate-50/80 p-3">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
                         <Eye className="size-3.5 text-violet-600" />
-                        Xem trước
+                        Xem trước thực tế
                       </span>
-                      {selectedSaved && selectedSaved.sectionData.kind !== "image" && previewSlides.length > 1 && (
+                      {previewPresentationSlides.length > 1 && (
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
@@ -417,12 +394,14 @@ export function AddSequenceModal({
                             <ChevronLeft className="size-3.5" />
                           </button>
                           <span className="min-w-[44px] text-center text-[10px] font-bold tabular-nums text-slate-600">
-                            {safePreviewIdx + 1} / {previewSlides.length}
+                            {safePreviewIdx + 1} / {previewPresentationSlides.length}
                           </span>
                           <button
                             type="button"
-                            disabled={safePreviewIdx >= previewSlides.length - 1}
-                            onClick={() => setPreviewSlideIdx((i) => Math.min(previewSlides.length - 1, i + 1))}
+                            disabled={safePreviewIdx >= previewPresentationSlides.length - 1}
+                            onClick={() =>
+                              setPreviewSlideIdx((i) => Math.min(previewPresentationSlides.length - 1, i + 1))
+                            }
                             aria-label="Slide tiếp theo"
                             className="inline-flex size-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 disabled:opacity-40"
                           >
@@ -432,65 +411,17 @@ export function AddSequenceModal({
                       )}
                     </div>
 
-                    {selectedSaved ? (
+                    {activePreviewSlide ? (
                       <>
-                        <div
-                          style={
-                            selectedSaved.sectionData.kind === "image"
-                              ? undefined
-                              : previewTheme.backgroundStyle
-                          }
-                          className={cn(
-                            "relative flex aspect-video w-full flex-col items-center justify-center overflow-hidden rounded-lg p-4 text-center shadow-2xs",
-                            selectedSaved.sectionData.kind === "image"
-                              ? "border border-slate-200/90 bg-white"
-                              : previewTheme.canvasClass,
-                          )}
-                        >
-                          {selectedSaved.sectionData.kind === "image" ? (
-                            selectedSaved.sectionData.imageUrl ? (
-                              /* eslint-disable-next-line @next/next/no-img-element */
-                              <img
-                                src={selectedSaved.sectionData.imageUrl}
-                                alt={selectedSaved.title}
-                                className="absolute inset-0 size-full object-cover"
-                              />
-                            ) : (
-                              <div className="flex flex-col items-center gap-1.5 text-slate-400">
-                                <ImageIcon className="size-7" />
-                                <span className="text-[11px] font-medium">Chưa có ảnh</span>
-                              </div>
-                            )
-                          ) : (
-                            <div className="flex max-h-full w-full flex-col items-center justify-center gap-1.5 overflow-hidden">
-                              {activePreviewSlide?.showHeading !== false &&
-                                (activePreviewSlide?.heading || selectedSaved.sectionData.title) && (
-                                  <p
-                                    style={previewTheme.titleColor ? { color: previewTheme.titleColor } : undefined}
-                                    className={cn(
-                                      "line-clamp-2 text-xs font-extrabold tracking-tight",
-                                      previewTheme.titleClass,
-                                    )}
-                                  >
-                                    {activePreviewSlide?.heading || selectedSaved.sectionData.title}
-                                  </p>
-                                )}
-                              {activePreviewSlide?.showBody !== false && activePreviewSlide?.body && (
-                                <p
-                                  style={previewTheme.bodyColor ? { color: previewTheme.bodyColor } : undefined}
-                                  className={cn(
-                                    "line-clamp-5 whitespace-pre-line text-[11px] leading-relaxed font-medium",
-                                    previewTheme.bodyClass,
-                                  )}
-                                >
-                                  {activePreviewSlide.body}
-                                </p>
-                              )}
-                            </div>
-                          )}
+                        <div className="overflow-hidden rounded-lg border border-slate-200/90 bg-white shadow-2xs">
+                          <PresentationSlideStage
+                            slide={activePreviewSlide}
+                            aspectRatio={aspectRatio}
+                            slidePadding={slidePadding}
+                          />
                         </div>
                         <p className="mt-2 truncate text-[11px] font-semibold text-slate-700">
-                          {selectedSaved.title}
+                          {selectedSaved?.title}
                         </p>
                       </>
                     ) : (
@@ -523,7 +454,7 @@ export function AddSequenceModal({
             disabled={!canSubmit}
             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-violet-800 disabled:opacity-50"
           >
-            <Plus className="size-3.5" /> Thêm vào trình tự
+            <Plus className="size-3.5" /> Thêm mục
           </button>
         </div>
       </form>

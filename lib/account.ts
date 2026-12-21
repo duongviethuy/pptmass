@@ -7,7 +7,7 @@ import {
   listR2FilesRecursive,
 } from "@/lib/r2-storage";
 import { formatDateTimeVi } from "@/lib/format";
-import { normalizeAvatarDisplayUrl } from "@/lib/library-images";
+import { buildLibraryImageUrl, normalizeAvatarDisplayUrl } from "@/lib/library-images";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections } from "@/lib/section-media";
 import { DEFAULT_SLIDE_PADDING, normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
@@ -22,7 +22,7 @@ import {
 export type UploadedFileCategory = "slide-image" | "section-image" | "song-pdf" | "avatar-image";
 
 export type UploadedFileLink = {
-  kind: "slide" | "section" | "song" | "avatar";
+  kind: "slide" | "section" | "song" | "avatar" | "library";
   id: string;
   title: string;
   href: string;
@@ -199,12 +199,13 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
 
   const storageConfigured = isR2StorageConfigured();
 
-  // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát của user, và toàn bộ tệp dưới `users/{userId}/`
-  const [profileRes, slidesRes, sectionsRes, songsRes, allRawFiles, cookieStore] = await Promise.all([
+  // Tải song song: hồ sơ từ bảng `public.profiles`, danh sách slide/section/bài hát/kho ảnh của user, và toàn bộ tệp dưới `users/{userId}/`
+  const [profileRes, slidesRes, sectionsRes, songsRes, libraryImagesRes, allRawFiles, cookieStore] = await Promise.all([
     supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
     supabase.from("slides").select("id, title, sections").eq("created_by", user.id),
     supabase.from("saved_sections").select("id, title, section_data").eq("created_by", user.id),
     supabase.from("songs").select("id, title, pdf_url").eq("created_by", user.id),
+    supabase.from("library_images").select("id, object_path, display_name").eq("owner_id", user.id),
     storageConfigured ? listR2FilesRecursive(`users/${user.id}`, 4) : Promise.resolve([]),
     cookies(),
   ]);
@@ -227,6 +228,10 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
   const slideRows = (slidesRes.data ?? []) as Array<{ id: string; title: string; sections: MassSection[] | null }>;
   const sectionRows = (sectionsRes.data ?? []) as Array<{ id: string; title: string; section_data: MassSection | null }>;
   const songRows = (songsRes.data ?? []) as Array<{ id: string; title: string; pdf_url: string | null }>;
+  const libraryRows = (!libraryImagesRes.error && Array.isArray(libraryImagesRes.data)
+    ? (libraryImagesRes.data as Array<{ id: string; object_path: string; display_name: string }>)
+    : []);
+  const libraryByPath = new Map(libraryRows.map((row) => [row.object_path, row]));
 
   // Xây bảng đối chiếu: objectPath -> danh sách slide / section / bài hát đang sử dụng tệp đó
   const usageMap = new Map<string, UploadedFileLink[]>();
@@ -256,7 +261,7 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
       registerUsage(objectPath, {
         kind: "section",
         id: row.id,
-        title: row.title || "Mẫu đã lưu",
+        title: row.title || "Slide nhỏ đã lưu",
         href: "/sections",
       });
     }
@@ -291,6 +296,16 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     }
   }
 
+  for (const row of libraryRows) {
+    if (!row.object_path) continue;
+    registerUsage(row.object_path, {
+      kind: "library",
+      id: row.id,
+      title: "Kho ảnh",
+      href: "/images",
+    });
+  }
+
   const seenPaths = new Set<string>();
   const files: ManagedUploadedFile[] = [];
 
@@ -301,12 +316,19 @@ export async function getAccountOverview(): Promise<AccountOverviewResult> {
     const kind = detectFileKind(raw.fileName, raw.contentType, raw.objectPath);
     const category = detectFileCategory(raw.objectPath, user.id);
     const linkedTo = usageMap.get(raw.objectPath) ?? [];
+    const libMeta = libraryByPath.get(raw.objectPath);
+    const displayFileName = libMeta?.display_name?.trim() || raw.fileName;
+    const displayUrl = libMeta
+      ? buildLibraryImageUrl(libMeta.id)
+      : category === "avatar-image"
+        ? normalizeAvatarDisplayUrl(raw.publicUrl)
+        : raw.publicUrl;
 
     files.push({
       objectPath: raw.objectPath,
-      publicUrl: raw.publicUrl,
-      fileName: raw.fileName,
-      extension: getFileExtension(raw.fileName),
+      publicUrl: displayUrl,
+      fileName: displayFileName,
+      extension: getFileExtension(displayFileName),
       kind,
       category,
       sizeBytes: raw.sizeBytes,

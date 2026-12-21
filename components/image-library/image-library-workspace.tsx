@@ -55,8 +55,8 @@ type MoveDialogState =
   | { kind: "images"; ids: string[]; label: string }
   | { kind: "folder"; folder: UserLibraryFolderItem };
 
-async function fetchLibraryData(): Promise<LibraryPayload> {
-  const response = await fetch("/api/account/images", { cache: "no-store" });
+async function fetchLibraryData(signal?: AbortSignal): Promise<LibraryPayload> {
+  const response = await fetch("/api/account/images", { cache: "no-store", signal });
   const payload = (await response.json().catch(() => null)) as {
     images?: UserLibraryImageItem[];
     folders?: UserLibraryFolderItem[];
@@ -86,7 +86,7 @@ async function fetchLibraryData(): Promise<LibraryPayload> {
  * - Xem chi tiết dạng Side-panel (desktop) / Fullscreen (mobile) có chuyển ảnh trước/sau.
  * - Chọn nhiều tự nhiên qua checkbox kèm thanh thao tác nổi (sticky bulk bar) ở cạnh dưới.
  */
-export default function ImageStorage() {
+export default function ImageLibraryWorkspace() {
   const [images, setImages] = useState<UserLibraryImageItem[]>([]);
   const [folders, setFolders] = useState<UserLibraryFolderItem[]>([]);
   const [canUploadPublic, setCanUploadPublic] = useState(false);
@@ -182,10 +182,11 @@ export default function ImageStorage() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     let cancelled = false;
     void (async () => {
       try {
-        const data = await fetchLibraryData();
+        const data = await fetchLibraryData(controller.signal);
         if (cancelled) return;
         setImages(data.images);
         setFolders(data.folders);
@@ -195,7 +196,7 @@ export default function ImageStorage() {
         setReferenceNow(Date.now());
         setError(null);
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || controller.signal.aborted) return;
         setError(err instanceof Error ? err.message : "Không thể tải thư viện hình ảnh.");
       } finally {
         if (!cancelled) setIsLoading(false);
@@ -203,6 +204,7 @@ export default function ImageStorage() {
     })();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, []);
 

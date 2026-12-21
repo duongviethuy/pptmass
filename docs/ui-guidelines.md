@@ -41,10 +41,10 @@ Tài liệu này là **quy ước bắt buộc** cho mọi thành viên và AI a
   - Không đặt `overflow-hidden` lên khung container ngoài của modal có chứa `CustomSelect`, tránh menu thả xuống bị cắt ở mép dưới. Thay vào đó dùng `rounded-t-2xl` cho header và `rounded-b-2xl` cho footer của modal.
 - Hỗ trợ sẵn: phím `ArrowDown` / `ArrowUp` / `Enter` / `Escape`, click ra ngoài để đóng, `icon`, `badge`, `description`, `align="left" | "right"`.
 
-### 2.2. Trình xem PDF — `PdfPreviewFrame` ([components/pdf-preview-frame.tsx](../components/pdf-preview-frame.tsx))
+### 2.2. Trình xem PDF — `PdfViewer` ([components/pdf-viewer.tsx](../components/pdf-viewer.tsx))
 
 - **KHÔNG dùng `<iframe>` thô trỏ tới `/api/download-song-pdf?inline=1`** (sẽ lộ viền đen `#323639` / thanh cuộn tối của Chrome PDF viewer và bị IDM bắt link tải xuống).
-- Luôn dùng `PdfPreviewFrame`:
+- Luôn dùng `PdfViewer`:
   - Với PDF bài hát từ server (`/api/download-song-pdf?id=<id>`): component tự dùng API `/api/song-pdf-pages` (render PNG sắc nét phía server bằng `mupdf`) với nền sáng, chuyển trang `< 1 / N >`, phóng to/thu nhỏ, xoay 90° và Lightbox toàn màn hình.
   - Với nút **Mở lớn** bên ngoài viewer: dùng controlled prop `fullscreen` và `onFullscreenChange` để mở Lightbox nội bộ trong app. **KHÔNG** dùng `<a href="...inline=1" target="_blank">`.
   - Với tệp `blob:` cục bộ (vừa chọn ở form tạo/sửa chưa upload): component tự fallback sang `<iframe>`.
@@ -54,7 +54,7 @@ Tài liệu này là **quy ước bắt buộc** cho mọi thành viên và AI a
 
 ## 3. Bố cục chuẩn cho trang thư viện & quản lý
 
-Áp dụng đồng bộ giữa **Thư viện hình ảnh** (`components/image-storage.tsx`) và **Thư viện bài hát** (`components/song-library.tsx`):
+Áp dụng đồng bộ giữa **Thư viện hình ảnh** (`components/image-library/image-library-workspace.tsx`) và **Thư viện bài hát** (`components/song-library.tsx`):
 
 1. **Container**: `mx-auto max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8`.
 2. **Page Header**:

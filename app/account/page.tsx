@@ -8,7 +8,7 @@ import AppHeader from "@/components/app-header";
 import { getAccountOverview } from "@/lib/account";
 
 export const metadata: Metadata = {
-  title: "Quản lý tài khoản & Tệp đã tải lên | Pptmass",
+  title: "Quản lý tài khoản & Tệp đã tải lên | PPTMass",
 };
 
 export default function AccountPage({

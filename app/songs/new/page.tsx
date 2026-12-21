@@ -6,7 +6,7 @@ import SongForm from "@/components/song-form";
 import { getCurrentUser } from "@/lib/auth";
 
 export const metadata: Metadata = {
-  title: "Tạo bài hát mới | Pptmass",
+  title: "Tạo bài hát mới | PPTMass",
   description: "Thêm bài hát mới vào thư viện Pptmass.",
 };
 

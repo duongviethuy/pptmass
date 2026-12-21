@@ -34,7 +34,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { adminModerateSong } from "@/app/admin/actions";
 import { deleteSong } from "@/app/songs/actions";
-import { PdfPreviewFrame } from "@/components/pdf-preview-frame";
+import { PdfViewer } from "@/components/pdf-viewer";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { extractFilenameFromDisposition, triggerBlobDownload } from "@/lib/format";
 import type { Song } from "@/lib/pptmass-types";
@@ -92,7 +92,13 @@ export default function SongLibrary({
   const [sortBy, setSortBy] = useState<SongSortId>("updated_desc");
   const [layoutMode, setLayoutMode] = useState<SongLayoutMode>("grid");
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 180);
+    return () => window.clearTimeout(timer);
+  }, [query]);
   const [filterOpen, setFilterOpen] = useState(false);
   const filterPopoverRef = useRef<HTMLDivElement>(null);
 
@@ -183,7 +189,7 @@ export default function SongLibrary({
   }, [accessibleSongs]);
 
   const filteredSongs = useMemo(() => {
-    const keyword = query.trim().toLocaleLowerCase("vi-VN");
+    const keyword = debouncedQuery.toLocaleLowerCase("vi-VN");
 
     const list = accessibleSongs.filter((song) => {
       const isMine = Boolean(currentUserId && song.createdBy === currentUserId);
@@ -224,7 +230,7 @@ export default function SongLibrary({
     });
 
     return list;
-  }, [accessibleSongs, currentUserId, scope, categoryFilter, pdfFilter, query, sortBy]);
+  }, [accessibleSongs, currentUserId, scope, categoryFilter, pdfFilter, debouncedQuery, sortBy]);
 
   const previewIndex = useMemo(() => {
     if (!previewSongId) return -1;
@@ -1160,7 +1166,7 @@ export default function SongLibrary({
                       </a>
                     </div>
                   </div>
-                  <PdfPreviewFrame
+                  <PdfViewer
                     key={`${previewSong.id}:${previewSong.pdfUrl}`}
                     src={`/api/download-song-pdf?id=${encodeURIComponent(previewSong.id)}&inline=1`}
                     title={`Bản nhạc PDF - ${previewSong.title}`}

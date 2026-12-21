@@ -948,18 +948,6 @@ export function createUnifiedSectionFromSong(
   return { id, kind: "text", title: song.title, content: "", slides, style };
 }
 
-/** Tạo một mục slide thống nhất từ nội dung bài kinh. */
-export function createUnifiedSectionFromPrayer(
-  title: string,
-  content: string,
-  id: string,
-  aspectRatio: SlideAspectRatio = "16:9",
-): Extract<MassSection, { kind: "text" }> {
-  const style: TextStyle = { fontSize: "xlarge", showTitleOnEverySlide: false };
-  const slides = createEditableSlidesFromPrayer(title, content, style, aspectRatio, `${id}-s`);
-  return { id, kind: "text", title, content: "", slides, style };
-}
-
 /**
  * Lấy danh sách EditableSlideItem của một section không phải Hình ảnh.
  * - Nếu section đã có `section.slides` → trả trực tiếp 1:1 (KHÔNG tự nhảy chữ!).
@@ -1813,11 +1801,6 @@ export function buildSectionSlides(
         !heading && !body && !slideItem.backgroundImage?.url && !slideItem.images?.length ? "Slide trống" : undefined,
     };
   });
-}
-
-/** Ảnh chèn toàn màn là mục đặc biệt của bài trình chiếu, không phải slide nội dung. */
-export function isSpecialImageInsert(section: MassSection): section is Extract<MassSection, { kind: "image" }> {
-  return section.kind === "image";
 }
 
 /**

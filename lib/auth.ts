@@ -143,12 +143,6 @@ export async function getUserRole(userId?: string): Promise<UserRole> {
   return "member";
 }
 
-/** Kiểm tra tài khoản hiện tại có quyền Admin tối cao (`role = 'admin'`) hay không. */
-export async function isAdminUser(userId?: string): Promise<boolean> {
-  const role = await getUserRole(userId);
-  return role === "admin";
-}
-
 /** Kiểm tra tài khoản hiện tại có quyền Quản trị viên nội dung (`moderator`) hoặc `admin` hay không. */
 export async function isModeratorOrAdmin(userId?: string): Promise<boolean> {
   const role = await getUserRole(userId);
@@ -177,7 +171,8 @@ export async function resolveProfileDisplayNames(
     new Set(
       userIds
         .filter((id): id is string => isValidUuid(id))
-        .map((id) => id.trim()),
+        .map((id) => id.trim())
+        .filter((id) => !result.has(id)),
     ),
   );
   if (uniqueIds.length === 0) return result;

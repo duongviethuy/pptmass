@@ -9,7 +9,7 @@ import AdminDashboard, { type LegacyOrModernAdminTab } from "@/components/admin-
 import { getAdminOverview } from "@/lib/admin";
 
 export const metadata: Metadata = {
-  title: "Trung tâm Quản trị (Admin) | Pptmass",
+  title: "Trung tâm Quản trị | PPTMass",
 };
 
 export default function AdminPage({
@@ -47,8 +47,8 @@ async function AdminLoader({
           </span>
           <h1 className="mt-4 text-lg font-extrabold text-slate-900">Không có quyền truy cập trang Quản trị</h1>
           <p className="mt-2 text-xs leading-relaxed text-slate-600">
-            Trung tâm quản trị chỉ dành riêng cho tài khoản <strong className="text-slate-900">Admin</strong> hoặc{" "}
-            <strong className="text-slate-900">Quản trị viên</strong>. Tài khoản{" "}
+            Trung tâm quản trị chỉ dành cho tài khoản <strong className="text-slate-900">Quản trị viên</strong> hoặc{" "}
+            <strong className="text-slate-900">Kiểm duyệt viên</strong>. Tài khoản{" "}
             <strong className="font-mono text-slate-900">{overview.currentUserEmail}</strong> hiện đang ở vai trò Thành viên.
           </p>
           <div className="mt-6 flex justify-center">

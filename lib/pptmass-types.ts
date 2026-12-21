@@ -28,16 +28,6 @@ export type Song = {
   updatedByName?: string;
 };
 
-export type Prayer = {
-  id: string;
-  title: string;
-  content: string;
-  createdAt?: string;
-  updatedAt: string;
-  createdBy?: string;
-  createdByName?: string;
-};
-
 export type SlideTextAlign = "justify" | "center" | "left";
 export type SlideFontFamily = "Arial" | "Times New Roman" | "Calibri" | "Georgia" | "Tahoma" | "Verdana";
 

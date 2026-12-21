@@ -8,7 +8,7 @@ import { formatDateTimeVi } from "@/lib/format";
 import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
-  title: "Thư viện bài hát | Pptmass",
+  title: "Thư viện bài hát | PPTMass",
   description: "Quản lý bài hát của bạn và các bài hát công khai.",
 };
 

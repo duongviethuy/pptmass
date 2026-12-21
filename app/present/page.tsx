@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { AudienceWindow } from "@/components/presentation/audience-window";
 
 export const metadata: Metadata = {
-  title: "Màn hình trình chiếu | Pptmass",
+  title: "Màn hình trình chiếu | PPTMass",
 };
 
 export default function PresentPage() {

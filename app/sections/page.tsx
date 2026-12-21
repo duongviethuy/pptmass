@@ -9,7 +9,7 @@ import { listSavedSections } from "@/lib/saved-sections";
 import { listSongs } from "@/lib/songs";
 
 export const metadata: Metadata = {
-  title: "Slide nhỏ đã lưu | Pptmass",
+  title: "Slide nhỏ đã lưu | PPTMass",
   description: "Xem trước và chỉnh sửa từng slide nhỏ đã lưu để dùng trong các bài trình chiếu.",
 };
 

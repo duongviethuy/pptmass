@@ -9,7 +9,7 @@ import { isPendingImageUrl, registerPendingImageFile, validateLocalImageFile } f
 import type { ImageCategory, ImageFitMode } from "@/lib/pptmass-types";
 import { cn } from "@/lib/utils";
 
-export function ImageSectionUploader({
+export function ImageSectionPicker({
   imageCategory,
   imageUrl,
   imageFit,

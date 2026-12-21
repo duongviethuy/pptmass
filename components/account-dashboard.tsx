@@ -605,7 +605,7 @@ export default function AccountDashboard({
                     <Layers className="size-4" />
                   </span>
                   <p className="mt-3 text-xl font-extrabold text-slate-950">{initialStats.sectionsCount}</p>
-                  <p className="text-xs font-medium text-slate-500">Mẫu đã lưu</p>
+                  <p className="text-xs font-medium text-slate-500">Slide nhỏ đã lưu</p>
                 </Link>
 
                 <button
@@ -1094,7 +1094,7 @@ export default function AccountDashboard({
               <div className="mb-5 border-b border-slate-100 pb-3.5">
                 <h2 className="text-base font-bold text-slate-900">Cài đặt trình chiếu</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  Chọn tỉ lệ màn hình và lề màn hình mặc định, áp dụng đồng bộ cho mọi bài trình chiếu và mẫu đã lưu.
+                  Chọn tỉ lệ màn hình và lề màn hình mặc định, áp dụng đồng bộ cho mọi bài trình chiếu và slide nhỏ đã lưu.
                 </p>
               </div>
 
@@ -1505,7 +1505,7 @@ export default function AccountDashboard({
             <div className="space-y-4 p-5 text-xs">
               <div className="rounded-xl border border-amber-200/90 bg-amber-50/80 p-3.5 leading-5 text-amber-950">
                 Thay đổi tỉ lệ hoặc lề màn hình sẽ làm thay đổi khung hiển thị chữ. Các <strong>bài trình chiếu</strong>{" "}
-                và <strong>mẫu đã lưu</strong> trước đây sẽ tự động căn chỉnh lại cho vừa khung mới.
+                và <strong>slide nhỏ đã lưu</strong> trước đây sẽ tự động căn chỉnh lại cho vừa khung mới.
               </div>
               <p className="text-slate-600">Bạn có muốn lưu và áp dụng cài đặt trình chiếu này không?</p>
 

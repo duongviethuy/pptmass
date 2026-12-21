@@ -18,7 +18,7 @@ const PERMISSION_ROWS: PermissionRow[] = [
   {
     group: "Không gian làm việc",
     capability: "Soạn & trình chiếu Thánh lễ, lưu Slide nhỏ",
-    description: "Toàn quyền trên dữ liệu bài trình chiếu và mẫu cá nhân của chính mình (RLS owner_id).",
+    description: "Toàn quyền tạo, chỉnh sửa và quản lý bài trình chiếu, slide nhỏ của riêng mình.",
     member: true,
     moderator: true,
     admin: true,
@@ -26,7 +26,7 @@ const PERMISSION_ROWS: PermissionRow[] = [
   {
     group: "Tài khoản & Lưu trữ",
     capability: "Quản lý hồ sơ cá nhân & tải ảnh Riêng tư",
-    description: "Ảnh riêng tư được bảo vệ qua cổng kiểm quyền /api/images/[id] + Signed URL ngắn hạn.",
+    description: "Chỉ chủ sở hữu mới có quyền xem và quản lý hình ảnh riêng tư của mình.",
     member: true,
     moderator: true,
     admin: true,
@@ -34,7 +34,7 @@ const PERMISSION_ROWS: PermissionRow[] = [
   {
     group: "Kho hình ảnh",
     capability: "Đăng tải & chuyển đổi ảnh Công khai dùng chung",
-    description: "Thực thi đồng thời tại API upload/PATCH và RLS bảng public.library_images.",
+    description: "Cho phép chia sẻ hình ảnh và thư mục công khai cho toàn bộ thành viên sử dụng.",
     member: false,
     moderator: true,
     admin: true,
@@ -42,7 +42,7 @@ const PERMISSION_ROWS: PermissionRow[] = [
   {
     group: "Kiểm duyệt nội dung",
     capability: "Kiểm duyệt Bài hát vi phạm trong hệ thống",
-    description: "Gỡ bài hát vi phạm qua RPC admin_moderate_song và tự động ghi Nhật ký quản trị.",
+    description: "Gỡ bài hát vi phạm khỏi hệ thống và tự động lưu vào Nhật ký quản trị.",
     member: false,
     moderator: true,
     admin: true,
@@ -50,7 +50,7 @@ const PERMISSION_ROWS: PermissionRow[] = [
   {
     group: "Quản trị tài khoản",
     capability: "Xem danh sách người dùng, chỉnh sửa hồ sơ, khóa/mở khóa, xóa tài khoản",
-    description: "Bảo vệ bằng RPC SECURITY DEFINER kiểm tra public.is_admin(); cấm khóa hoặc xóa Admin.",
+    description: "Chỉ Quản trị viên mới được phép thao tác; không cho phép khóa hoặc xóa tài khoản Quản trị viên.",
     member: false,
     moderator: false,
     admin: true,
@@ -58,15 +58,15 @@ const PERMISSION_ROWS: PermissionRow[] = [
   {
     group: "Phân quyền hệ thống",
     capability: "Thay đổi vai trò (Member / Moderator / Admin)",
-    description: "Bắt buộc xác thực lại mật khẩu gắn với phiên Admin hiện tại + bảo vệ Admin cuối cùng.",
+    description: "Yêu cầu xác thực lại mật khẩu quản trị và bảo vệ tài khoản Quản trị viên cuối cùng.",
     member: false,
     moderator: false,
     admin: true,
   },
   {
     group: "Kiểm toán & Bảo mật",
-    capability: "Truy cập Nhật ký quản trị (Audit Logs)",
-    description: "Chỉ Admin được đọc nhật ký; mọi thao tác nhạy cảm đều tự động ghi vết bất biến.",
+    capability: "Truy cập Nhật ký quản trị",
+    description: "Chỉ Quản trị viên được xem lịch sử; mọi thao tác quan trọng đều được lưu lại tự động.",
     member: false,
     moderator: "Chỉ ghi khi kiểm duyệt",
     admin: true,
@@ -148,10 +148,10 @@ export function RolePermissionMatrix({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-5 py-3.5">
           <div className="flex items-center gap-2">
             <ShieldCheck className="size-4 text-violet-600" />
-            <h2 className="text-sm font-bold text-slate-900">Ma trận phân quyền hệ thống (RBAC + Postgres RLS)</h2>
+            <h2 className="text-sm font-bold text-slate-900">Bảng phân quyền hệ thống</h2>
           </div>
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
-            <Lock className="size-3" /> Thực thi tại Server Actions, Route Handlers &amp; Database RLS
+            <Lock className="size-3" /> Tự động kiểm soát quyền truy cập ở mọi thao tác
           </span>
         </div>
 
@@ -191,7 +191,7 @@ export function RolePermissionMatrix({
         <div className="space-y-1 leading-relaxed">
           <p className="font-bold text-slate-900">Chính sách an toàn quản trị đang áp dụng:</p>
           <p className="text-slate-500">
-            • Không cho phép tự thay đổi vai trò, tự khóa hoặc tự xóa tài khoản Admin của chính mình. • Chặn hạ quyền tài khoản Admin hoạt động cuối cùng ở tầng cơ sở dữ liệu. • Mọi thao tác nâng/hạ quyền đều yêu cầu xác thực lại mật khẩu gắn trực tiếp với UUID phiên Admin hiện tại và giới hạn tần suất chống dò mật khẩu.
+            • Không cho phép tự thay đổi vai trò, tự khóa hoặc tự xóa tài khoản quản trị của chính mình. • Hệ thống luôn giữ lại ít nhất một tài khoản quản trị đang hoạt động. • Mọi thao tác đổi vai trò đều yêu cầu nhập lại mật khẩu xác nhận để đảm bảo an toàn.
           </p>
         </div>
       </div>

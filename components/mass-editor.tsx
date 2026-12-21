@@ -41,7 +41,7 @@ import { deleteSavedSection, saveNewSection, updateSavedSection } from "@/app/se
 import { AddSequenceModal } from "@/components/editor/add-sequence-modal";
 import { EditorHeaderNav } from "@/components/editor/editor-header-nav";
 import { NavbarBrand } from "@/components/navigation/navbar-brand";
-import { ImageSectionUploader } from "@/components/editor/image-section-uploader";
+import { ImageSectionPicker } from "@/components/editor/image-section-picker";
 import { SaveSectionModal } from "@/components/editor/save-section-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
 import { SongLibraryModal } from "@/components/editor/song-library-modal";
@@ -953,7 +953,7 @@ export default function MassEditor({
         : undefined;
 
     return (
-      <ImageSectionUploader
+      <ImageSectionPicker
         key={selectedSection.id}
         imageCategory={selectedSection.imageCategory ?? "cover"}
         imageUrl={selectedSection.imageUrl}
@@ -1018,14 +1018,17 @@ export default function MassEditor({
             <NavbarBrand />
             <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
             <div className="min-w-[130px] flex-1">
-              <input
-                value={mass.title}
-                disabled={readOnly}
-                onChange={(event) => updateMassField("title", event.target.value)}
-                placeholder="Tên bài trình chiếu"
-                aria-label="Tên bài trình chiếu"
-                className="w-full min-w-0 truncate bg-transparent text-sm font-bold text-slate-900 outline-none placeholder:text-slate-400 focus-visible:rounded focus-visible:ring-2 focus-visible:ring-violet-300"
-              />
+              <div className="flex items-center gap-1.5">
+                <input
+                  value={mass.title}
+                  disabled={readOnly}
+                  onChange={(event) => updateMassField("title", event.target.value)}
+                  placeholder="Tên bài trình chiếu"
+                  aria-label="Tên bài trình chiếu"
+                  className="w-full min-w-0 truncate rounded px-1 -ml-1 bg-transparent text-sm font-bold text-slate-900 outline-none placeholder:text-slate-400 hover:bg-slate-100/70 focus-visible:bg-white focus-visible:ring-2 focus-visible:ring-violet-300"
+                />
+                {!readOnly && <Pencil className="size-3 shrink-0 text-slate-400 pointer-events-none" aria-hidden />}
+              </div>
               <p className="flex items-center gap-1.5 text-[11px] whitespace-nowrap text-slate-500">
                 <span className={cn("size-1.5 shrink-0 rounded-full", isSavingSlide ? "animate-pulse bg-amber-500" : hasUnsavedChanges ? "bg-amber-500" : persistedSlideId ? "bg-emerald-500" : "bg-slate-300")} />
                 {savingSlideStage === "uploading" ? "Đang tải ảnh..." : savingSlideStage === "saving" ? "Đang lưu..." : hasUnsavedChanges ? "Có thay đổi chưa lưu" : persistedSlideId ? "Đã lưu" : "Chưa lưu"}
@@ -1067,9 +1070,12 @@ export default function MassEditor({
                   className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
                 />
               </div>
-              <Link href="/account?tab=presentation" title="Tỷ lệ & lề slide trong cài đặt trình chiếu" className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-[11px] font-bold whitespace-nowrap text-slate-600 transition hover:border-violet-300 hover:text-violet-700">
+              <span
+                title="Tỉ lệ khung hình hiện tại (đổi mặc định trong Cài đặt tài khoản)"
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50/80 px-2 text-[11px] font-bold whitespace-nowrap text-slate-600 select-none"
+              >
                 <Monitor className="size-3.5 shrink-0 text-violet-600" /> {mass.aspectRatio}
-              </Link>
+              </span>
             </div>
             <div className="flex shrink-0 items-center gap-1">
               <button type="button" disabled={!historyAvailability.canUndo} onClick={undoMassChange} title="Hoàn tác" aria-label="Hoàn tác" className="focus-toolbar-button"><Undo2 className="size-4" /></button>
@@ -1082,7 +1088,7 @@ export default function MassEditor({
             </button>
             <button type="button" disabled={isExporting} onClick={handleExportPptx} title="Xuất tệp PowerPoint (.pptx)" aria-label="Xuất PowerPoint" className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold whitespace-nowrap text-slate-700 transition hover:border-violet-300 hover:bg-violet-50/60 hover:text-violet-700 disabled:opacity-50">
               {isExporting ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : <Download className="size-3.5 shrink-0" />}
-              <span>{isExporting ? "Đang xuất..." : "Xuất PPTX"}</span>
+              <span>{isExporting ? "Đang xuất..." : "Xuất PowerPoint"}</span>
             </button>
             <span className="hidden h-7 w-px shrink-0 bg-slate-200 sm:block" aria-hidden />
             <div className="flex shrink-0 items-center">{userMenu}</div>
@@ -1290,8 +1296,8 @@ export default function MassEditor({
           {focusMode ? (
             <>
               <div className="mb-3 flex items-center justify-between gap-2 px-1">
-                <div><h2 className="flex items-center gap-2 text-xs font-bold text-slate-800"><LayoutList className="size-3.5 text-violet-600" /> Trình tự</h2><p className="mt-1 text-[10px] text-slate-500">{mass.sections.length} mục · {totalSlides} slide</p></div>
-                {!readOnly && <button type="button" onClick={() => setShowAddSequenceModal(true)} title="Thêm vào trình tự" aria-label="Thêm vào trình tự" className="flex size-8 items-center justify-center rounded-lg border border-violet-200 bg-white text-violet-700 transition hover:bg-violet-50"><Plus className="size-4" /></button>}
+                <div><h2 className="flex items-center gap-2 text-xs font-bold text-slate-800"><LayoutList className="size-3.5 text-violet-600" /> Danh sách mục</h2><p className="mt-1 text-[10px] text-slate-500">{mass.sections.length} mục · {totalDeckItems} slide</p></div>
+                {!readOnly && <button type="button" onClick={() => setShowAddSequenceModal(true)} title="Thêm mục mới" aria-label="Thêm mục mới" className="flex size-8 items-center justify-center rounded-lg border border-violet-200 bg-white text-violet-700 transition hover:bg-violet-50"><Plus className="size-4" /></button>}
               </div>
               <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-0.5 pb-1">
                 <DndContext
@@ -1342,7 +1348,7 @@ export default function MassEditor({
                     className="mt-1.5 inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300 bg-white/80 px-3 text-xs font-bold text-violet-700 transition hover:border-violet-400 hover:bg-violet-50"
                   >
                     <Plus className="size-4 shrink-0" />
-                    <span>Thêm vào trình tự</span>
+                    <span>Thêm mục mới</span>
                   </button>
                 )}
               </div>
@@ -1569,7 +1575,7 @@ export default function MassEditor({
                       <button
                         type="button"
                         onClick={() => void handleDeleteSavedSection(saved)}
-                        title="Xóa khỏi Mẫu đã lưu"
+                        title="Xóa khỏi Slide nhỏ đã lưu"
                         aria-label={`Xóa ${saved.title}`}
                         className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
                       >
@@ -1617,6 +1623,9 @@ export default function MassEditor({
       {showAddSequenceModal && (
         <AddSequenceModal
           savedSections={savedSections}
+          aspectRatio={mass.aspectRatio}
+          slidePadding={mass.slidePadding}
+          songs={availableSongs}
           onAddText={(title) => addSection("text", mass.sections.length, title)}
           onAddImage={(title) => addSection("image", mass.sections.length, title)}
           onAddSaved={(saved, title) => insertSavedSection(saved, title)}
@@ -1729,7 +1738,7 @@ export default function MassEditor({
           className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-3 sm:p-6"
           role="dialog"
           aria-modal="true"
-          aria-label="Chỉnh sửa mẫu đã lưu"
+          aria-label="Chỉnh sửa slide nhỏ đã lưu"
         >
           <div className="animate-modal-panel flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-border bg-background shadow-2xl">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5">
@@ -1738,7 +1747,7 @@ export default function MassEditor({
                   {SECTION_META[studioModal.draft.kind].label}
                 </span>
                 <div>
-                  <h2 className="text-sm font-bold text-slate-900">Chỉnh sửa mẫu đã lưu</h2>
+                  <h2 className="text-sm font-bold text-slate-900">Chỉnh sửa slide nhỏ đã lưu</h2>
                   <p className="text-[11px] text-slate-500">
                     Bấm thẳng vào Tiêu đề hoặc Nội dung trên slide để gõ, chỉnh phông chữ, cỡ chữ, màu sắc và căn lề.
                   </p>

@@ -9,7 +9,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { getSongByIdForEdit } from "@/lib/songs";
 
 export const metadata: Metadata = {
-  title: "Chỉnh sửa bài hát | Pptmass",
+  title: "Chỉnh sửa bài hát | PPTMass",
   description: "Chỉnh sửa thông tin, lời bài hát và bản nhạc PDF trên Pptmass.",
 };
 

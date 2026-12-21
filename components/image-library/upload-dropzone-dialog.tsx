@@ -223,8 +223,8 @@ export function UploadDropzoneDialog({
         } else {
           const errMsg =
             xhr.status === 413
-              ? "Ảnh vượt giới hạn dung lượng máy chủ."
-              : payload?.error ?? `Tải lên thất bại (HTTP ${xhr.status}).`;
+              ? "Ảnh vượt giới hạn dung lượng cho phép."
+              : payload?.error ?? "Tải lên thất bại. Vui lòng thử lại.";
           setQueue((prev) =>
             prev.map((q) => (q.uid === item.uid ? { ...q, status: "error", error: errMsg } : q)),
           );

@@ -341,7 +341,7 @@ export function AssetPreviewDrawer({
                   </>
                 ) : (
                   <>
-                    <Copy className="size-4" /> Sao chép URL
+                    <Copy className="size-4" /> Sao chép liên kết
                   </>
                 )}
               </button>

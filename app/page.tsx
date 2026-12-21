@@ -142,7 +142,7 @@ export default function Home() {
                 <WorkflowStep
                   number="1"
                   title="Thêm nội dung"
-                  detail="Bài hát · văn bản · hình ảnh · slide mẫu"
+                  detail="Bài hát · văn bản · hình ảnh · slide nhỏ"
                 />
                 <WorkflowStep
                   number="2"

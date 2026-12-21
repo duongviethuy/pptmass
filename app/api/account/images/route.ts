@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextResponse, type NextRequest } from "next/server";
 
 import { getCurrentUser, getUserRole, resolveProfileDisplayNames } from "@/lib/auth";
 import { formatDateTimeVi } from "@/lib/format";
@@ -95,7 +95,7 @@ function inferFormatLabel(mimeType?: string | null, fileName?: string): string {
  * Trả về danh sách hình ảnh và cây thư mục của người dùng hiện tại (ảnh `private` của chính mình + toàn bộ ảnh `public`).
  * Tự động đồng bộ (lazy backfill) ảnh cũ đã tải lên `users/{userId}/` trên R2 vào bảng `public.library_images`.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
     const supabase = await createClient();
     const {
@@ -106,27 +106,34 @@ export async function GET() {
       return NextResponse.json({ error: "Vui lòng đăng nhập để xem thư viện ảnh." }, { status: 401 });
     }
 
-    const [role, currentUserProfile] = await Promise.all([
+    const forceSyncR2 = request.nextUrl.searchParams.get("sync") === "1";
+    const r2Ready = isR2StorageConfigured();
+
+    // Chạy song song 4 truy vấn độc lập để loại bỏ waterfall
+    const [role, currentUserProfile, foldersRes, fullQuery] = await Promise.all([
       getUserRole(user.id),
       getCurrentUser(),
+      supabase
+        .from("library_folders")
+        .select("id, owner_id, parent_id, name, visibility, created_at")
+        .or(`visibility.eq.public,owner_id.eq.${user.id}`)
+        .order("name", { ascending: true }),
+      supabase
+        .from("library_images")
+        .select("id, owner_id, folder_id, object_path, display_name, visibility, is_favorite, size_bytes, mime_type, width, height, created_at, updated_at")
+        .or(`visibility.eq.public,owner_id.eq.${user.id}`)
+        .order("created_at", { ascending: false }),
     ]);
+
     const currentDisplayName =
       currentUserProfile?.name?.trim() ||
       (typeof user.user_metadata?.display_name === "string" ? user.user_metadata.display_name.trim() : "") ||
       user.email?.split("@")[0] ||
       "Thành viên";
     const canUploadPublic = role === "admin" || role === "moderator";
-    const r2Ready = isR2StorageConfigured();
 
-    // Đọc danh sách thư mục (nếu bảng `library_folders` đã được khởi tạo)
     let foldersReady = true;
     let rawFolderRows: LibraryFolderDbRow[] = [];
-    const foldersRes = await supabase
-      .from("library_folders")
-      .select("id, owner_id, parent_id, name, visibility, created_at")
-      .or(`visibility.eq.public,owner_id.eq.${user.id}`)
-      .order("name", { ascending: true });
-
     if (foldersRes.error) {
       if (isMissingTableError(foldersRes.error)) {
         foldersReady = false;
@@ -141,12 +148,6 @@ export async function GET() {
     let extendedColumnsReady = true;
     let dbRows: LibraryImageDbRow[] | null = null;
     let dbError: { code?: string; message?: string } | null = null;
-
-    const fullQuery = await supabase
-      .from("library_images")
-      .select("id, owner_id, folder_id, object_path, display_name, visibility, is_favorite, size_bytes, mime_type, width, height, created_at, updated_at")
-      .or(`visibility.eq.public,owner_id.eq.${user.id}`)
-      .order("created_at", { ascending: false });
 
     if (!fullQuery.error) {
       dbRows = (fullQuery.data ?? []) as LibraryImageDbRow[];
@@ -219,7 +220,9 @@ export async function GET() {
     }
 
     let rows = dbRows;
-    if (r2Ready) {
+    // Chỉ quét đồng bộ R2 khi user chưa có ảnh nào trong `library_images` hoặc chủ động yêu cầu `?sync=1`
+    const hasOwnLibraryImages = rows.some((row) => row.owner_id === user.id);
+    if (r2Ready && (forceSyncR2 || !hasOwnLibraryImages)) {
       const knownPaths = new Set(rows.map((row) => row.object_path));
       const rawUserFiles = await listR2FilesRecursive(`users/${user.id}`);
       const avatarPath = `users/${user.id}/avatar.jpg`;

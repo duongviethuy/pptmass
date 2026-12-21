@@ -69,7 +69,7 @@ export async function adminToggleUserActive(input: {
     if (isMissingRpcError(error)) {
       return {
         status: "error",
-        message: "Hàm quản trị chưa được tạo trên cơ sở dữ liệu. Hãy chạy lại file supabase/schema.sql trong SQL Editor.",
+        message: "Không thể cập nhật trạng thái tài khoản lúc này. Vui lòng thử lại sau.",
       };
     }
     if (error.message?.includes("admin account")) {
@@ -173,7 +173,7 @@ export async function adminSetUserPasswordDirect(input: {
     return {
       status: "error",
       message:
-        "Chưa cấu hình khóa quản trị máy chủ (SUPABASE_SERVICE_ROLE_KEY). Hãy dùng tùy chọn gửi email đặt lại mật khẩu.",
+        "Tính năng đặt mật khẩu trực tiếp chưa được bật. Vui lòng dùng tùy chọn gửi email đặt lại mật khẩu.",
     };
   }
 
@@ -267,13 +267,13 @@ export async function adminDeleteUserAccount(input: {
       if (rpcError.code === "PGRST202") {
         return {
           status: "error",
-          message: "Hàm xóa tài khoản chưa được tạo trên cơ sở dữ liệu. Hãy chạy lại file supabase/schema.sql trong SQL Editor.",
+          message: "Không thể xóa tài khoản lúc này. Vui lòng thử lại sau.",
         };
       }
       console.error("[admin] Failed to delete user via RPC:", rpcError.code, rpcError.message);
       return {
         status: "error",
-        message: "Không thể xóa tài khoản. Hãy đảm bảo đã chạy đầy đủ file supabase/schema.sql hoặc cấu hình SUPABASE_SERVICE_ROLE_KEY.",
+        message: "Không thể xóa tài khoản lúc này. Vui lòng thử lại sau.",
       };
     }
   }
@@ -297,39 +297,6 @@ export async function adminDeleteUserAccount(input: {
     status: "success",
     message: `Đã xóa vĩnh viễn tài khoản ${dbEmail} cùng toàn bộ bài trình chiếu, bài hát và tệp tin liên quan.`,
   };
-}
-
-/** Cập nhật ghi chú quản trị nội bộ cho một tài khoản. */
-export async function adminUpdateUserNote(input: {
-  targetUserId: string;
-  targetEmail: string;
-  note: string;
-}): Promise<AdminActionResult> {
-  const admin = await requireAdmin();
-  if (!admin) return { status: "error", message: "Chỉ Admin mới có quyền thực hiện thao tác này." };
-  if (!isValidUuid(input.targetUserId)) return { status: "error", message: "Mã tài khoản không hợp lệ." };
-
-  const cleanNote = (input.note ?? "").trim().slice(0, 400);
-  const supabase = await createClient();
-  const { error } = await supabase.rpc("admin_update_user_note", {
-    target_user_id: input.targetUserId,
-    note: cleanNote,
-  });
-
-  if (error) {
-    console.error("[admin] Failed to update user note:", error.code, error.message);
-    return { status: "error", message: "Không thể lưu ghi chú. Hãy chạy lại file supabase/schema.sql nếu chưa cập nhật." };
-  }
-
-  await writeAuditLog(supabase, {
-    actorId: admin.id,
-    targetUserId: input.targetUserId,
-    targetLabel: input.targetEmail || input.targetUserId,
-    action: "update_note",
-  });
-
-  revalidatePath("/admin");
-  return { status: "success", message: "Đã lưu ghi chú quản trị." };
 }
 
 const adminEditProfileSchema = z.object({
@@ -409,7 +376,7 @@ export async function adminUpdateUserProfile(input: {
       return {
         status: "error",
         message: isMissingRpcError(rpcError)
-          ? "Hàm cập nhật hồ sơ chưa được tạo trên DB. Vui lòng chạy migration mới nhất trong supabase/schema.sql."
+          ? "Không thể cập nhật thông tin tài khoản lúc này. Vui lòng thử lại sau."
           : "Không thể cập nhật hồ sơ người dùng.",
       };
     }
@@ -515,11 +482,11 @@ export async function adminSetUserRole(input: {
     if (error.code === "22023") {
       return {
         status: "error",
-        message: "Hàm phân quyền trên cơ sở dữ liệu chưa cập nhật quyền Admin. Hãy chạy lại hàm admin_set_user_role trong supabase/schema.sql.",
+        message: "Không thể cập nhật vai trò tài khoản lúc này. Vui lòng thử lại sau.",
       };
     }
     console.error("[admin] Failed to update user role:", error.code, error.message);
-    return { status: "error", message: "Không thể cập nhật vai trò tài khoản. Vui lòng chạy lại supabase/schema.sql nếu chưa cập nhật." };
+    return { status: "error", message: "Không thể cập nhật vai trò tài khoản lúc này. Vui lòng thử lại sau." };
   }
 
   const auditAction =
@@ -567,7 +534,7 @@ export async function adminModerateSong(input: {
 
   if (error) {
     console.error("[admin] Failed to moderate song:", error.code, error.message);
-    return { status: "error", message: "Không thể xóa bài hát. Hãy chạy lại file supabase/schema.sql nếu chưa cập nhật." };
+    return { status: "error", message: "Không thể xóa bài hát lúc này. Vui lòng thử lại sau." };
   }
 
   if (typeof deletedPdfUrl === "string" && deletedPdfUrl.trim()) {

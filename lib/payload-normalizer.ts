@@ -53,10 +53,6 @@ export type NormalizedSongPayload = {
   parts: SongPart[];
 };
 
-export type NormalizedPrayerPayload = {
-  title: string;
-  content: string;
-};
 
 export type ExportPptxRequestPayload = {
   mass: Mass;
@@ -531,10 +527,3 @@ export function normalizeSongPayload(input: NormalizedSongPayload): NormalizedSo
   };
 }
 
-/** Chuẩn hóa dữ liệu kinh trước khi gửi lên Server Action `createPrayer` / `updatePrayer`. */
-export function normalizePrayerPayload(input: NormalizedPrayerPayload): NormalizedPrayerPayload {
-  return {
-    title: (input.title ?? "").trim().replace(/\s+/g, " "),
-    content: normalizeMultilineText(input.content ?? ""),
-  };
-}

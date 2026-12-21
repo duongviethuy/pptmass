@@ -8,7 +8,7 @@ import { formatDateTimeVi } from "@/lib/format";
 import { listMySlides } from "@/lib/slides";
 
 export const metadata: Metadata = {
-  title: "Bài trình chiếu | Pptmass",
+  title: "Bài trình chiếu | PPTMass",
 };
 
 export default function SlidesPage() {

@@ -21,7 +21,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, useTransition } from "react";
 
 import { deleteSavedSection, duplicateSavedSection, saveNewSection, updateSavedSection } from "@/app/sections/actions";
-import { ImageSectionUploader } from "@/components/editor/image-section-uploader";
+import { ImageSectionPicker } from "@/components/editor/image-section-picker";
 import { PresentationSlideStage } from "@/components/presentation/presentation-slide-stage";
 import { SaveSectionModal } from "@/components/editor/save-section-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, SECTION_META } from "@/components/editor/section-meta";
@@ -342,7 +342,7 @@ export default function SavedSectionStudio({
   const imageInspectorSlot = useMemo(() => {
     if (draftSection.kind !== "image") return undefined;
     return (
-      <ImageSectionUploader
+      <ImageSectionPicker
         key={draftSection.id}
         imageCategory={draftSection.imageCategory ?? "cover"}
         imageUrl={draftSection.imageUrl}
@@ -410,13 +410,13 @@ export default function SavedSectionStudio({
       <div className="space-y-4">
         <section className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-2xs sm:p-5">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-sm font-bold text-slate-900">Slide nhỏ đã lưu ({savedList.length})</h2>
+            <h2 className="text-sm font-bold text-slate-900">Danh sách ({savedList.length})</h2>
             <button
               type="button"
               onClick={() => setShowNewKindModal(true)}
-              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-dashed border-violet-300 bg-violet-50/50 px-4 text-xs font-bold text-violet-700 transition hover:bg-violet-50"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-violet-700 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-violet-800"
             >
-              <Plus className="size-4" /> Tạo slide mới
+              <Plus className="size-4" /> Tạo slide nhỏ mới
             </button>
           </div>
 
@@ -564,7 +564,7 @@ export default function SavedSectionStudio({
                     <DraftIcon className="size-3" /> {draftMeta.label}
                   </span>
                   <span className="truncate text-xs font-semibold text-slate-600">
-                    Đang chỉnh sửa mẫu đã lưu
+                    Đang chỉnh sửa slide nhỏ đã lưu
                   </span>
                 </>
               ) : (
@@ -676,7 +676,7 @@ export default function SavedSectionStudio({
           className="animate-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4"
           role="dialog"
           aria-modal="true"
-          aria-label="Tạo slide mới"
+          aria-label="Tạo slide nhỏ mới"
           onClick={() => setShowNewKindModal(false)}
         >
           <div
@@ -685,7 +685,7 @@ export default function SavedSectionStudio({
           >
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
               <div>
-                <h2 className="text-base font-extrabold text-slate-900">Tạo slide mới</h2>
+                <h2 className="text-base font-extrabold text-slate-900">Tạo slide nhỏ mới</h2>
                 <p className="mt-0.5 text-xs text-slate-500">
                   Chọn cách bắt đầu; mọi slide nội dung đều dùng chung một kiểu dữ liệu
                 </p>

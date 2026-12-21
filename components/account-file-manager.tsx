@@ -26,6 +26,7 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import { cleanupOrphanedFiles, deleteUploadedFile } from "@/app/account/actions";
+import { PdfViewer } from "@/components/pdf-viewer";
 import { CustomSelect } from "@/components/ui/custom-select";
 import type { ManagedUploadedFile } from "@/lib/account";
 import { formatFileSize } from "@/lib/format";
@@ -317,12 +318,12 @@ export function AccountFileManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative flex-1 sm:w-56">
+          <div className="relative min-w-[240px] flex-1 sm:w-72">
             <Search className="absolute top-2.5 left-3 size-3.5 text-slate-400" />
             <input
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Tìm tên tệp, bài trình chiếu, bài hát..."
+              placeholder="Tìm tên tệp, bài lễ, bài hát..."
               className="w-full rounded-lg border border-slate-200 bg-slate-50/70 py-1.5 pr-3 pl-8 text-xs outline-none transition placeholder:text-slate-400 focus:border-violet-400 focus:bg-white focus:ring-2 focus:ring-violet-100"
             />
           </div>
@@ -354,7 +355,7 @@ export function AccountFileManager({
           </p>
           <p className="mt-1 max-w-md text-xs leading-5 text-slate-500">
             {files.length === 0
-              ? "Hình ảnh trong các bài trình chiếu, mẫu đã lưu và bản nhạc PDF bạn tải lên sẽ xuất hiện tại đây."
+              ? "Hình ảnh trong các bài trình chiếu, slide nhỏ đã lưu và bản nhạc PDF bạn tải lên sẽ xuất hiện tại đây."
               : "Thử đổi bộ lọc hoặc từ khóa tìm kiếm khác."}
           </p>
         </div>
@@ -372,7 +373,7 @@ export function AccountFileManager({
                   <button
                     type="button"
                     onClick={() => setPreviewFile(file)}
-                    className="relative block aspect-video w-full overflow-hidden border-b border-slate-100 bg-slate-100 text-left"
+                    className="relative block aspect-[4/3] w-full overflow-hidden border-b border-slate-100 bg-white text-left"
                     title="Bấm để xem ảnh lớn"
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -380,7 +381,7 @@ export function AccountFileManager({
                       src={file.publicUrl}
                       alt={file.fileName}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+                      className="h-full w-full object-contain p-1 transition duration-300 group-hover:scale-[1.02]"
                     />
                     <div className="absolute top-2 left-2 flex items-center gap-1">
                       <span className="rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
@@ -395,32 +396,38 @@ export function AccountFileManager({
                     </span>
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setPreviewFile(file)}
-                    className="relative block aspect-video w-full overflow-hidden border-b border-slate-100 bg-white text-left"
-                    title="Bấm để xem trước bản nhạc PDF"
-                  >
-                    <iframe
-                      src={`${file.publicUrl}#page=1&toolbar=0&navpanes=0&scrollbar=0&view=FitH`}
-                      title={`Xem trước ${file.fileName}`}
-                      tabIndex={-1}
-                      scrolling="no"
-                      className="pointer-events-none absolute -top-2 -left-2 h-[calc(100%+28px)] w-[calc(100%+34px)] border-0 bg-white"
-                    />
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-900/20 via-transparent to-transparent transition group-hover:from-slate-900/35" />
-                    <div className="absolute top-2 left-2 flex items-center gap-1">
-                      <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
-                        PDF
-                      </span>
-                      <span className="rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
-                        {formatFileSize(file.sizeBytes)}
-                      </span>
-                    </div>
-                    <span className="absolute right-2 bottom-2 flex size-7 items-center justify-center rounded-lg bg-slate-900/75 text-white opacity-0 backdrop-blur-xs transition group-hover:opacity-100">
-                      <Eye className="size-3.5" />
-                    </span>
-                  </button>
+                  (() => {
+                    const linkedSong = file.linkedTo.find((l) => l.kind === "song");
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setPreviewFile(file)}
+                        className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden border-b border-slate-100 bg-white text-left"
+                        title="Bấm để xem trước bản nhạc PDF"
+                      >
+                        <div className="flex flex-col items-center gap-1.5 px-4 text-center text-rose-500">
+                          <span className="flex size-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600">
+                            <FileText className="size-6" />
+                          </span>
+                          <span className="line-clamp-1 text-xs font-semibold text-slate-700">
+                            {linkedSong ? linkedSong.title : "Bản nhạc PDF"}
+                          </span>
+                          <span className="text-[11px] text-slate-400">Bấm để xem trước</span>
+                        </div>
+                        <div className="absolute top-2 left-2 flex items-center gap-1">
+                          <span className="rounded bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                            PDF
+                          </span>
+                          <span className="rounded bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-xs">
+                            {formatFileSize(file.sizeBytes)}
+                          </span>
+                        </div>
+                        <span className="absolute right-2 bottom-2 flex size-7 items-center justify-center rounded-lg bg-slate-900/75 text-white opacity-0 backdrop-blur-xs transition group-hover:opacity-100">
+                          <Eye className="size-3.5" />
+                        </span>
+                      </button>
+                    );
+                  })()
                 )}
 
                 {/* Thông tin & liên kết */}
@@ -447,7 +454,9 @@ export function AccountFileManager({
                               ? Music2
                               : link.kind === "avatar"
                                 ? User
-                                : Layers;
+                                : link.kind === "library"
+                                  ? ImageIcon
+                                  : Layers;
                         const prefix =
                           link.kind === "slide"
                             ? "Bài trình chiếu"
@@ -455,18 +464,20 @@ export function AccountFileManager({
                               ? "Bài hát"
                               : link.kind === "avatar"
                                 ? "Hồ sơ"
-                                : "Mẫu đã lưu";
+                                : link.kind === "library"
+                                  ? "Kho ảnh"
+                                  : "Slide nhỏ đã lưu";
+                        const displayLabel =
+                          link.kind === "library" ? "Kho ảnh" : `${prefix}: ${link.title}`;
                         return (
                           <Link
                             key={`${link.kind}-${link.id}`}
                             href={link.href}
                             className="inline-flex max-w-full items-center gap-1 rounded-md border border-violet-200/80 bg-violet-50/70 px-2 py-0.5 text-[11px] font-semibold text-violet-700 transition hover:bg-violet-100"
-                            title={`${prefix}: ${link.title}`}
+                            title={displayLabel}
                           >
                             <LinkIcon className="size-3 shrink-0" />
-                            <span className="truncate">
-                              {prefix}: {link.title}
-                            </span>
+                            <span className="truncate">{displayLabel}</span>
                           </Link>
                         );
                       })
@@ -576,14 +587,25 @@ export function AccountFileManager({
                 />
               </div>
             ) : (
-              <div className="h-[78vh] w-full bg-slate-800">
-                <iframe
-                  key={previewFile.publicUrl}
-                  src={`${previewFile.publicUrl}#toolbar=1&navpanes=0&view=FitH`}
-                  title={`Bản nhạc PDF - ${previewFile.fileName}`}
-                  className="h-full w-full bg-white"
-                />
-              </div>
+              (() => {
+                const linkedSong = previewFile.linkedTo.find((l) => l.kind === "song");
+                return linkedSong ? (
+                  <PdfViewer
+                    key={previewFile.objectPath}
+                    src={`/api/download-song-pdf?id=${encodeURIComponent(linkedSong.id)}&inline=1`}
+                    title={`Bản nhạc PDF - ${previewFile.fileName}`}
+                    className="h-[78vh] w-full"
+                  />
+                ) : (
+                  <div className="flex h-[50vh] flex-col items-center justify-center gap-3 bg-slate-50 p-6 text-center">
+                    <FileText className="size-10 text-rose-500" />
+                    <p className="text-sm font-bold text-slate-900">{previewFile.fileName}</p>
+                    <p className="text-xs text-slate-500">
+                      Tệp PDF này chưa gắn với bài hát nào. Bạn có thể tải về máy để xem.
+                    </p>
+                  </div>
+                );
+              })()
             )}
           </div>
         </div>
@@ -646,7 +668,7 @@ export function AccountFileManager({
                 </div>
               ) : (
                 <p className="text-xs leading-5 text-slate-600">
-                  Tệp này hiện chưa được dùng trong bài trình chiếu, mẫu đã lưu hay bài hát nào. Xóa vĩnh viễn để giải phóng{" "}
+                  Tệp này hiện chưa được dùng trong bài trình chiếu, slide nhỏ đã lưu, kho ảnh hay bài hát nào. Xóa vĩnh viễn để giải phóng{" "}
                   <strong>{formatFileSize(deleteTarget.sizeBytes)}</strong> dung lượng lưu trữ?
                 </p>
               )}
@@ -722,7 +744,7 @@ export function AccountFileManager({
             <div className="space-y-4 p-5">
               <p className="text-xs leading-5 text-slate-600">
                 Hệ thống sẽ kiểm tra lại lần cuối và xóa vĩnh viễn{" "}
-                <strong>{summary.orphanedCount} tệp</strong> hiện không còn dùng trong bất kỳ bài trình chiếu, mẫu đã lưu
+                <strong>{summary.orphanedCount} tệp</strong> hiện không còn dùng trong bất kỳ bài trình chiếu, slide nhỏ đã lưu, kho ảnh
                 hay bài hát nào của bạn.
               </p>
               <div className="flex items-center justify-end gap-2">

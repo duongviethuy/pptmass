@@ -2,11 +2,11 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 
 import AppHeader from "@/components/app-header";
-import ImageStorage from "@/components/image-storage";
+import ImageLibraryWorkspace from "@/components/image-library/image-library-workspace";
 
 export const metadata: Metadata = {
-  title: "Thư viện hình ảnh | Pptmass",
-  description: "Hệ thống quản lý hình ảnh, thư mục và tài nguyên dùng lại trong bài trình chiếu.",
+  title: "Kho ảnh | PPTMass",
+  description: "Quản lý hình ảnh, thư mục và ảnh dùng lại trong bài trình chiếu.",
 };
 
 export default function ImagesPage() {
@@ -15,7 +15,7 @@ export default function ImagesPage() {
       <AppHeader />
       <main>
         <Suspense fallback={<ImagesPageSkeleton />}>
-          <ImageStorage />
+          <ImageLibraryWorkspace />
         </Suspense>
       </main>
     </div>

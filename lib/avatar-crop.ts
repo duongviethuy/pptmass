@@ -8,12 +8,6 @@ export const AVATAR_CROP_MIN_ZOOM = 1;
 export const AVATAR_CROP_MAX_ZOOM = 3;
 export const AVATAR_OUTPUT_SIZE = 512;
 
-export type AvatarCropState = {
-  zoom: number;
-  offsetX: number;
-  offsetY: number;
-};
-
 export type AvatarSourceRect = {
   sx: number;
   sy: number;

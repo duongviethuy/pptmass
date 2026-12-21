@@ -20,7 +20,7 @@ import {
 import { UsersTable } from "@/components/admin/users-table";
 import type {
   AdminAuditLogItem,
-  AdminPublicSongItem,
+  AdminModeratedSongItem,
   AdminSystemStats,
   AdminUserRecord,
 } from "@/lib/admin";
@@ -32,23 +32,23 @@ export type LegacyOrModernAdminTab = "overview" | "users" | "roles" | "moderatio
 const SECTION_HEADER_META: Record<AdminSectionId, { title: string; subtitle: string }> = {
   overview: {
     title: "Tổng quan hệ thống",
-    subtitle: "Theo dõi số liệu người dùng, tăng trưởng đăng ký, dung lượng lưu trữ R2 và hoạt động quản trị.",
+    subtitle: "Theo dõi số liệu người dùng, tăng trưởng đăng ký, dung lượng lưu trữ và hoạt động quản trị.",
   },
   users: {
     title: "Quản lý người dùng",
-    subtitle: "Tìm kiếm máy chủ, xem hồ sơ chi tiết, điều chỉnh vai trò, tạm khóa hoặc xóa tài khoản.",
+    subtitle: "Tìm kiếm tài khoản, xem hồ sơ chi tiết, điều chỉnh vai trò, tạm khóa hoặc xóa tài khoản.",
   },
   roles: {
-    title: "Vai trò & Ma trận phân quyền",
-    subtitle: "Chính sách phân quyền RBAC thực thi đồng bộ tại Server Actions, Route Handlers và Postgres RLS.",
+    title: "Vai trò & Quyền hạn",
+    subtitle: "Bảng tổng hợp quyền truy cập của từng nhóm tài khoản trong hệ thống.",
   },
   moderation: {
     title: "Kiểm duyệt nội dung",
-    subtitle: "Kiểm duyệt thư viện Bài hát cộng đồng trong toàn hệ thống.",
+    subtitle: "Kiểm duyệt thư viện bài hát trong toàn hệ thống.",
   },
   audit: {
-    title: "Nhật ký quản trị (Audit Logs)",
-    subtitle: "Lịch sử kiểm toán bất biến ghi nhận mọi thao tác phân quyền, khóa tài khoản và kiểm duyệt.",
+    title: "Nhật ký quản trị",
+    subtitle: "Lịch sử ghi nhận các thao tác phân quyền, khóa tài khoản và kiểm duyệt.",
   },
 };
 
@@ -70,7 +70,7 @@ export default function AdminDashboard({
   currentAdminId: string;
   currentAdminName: string;
   initialUsers: AdminUserRecord[];
-  initialPublicSongs: AdminPublicSongItem[];
+  initialPublicSongs: AdminModeratedSongItem[];
   initialAuditLogs: AdminAuditLogItem[];
   initialStats: AdminSystemStats;
   rpcMissing: boolean;
@@ -93,7 +93,7 @@ export default function AdminDashboard({
   // State dữ liệu thực tế
   const [usersRegistry, setUsersRegistry] = useState<AdminUserRecord[]>(initialUsers);
   const [stats, setStats] = useState<AdminSystemStats>(initialStats);
-  const [publicSongs, setPublicSongs] = useState<AdminPublicSongItem[]>(initialPublicSongs);
+  const [publicSongs, setPublicSongs] = useState<AdminModeratedSongItem[]>(initialPublicSongs);
   const [auditLogs] = useState<AdminAuditLogItem[]>(initialAuditLogs);
 
   // User detail modal & action dialogs

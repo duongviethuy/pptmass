@@ -15,7 +15,7 @@ export function formatPdfBytes(bytes: number): string {
  * cho tới khi người dùng bấm "Lưu bài hát" / "Lưu thay đổi" — tránh 100% tệp rác).
  * Ở chế độ chỉnh sửa, hiển thị thêm tệp PDF hiện đang lưu trên R2 và cho phép đổi/gỡ.
  */
-export function SongPdfUploader({
+export function SongPdfPicker({
   value,
   existingPdfUrl,
   existingPdfViewUrl,

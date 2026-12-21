@@ -14,7 +14,7 @@ import {
 import { useMemo, useState } from "react";
 
 import { adminModerateSong } from "@/app/admin/actions";
-import type { AdminPublicSongItem } from "@/lib/admin";
+import type { AdminModeratedSongItem } from "@/lib/admin";
 import { cn } from "@/lib/utils";
 
 export function ContentModerationPanel({
@@ -22,13 +22,13 @@ export function ContentModerationPanel({
   onSongsChange,
   onNotify,
 }: {
-  songs: AdminPublicSongItem[];
-  onSongsChange: (next: AdminPublicSongItem[]) => void;
+  songs: AdminModeratedSongItem[];
+  onSongsChange: (next: AdminModeratedSongItem[]) => void;
   onNotify: (type: "success" | "error", message: string) => void;
 }) {
   const [songQuery, setSongQuery] = useState("");
   const [songVisibilityFilter, setSongVisibilityFilter] = useState<"all" | "public" | "private">("all");
-  const [deletingSongTarget, setDeletingSongTarget] = useState<AdminPublicSongItem | null>(null);
+  const [deletingSongTarget, setDeletingSongTarget] = useState<AdminModeratedSongItem | null>(null);
   const [isDeletingSong, setIsDeletingSong] = useState(false);
 
   const filteredSongs = useMemo(() => {

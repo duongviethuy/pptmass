@@ -248,7 +248,7 @@ export function UsersTable({
       <div className="relative overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs">
         {isLoading && (
           <div className="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-violet-50/90 py-1 text-[11px] font-semibold text-violet-700 backdrop-blur-2xs">
-            <Loader2 className="size-3 animate-spin" /> Đang truy vấn máy chủ...
+            <Loader2 className="size-3 animate-spin" /> Đang tải dữ liệu...
           </div>
         )}
 

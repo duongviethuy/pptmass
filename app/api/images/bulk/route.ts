@@ -170,28 +170,39 @@ export async function POST(request: NextRequest) {
     const deletedIds: string[] = [];
     const failedIds: string[] = [];
 
-    for (const item of ownedRows) {
-      let ok = false;
-      if (item.storage_provider === "supabase") {
-        const rm = await supabase.storage.from(STORAGE_BUCKET).remove([item.object_path]);
-        ok = !rm.error;
-      } else {
-        ok = await deleteFromR2Storage(item.object_path).catch(() => false);
+    // Xóa song song theo nhóm nhỏ (tối đa 8 ảnh/lượt) thay vì tuần tự từng ảnh để tăng tốc độ rõ rệt
+    const BATCH_SIZE = 8;
+    const storageDeletedIds: string[] = [];
+    for (let i = 0; i < ownedRows.length; i += BATCH_SIZE) {
+      const batch = ownedRows.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map(async (item) => {
+          let ok = false;
+          if (item.storage_provider === "supabase") {
+            const rm = await supabase.storage.from(STORAGE_BUCKET).remove([item.object_path]);
+            ok = !rm.error;
+          } else {
+            ok = await deleteFromR2Storage(item.object_path).catch(() => false);
+          }
+          return { id: item.id, ok };
+        }),
+      );
+      for (const r of results) {
+        if (r.ok) storageDeletedIds.push(r.id);
+        else failedIds.push(r.id);
       }
+    }
 
-      if (ok) {
-        const { error: delErr } = await supabase
-          .from("library_images")
-          .delete()
-          .eq("id", item.id)
-          .eq("owner_id", user.id);
-        if (!delErr) {
-          deletedIds.push(item.id);
-        } else {
-          failedIds.push(item.id);
-        }
+    if (storageDeletedIds.length > 0) {
+      const { error: delErr } = await supabase
+        .from("library_images")
+        .delete()
+        .eq("owner_id", user.id)
+        .in("id", storageDeletedIds);
+      if (!delErr) {
+        deletedIds.push(...storageDeletedIds);
       } else {
-        failedIds.push(item.id);
+        failedIds.push(...storageDeletedIds);
       }
     }
 

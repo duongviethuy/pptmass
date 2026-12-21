@@ -34,7 +34,7 @@ export type AdminUserRecord = {
   usedFilesCount: number;
 };
 
-export type AdminPublicSongItem = {
+export type AdminModeratedSongItem = {
   id: string;
   title: string;
   author: string;
@@ -92,7 +92,7 @@ export type AdminOverviewResult =
       currentAdminId: string;
       currentAdminName: string;
       users: AdminUserRecord[];
-      publicSongs: AdminPublicSongItem[];
+      publicSongs: AdminModeratedSongItem[];
       auditLogs: AdminAuditLogItem[];
       stats: AdminSystemStats;
       rpcMissing: boolean;
@@ -184,7 +184,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
       [currentUser],
     );
 
-    const publicSongs: AdminPublicSongItem[] = rawSongRows.map((row) => ({
+    const publicSongs: AdminModeratedSongItem[] = rawSongRows.map((row) => ({
       id: row.id,
       title: row.title,
       author: row.author ?? "",
@@ -340,7 +340,7 @@ export async function getAdminOverview(): Promise<AdminOverviewResult> {
     }
   }
 
-  const publicSongs: AdminPublicSongItem[] = rawSongRows.map((row) => ({
+  const publicSongs: AdminModeratedSongItem[] = rawSongRows.map((row) => ({
     id: row.id,
     title: row.title,
     author: row.author ?? "",

@@ -14,6 +14,7 @@ import {
   uploadToR2Storage,
 } from "@/lib/r2-storage";
 import { DATE_ISO_RE, formatDateTimeVi, isValidUuid } from "@/lib/format";
+import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import { normalizeCustomTheme, normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { Mass, MassSection, MassThemeId, SavedSlideSummary, SlideAspectRatio, Song } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections, findCoverImageUrl, replaceImageUrlsInSections } from "@/lib/section-media";
@@ -25,7 +26,6 @@ import {
   unifyLegacySections,
 } from "@/lib/slide-utils";
 import {
-  extractOwnedR2PathsFromSections,
   mapSlideRowToMass,
   mapSlideRowToSummary,
   type SlideFullRow,
@@ -80,32 +80,103 @@ function computeSlideCount(
   return countCountedSlides(sections, options);
 }
 
+/**
+ * Trích xuất toàn bộ `object_path` ảnh R2 từ các section (hỗ trợ cả URL R2 cũ lẫn URL proxy `/api/images/[id]`).
+ * Nếu truyền `ownedPrefixes`, chỉ giữ lại các đường dẫn bắt đầu bằng một trong các tiền tố đó.
+ */
+async function resolveObjectPathsFromSections(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  sections: MassSection[],
+  ownedPrefixes?: string[],
+): Promise<Set<string>> {
+  const paths = new Set<string>();
+  const libraryIds = new Set<string>();
+
+  for (const url of collectImageUrlsFromSections(sections)) {
+    const directPath = extractR2ObjectPathFromUrl(url);
+    if (directPath) {
+      paths.add(directPath);
+      continue;
+    }
+    const libId = extractLibraryImageIdFromUrl(url);
+    if (libId) libraryIds.add(libId);
+  }
+
+  if (libraryIds.size > 0) {
+    const { data, error } = await supabase
+      .from("library_images")
+      .select("object_path")
+      .eq("owner_id", userId)
+      .in("id", [...libraryIds]);
+    if (!error && Array.isArray(data)) {
+      for (const row of data as Array<{ object_path?: string | null }>) {
+        if (row.object_path) paths.add(row.object_path);
+      }
+    }
+  }
+
+  if (!ownedPrefixes || ownedPrefixes.length === 0) return paths;
+  const filtered = new Set<string>();
+  for (const p of paths) {
+    if (ownedPrefixes.some((prefix) => p.startsWith(prefix))) {
+      filtered.add(p);
+    }
+  }
+  return filtered;
+}
+
+/** Xóa bản ghi `library_images` đồng bộ với các ảnh/thư mục đã bị xóa trên kho lưu trữ R2. */
+async function deleteLibraryImageRecords(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  deletedPaths: string[],
+  deletedDirectoryPrefix?: string,
+): Promise<void> {
+  if (deletedPaths.length > 0) {
+    const { error } = await supabase
+      .from("library_images")
+      .delete()
+      .eq("owner_id", userId)
+      .in("object_path", deletedPaths);
+    if (error && !isMissingTableError(error)) {
+      console.error("[slides] Failed to delete library_images rows by path:", error.code, error.message);
+    }
+  }
+
+  if (deletedDirectoryPrefix) {
+    const normalizedPrefix = deletedDirectoryPrefix.replace(/\/+$/, "");
+    const { error } = await supabase
+      .from("library_images")
+      .delete()
+      .eq("owner_id", userId)
+      .like("object_path", `${normalizedPrefix}/%`);
+    if (error && !isMissingTableError(error)) {
+      console.error("[slides] Failed to delete library_images rows by directory:", error.code, error.message);
+    }
+  }
+}
+
 /** Thu thập tất cả objectPath đang được tham chiếu ở các slide khác (`id !== excludeSlideId`) và các section cá nhân của user. */
 async function collectPathsReferencedElsewhere(
   supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
   excludeSlideId: string,
 ): Promise<Set<string>> {
-  const referenced = new Set<string>();
-  const addSections = (sections: MassSection[]) => {
-    for (const url of collectImageUrlsFromSections(sections)) {
-      const path = extractR2ObjectPathFromUrl(url);
-      if (path) referenced.add(path);
-    }
-  };
-
   const [otherSlidesRes, savedSectionsRes] = await Promise.all([
     supabase.from("slides").select("sections").eq("created_by", userId).neq("id", excludeSlideId),
     supabase.from("saved_sections").select("section_data").eq("created_by", userId),
   ]);
 
+  const allOtherSections: MassSection[] = [];
   for (const row of (otherSlidesRes.data ?? []) as Array<{ sections: MassSection[] | null }>) {
-    if (Array.isArray(row.sections)) addSections(row.sections);
+    if (Array.isArray(row.sections)) allOtherSections.push(...row.sections);
   }
   for (const row of (savedSectionsRes.data ?? []) as Array<{ section_data: MassSection | null }>) {
-    if (row.section_data) addSections([row.section_data]);
+    if (row.section_data) allOtherSections.push(row.section_data);
   }
-  return referenced;
+
+  return resolveObjectPathsFromSections(supabase, userId, allOtherSections);
 }
 
 /**
@@ -273,18 +344,28 @@ export async function saveMassSlide(input: {
     return { status: "error", message: "Không thể lưu bài trình chiếu. Vui lòng thử lại." };
   }
 
-  // Dọn ảnh rác trên Cloudflare R2 (những ảnh thuộc đúng `users/{userId}/slides/{slideId}/` đã bị gỡ khỏi bài slide và KHÔNG được tái sử dụng ở slide/section khác)
+  // Dọn ảnh rác trên Cloudflare R2 và đồng bộ xóa bản ghi `library_images`
+  // (chỉ xóa ảnh thuộc đúng `users/{userId}/slides/{slideId}/` đã bị gỡ khỏi bài slide và KHÔNG được tái sử dụng ở slide/section khác)
   let cleanedImagesCount = 0;
   if (previousSections.length > 0) {
-    const oldPaths = extractOwnedR2PathsFromSections(previousSections, ownerSlidePrefixes);
-    const newPaths = extractOwnedR2PathsFromSections(normalizedSections, ownerSlidePrefixes);
+    const [oldPaths, newPaths] = await Promise.all([
+      resolveObjectPathsFromSections(supabase, user.id, previousSections, ownerSlidePrefixes),
+      resolveObjectPathsFromSections(supabase, user.id, normalizedSections, ownerSlidePrefixes),
+    ]);
     const candidateRemovals = [...oldPaths].filter((p) => !newPaths.has(p));
     if (candidateRemovals.length > 0) {
       const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, input.id);
+      const deletedPaths: string[] = [];
       for (const oldPath of candidateRemovals) {
         if (usedElsewhere.has(oldPath)) continue;
         const deleted = await deleteFromR2Storage(oldPath).catch(() => false);
-        if (deleted) cleanedImagesCount += 1;
+        if (deleted) {
+          cleanedImagesCount += 1;
+          deletedPaths.push(oldPath);
+        }
+      }
+      if (deletedPaths.length > 0) {
+        await deleteLibraryImageRecords(supabase, user.id, deletedPaths);
       }
     }
   }
@@ -334,23 +415,25 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
     return { status: "error", message: "Không thể xóa bài trình chiếu. Vui lòng thử lại." };
   }
 
-  // Bước 1: Xóa các hình ảnh của slide này trên Cloudflare R2 TRƯỚC khi xóa bản ghi Supabase
-  // (bảo vệ an toàn: giữ lại những ảnh đang được dùng chung từ thư viện ở các slide/section khác)
+  // Bước 1: Xóa các hình ảnh của slide này trên Cloudflare R2 và đồng bộ xóa bản ghi `library_images` TRƯỚC khi xóa bản ghi slide
+  // (bảo vệ an toàn: giữ lại những ảnh đang được dùng chung ở các slide/section khác)
   const mainSlideDir = `users/${user.id}/slides/${slideId}`;
   const sections = existingRow && Array.isArray(existingRow.sections) ? (existingRow.sections as MassSection[]) : [];
-  const r2Paths = extractOwnedR2PathsFromSections(sections, [`${mainSlideDir}/`]);
+  const r2Paths = await resolveObjectPathsFromSections(supabase, user.id, sections, [`${mainSlideDir}/`]);
 
   let cleanedImagesCount = 0;
   if (isR2StorageConfigured()) {
     const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
     const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
 
+    const deletedPaths: string[] = [];
     const failedDeletes: string[] = [];
     for (const objectPath of r2Paths) {
       if (usedElsewhere.has(objectPath)) continue;
       const ok = await deleteFromR2Storage(objectPath).catch(() => false);
       if (ok) {
         cleanedImagesCount += 1;
+        deletedPaths.push(objectPath);
       } else {
         failedDeletes.push(objectPath);
       }
@@ -368,6 +451,20 @@ export async function deleteMassSlide(slideId: string): Promise<SlideActionResul
         message: "Không thể xóa hình ảnh đính kèm nên bài trình chiếu chưa bị xóa. Vui lòng thử lại.",
       };
     }
+
+    // Đồng bộ xóa bản ghi trong `library_images` (Kho ảnh) để không còn thẻ ảnh rỗng sau khi tệp gốc đã bị xóa
+    await deleteLibraryImageRecords(
+      supabase,
+      user.id,
+      deletedPaths,
+      !hasSharedInMainDir && mainDirDeleted ? mainSlideDir : undefined,
+    );
+  } else {
+    // Ngay cả khi không cấu hình R2, dọn sạch bản ghi `library_images` mồ côi của slide nếu không còn dùng ở nơi khác
+    const usedElsewhere = await collectPathsReferencedElsewhere(supabase, user.id, slideId);
+    const hasSharedInMainDir = [...usedElsewhere].some((p) => p.startsWith(`${mainSlideDir}/`));
+    const removable = [...r2Paths].filter((p) => !usedElsewhere.has(p));
+    await deleteLibraryImageRecords(supabase, user.id, removable, !hasSharedInMainDir ? mainSlideDir : undefined);
   }
 
   // Bước 2: Xóa bản ghi bài trình chiếu trên Supabase

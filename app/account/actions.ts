@@ -8,6 +8,7 @@ import { z } from "zod";
 import { isObjectPathOwnedByUser } from "@/lib/account";
 import { deleteFromR2Storage, extractR2ObjectPathFromUrl } from "@/lib/r2-storage";
 import { DATE_ISO_RE } from "@/lib/format";
+import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import type { MassSection, SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
 import { collectImageUrlsFromSections, findCoverImageUrl } from "@/lib/section-media";
 import { normalizeAspectRatio, normalizeSlidePadding } from "@/lib/slide-utils";
@@ -387,12 +388,23 @@ export async function signOutAllDevices() {
 function stripObjectPathFromSections(
   sections: MassSection[],
   targetObjectPath: string,
+  targetLibraryImageId?: string | null,
 ): { sections: MassSection[]; changed: boolean } {
+  const matchesTargetUrl = (url?: string | null): boolean => {
+    if (!url) return false;
+    const path = extractR2ObjectPathFromUrl(url);
+    if (path && path === targetObjectPath) return true;
+    if (targetLibraryImageId) {
+      const libId = extractLibraryImageIdFromUrl(url);
+      if (libId === targetLibraryImageId) return true;
+    }
+    return false;
+  };
+
   let changed = false;
   const nextSections = sections.map((section) => {
     if (section.kind === "image") {
-      const path = section.imageUrl ? extractR2ObjectPathFromUrl(section.imageUrl) : null;
-      if (path === targetObjectPath) {
+      if (matchesTargetUrl(section.imageUrl)) {
         changed = true;
         return { ...section, imageUrl: undefined };
       }
@@ -403,13 +415,19 @@ function stripObjectPathFromSections(
 
     let slideChanged = false;
     const nextSlides = section.slides.map((slide) => {
-      const path = slide.backgroundImage?.url ? extractR2ObjectPathFromUrl(slide.backgroundImage.url) : null;
-      if (path === targetObjectPath) {
+      let nextSlide = slide;
+      if (matchesTargetUrl(slide.backgroundImage?.url)) {
         slideChanged = true;
         changed = true;
-        return { ...slide, backgroundImage: undefined };
+        nextSlide = { ...nextSlide, backgroundImage: undefined };
       }
-      return slide;
+      if (Array.isArray(nextSlide.images) && nextSlide.images.some((img) => matchesTargetUrl(img.url))) {
+        slideChanged = true;
+        changed = true;
+        const kept = nextSlide.images.filter((img) => !matchesTargetUrl(img.url));
+        nextSlide = { ...nextSlide, images: kept.length > 0 ? kept : undefined };
+      }
+      return nextSlide;
     });
 
     return slideChanged ? { ...section, slides: nextSlides } : section;
@@ -436,14 +454,28 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     return { status: "error", message: "Bạn không có quyền xóa tệp này." };
   }
 
+  // Tra cứu trước bản ghi `library_images` (nếu có) để vừa gỡ liên kết `/api/images/[id]` vừa xóa đồng bộ trong DB
+  const { data: libRow } = await supabase
+    .from("library_images")
+    .select("id")
+    .eq("owner_id", user.id)
+    .eq("object_path", trimmedPath)
+    .maybeSingle();
+  const libraryImageId = (libRow as { id?: string } | null)?.id ?? null;
+
   const deleted = await deleteFromR2Storage(trimmedPath).catch(() => false);
   if (!deleted) {
     return { status: "error", message: "Không thể xóa tệp khỏi hệ thống lưu trữ. Vui lòng thử lại." };
   }
 
+  // Xóa đồng bộ bản ghi trong `library_images` nếu tệp nằm trong Kho ảnh
+  if (libraryImageId) {
+    await supabase.from("library_images").delete().eq("id", libraryImageId).eq("owner_id", user.id);
+  }
+
   let unlinkedCount = 0;
 
-  if (trimmedPath.startsWith(`songs/pdfs/${user.id}/`)) {
+  if (trimmedPath.startsWith(`users/${user.id}/songs/`) || trimmedPath.startsWith(`songs/pdfs/${user.id}/`)) {
     const { data: songRows } = await supabase
       .from("songs")
       .select("id, pdf_url")
@@ -469,10 +501,12 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
     ]);
 
     const currentAvatarUrl = (profileRes.data as { avatar_url?: string | null } | null)?.avatar_url ?? null;
-    if (
+    const isAvatarFile =
+      trimmedPath.startsWith(`users/${user.id}/avatar`) ||
       trimmedPath === `avatar/${user.id}.jpg` ||
-      (currentAvatarUrl && extractR2ObjectPathFromUrl(currentAvatarUrl) === trimmedPath)
-    ) {
+      Boolean(currentAvatarUrl && extractR2ObjectPathFromUrl(currentAvatarUrl) === trimmedPath);
+
+    if (isAvatarFile) {
       const { error } = await supabase.from("profiles").update({ avatar_url: null }).eq("id", user.id);
       await supabase.auth.updateUser({ data: { avatar_url: null } });
       if (!error) unlinkedCount += 1;
@@ -480,7 +514,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
 
     for (const row of (slidesRes.data ?? []) as Array<{ id: string; sections: MassSection[] | null }>) {
       const sections = Array.isArray(row.sections) ? row.sections : [];
-      const stripped = stripObjectPathFromSections(sections, trimmedPath);
+      const stripped = stripObjectPathFromSections(sections, trimmedPath, libraryImageId);
       if (stripped.changed) {
         const { error } = await supabase
           .from("slides")
@@ -496,7 +530,7 @@ export async function deleteUploadedFile(objectPath: string): Promise<DeleteFile
 
     for (const row of (sectionsRes.data ?? []) as Array<{ id: string; section_data: MassSection | null }>) {
       if (!row.section_data) continue;
-      const stripped = stripObjectPathFromSections([row.section_data], trimmedPath);
+      const stripped = stripObjectPathFromSections([row.section_data], trimmedPath, libraryImageId);
       if (stripped.changed && stripped.sections[0]) {
         const { error } = await supabase
           .from("saved_sections")
@@ -530,19 +564,30 @@ export async function cleanupOrphanedFiles(objectPaths: string[]): Promise<BulkC
     return { status: "cleaned", deletedPaths: [], skippedCount: 0 };
   }
 
-  // Kiểm chứng server-side: gom toàn bộ objectPath đang thực sự được sử dụng
-  const [slidesRes, sectionsRes, songsRes, profileRes] = await Promise.all([
+  // Kiểm chứng server-side: gom toàn bộ objectPath đang thực sự được sử dụng (gồm cả Kho ảnh `library_images`)
+  const [slidesRes, sectionsRes, songsRes, profileRes, libraryRes] = await Promise.all([
     supabase.from("slides").select("sections").eq("created_by", user.id),
     supabase.from("saved_sections").select("section_data").eq("created_by", user.id),
     supabase.from("songs").select("pdf_url").eq("created_by", user.id).not("pdf_url", "is", null),
     supabase.from("profiles").select("avatar_url").eq("id", user.id).maybeSingle(),
+    supabase.from("library_images").select("id, object_path").eq("owner_id", user.id),
   ]);
 
   const activePaths = new Set<string>();
+  if (!libraryRes.error && Array.isArray(libraryRes.data)) {
+    for (const row of libraryRes.data as Array<{ object_path?: string | null }>) {
+      if (row.object_path) activePaths.add(row.object_path);
+    }
+  }
   const registerUrl = (url?: string | null) => {
     if (!url) return;
     const p = extractR2ObjectPathFromUrl(url);
     if (p) activePaths.add(p);
+    if (url.includes(`/api/images/avatar/${user.id}`)) {
+      activePaths.add(`users/${user.id}/avatar.jpg`);
+      activePaths.add(`users/${user.id}/avatar.png`);
+      activePaths.add(`users/${user.id}/avatar.webp`);
+    }
   };
   registerUrl((profileRes.data as { avatar_url?: string | null } | null)?.avatar_url);
   registerUrl(typeof user.user_metadata?.avatar_url === "string" ? user.user_metadata.avatar_url : null);

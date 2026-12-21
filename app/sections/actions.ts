@@ -13,6 +13,7 @@ import {
   uploadToR2Storage,
 } from "@/lib/r2-storage";
 import { formatDateTimeVi, isValidUuid } from "@/lib/format";
+import { extractLibraryImageIdFromUrl } from "@/lib/library-images";
 import { normalizeSectionForStorage } from "@/lib/payload-normalizer";
 import type { MassSection, SavedSection } from "@/lib/pptmass-types";
 import { mapSavedSectionRow, type SavedSectionRow } from "@/lib/saved-sections";
@@ -269,12 +270,23 @@ export async function updateSavedSection(input: {
 
   if (prevRow?.section_data) {
     const sectionPrefixes = [`users/${user.id}/sections/${input.id}/`];
-    const oldPaths = extractOwnedR2PathsFromSections([prevRow.section_data as MassSection], sectionPrefixes);
-    const newPaths = extractOwnedR2PathsFromSections([cleanSection], sectionPrefixes);
+    const [oldPaths, newPaths] = await Promise.all([
+      resolveSectionObjectPaths(supabase, user.id, [prevRow.section_data as MassSection], sectionPrefixes),
+      resolveSectionObjectPaths(supabase, user.id, [cleanSection], sectionPrefixes),
+    ]);
+    const deletedPaths: string[] = [];
     for (const oldPath of oldPaths) {
       if (!newPaths.has(oldPath)) {
-        await deleteFromR2Storage(oldPath).catch(() => false);
+        const ok = await deleteFromR2Storage(oldPath).catch(() => false);
+        if (ok) deletedPaths.push(oldPath);
       }
+    }
+    if (deletedPaths.length > 0) {
+      await supabase
+        .from("library_images")
+        .delete()
+        .eq("owner_id", user.id)
+        .in("object_path", deletedPaths);
     }
   }
 
@@ -317,13 +329,68 @@ export async function deleteSavedSection(id: string): Promise<SavedSectionAction
 
   if (prevRow?.section_data) {
     const mainDir = `users/${user.id}/sections/${id}`;
-    const paths = extractOwnedR2PathsFromSections([prevRow.section_data as MassSection], [`${mainDir}/`]);
+    const paths = await resolveSectionObjectPaths(supabase, user.id, [prevRow.section_data as MassSection], [`${mainDir}/`]);
+    const deletedPaths: string[] = [];
     for (const objectPath of paths) {
-      await deleteFromR2Storage(objectPath).catch(() => false);
+      const ok = await deleteFromR2Storage(objectPath).catch(() => false);
+      if (ok) deletedPaths.push(objectPath);
     }
-    await deleteDirectoryFromR2Storage(mainDir).catch(() => false);
+    const dirDeleted = await deleteDirectoryFromR2Storage(mainDir).catch(() => false);
+    if (deletedPaths.length > 0) {
+      await supabase
+        .from("library_images")
+        .delete()
+        .eq("owner_id", user.id)
+        .in("object_path", deletedPaths);
+    }
+    if (dirDeleted) {
+      await supabase
+        .from("library_images")
+        .delete()
+        .eq("owner_id", user.id)
+        .like("object_path", `${mainDir}/%`);
+    }
   }
 
   revalidatePath("/", "layout");
   return { status: "deleted", id };
+}
+
+async function resolveSectionObjectPaths(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  userId: string,
+  sections: MassSection[],
+  ownedPrefixes: string[],
+): Promise<Set<string>> {
+  const paths = new Set<string>();
+  const libraryIds = new Set<string>();
+
+  for (const url of collectImageUrlsFromSections(sections)) {
+    const directPath = extractR2ObjectPathFromUrl(url);
+    if (directPath) {
+      paths.add(directPath);
+      continue;
+    }
+    const libId = extractLibraryImageIdFromUrl(url);
+    if (libId) libraryIds.add(libId);
+  }
+
+  if (libraryIds.size > 0) {
+    const { data, error } = await supabase
+      .from("library_images")
+      .select("object_path")
+      .eq("owner_id", userId)
+      .in("id", [...libraryIds]);
+    if (!error && Array.isArray(data)) {
+      for (const row of data as Array<{ object_path?: string | null }>) {
+        if (row.object_path) paths.add(row.object_path);
+      }
+    }
+  }
+
+  const filtered = new Set<string>();
+  for (const p of paths) {
+    if (ownedPrefixes.some((prefix) => p.startsWith(prefix))) filtered.add(p);
+  }
+  return filtered;
 }

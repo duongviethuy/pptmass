@@ -190,7 +190,7 @@ export function ImageLibraryModal({
                 Chọn hình ảnh từ thư viện {!isLoading && `(${filtered.length}/${images.length})`}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
-                Tái sử dụng ảnh đã tải lên mà không tạo bản sao trùng lặp trên bộ nhớ R2.
+                Dùng lại hình ảnh đã lưu mà không cần tải lên lần nữa.
               </p>
             </div>
           </div>

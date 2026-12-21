@@ -37,7 +37,7 @@ function extractSongIdFromPdfSrc(src: string): string | null {
  *   chuyển trang, phóng to/thu nhỏ, xoay và xem toàn màn hình.
  * - Với tệp `blob:` cục bộ (khi mới chọn ở form tải lên): hiển thị trực tiếp trong `<iframe>`.
  */
-export function PdfPreviewFrame({
+export function PdfViewer({
   src,
   title,
   hashParams = "toolbar=0&navpanes=0&view=FitH",

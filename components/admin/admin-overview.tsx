@@ -77,7 +77,7 @@ export function AdminOverview({
     { label: "Bài hát (Công khai)", value: `${stats.totalSongs} (${stats.publicSongs})`, icon: Music2 },
     { label: "Slide nhỏ đã lưu", value: stats.totalSections, icon: Layers },
     {
-      label: "Lưu trữ R2",
+      label: "Dung lượng lưu trữ",
       value: `${formatFileSize(stats.totalStorageBytes)} · ${stats.totalStorageFiles} tệp`,
       icon: HardDrive,
     },
@@ -87,11 +87,7 @@ export function AdminOverview({
     <div className="space-y-6">
       {rpcMissing && (
         <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
-          Một số hàm RPC quản trị mới chưa được cập nhật trên Supabase. Hãy chạy file{" "}
-          <code className="font-mono font-bold text-amber-950">
-            supabase/migrations/20261219_admin_and_image_library.sql
-          </code>{" "}
-          trong Supabase SQL Editor để kích hoạt đầy đủ phân trang server và bảo vệ Admin cuối cùng.
+          Một số tính năng quản trị nâng cao đang ở chế độ tương thích cơ bản. Vui lòng liên hệ quản trị kỹ thuật nếu cần kích hoạt đầy đủ.
         </div>
       )}
 
@@ -204,18 +200,18 @@ export function AdminOverview({
           <div className="space-y-1.5 border-t border-slate-100 pt-3 text-[11px]">
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-slate-500">
-                <Database className="size-3.5" /> Cloudflare R2 Storage
+                <Database className="size-3.5" /> Kho lưu trữ tệp
               </span>
               <span className={cn("font-bold", storageConfigured ? "text-emerald-700" : "text-amber-700")}>
-                {storageConfigured ? "Đã kết nối" : "Dự phòng Supabase"}
+                {storageConfigured ? "Hoạt động bình thường" : "Chế độ dự phòng"}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span className="flex items-center gap-1.5 text-slate-500">
-                <UserPlus className="size-3.5" /> Supabase Service Role
+                <UserPlus className="size-3.5" /> Quản trị nâng cao
               </span>
               <span className={cn("font-bold", serviceRoleConfigured ? "text-emerald-700" : "text-slate-500")}>
-                {serviceRoleConfigured ? "Đã kích hoạt" : "Chế độ RPC an toàn"}
+                {serviceRoleConfigured ? "Đã kích hoạt" : "Chế độ tiêu chuẩn"}
               </span>
             </div>
           </div>

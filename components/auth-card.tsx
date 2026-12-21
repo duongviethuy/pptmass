@@ -42,12 +42,12 @@ const HIGHLIGHTS = [
   },
   {
     icon: Layers,
-    title: "Thư viện bài hát & slide mẫu dùng lại",
+    title: "Thư viện bài hát & slide nhỏ dùng lại",
     desc: "Lưu sẵn các mục thường dùng để ghép bài trình chiếu trong vài phút.",
   },
   {
     icon: Monitor,
-    title: "Trình chiếu 2 màn hình & xuất PPTX",
+    title: "Trình chiếu 2 màn hình & xuất PowerPoint",
     desc: "Chiếu trực tiếp ra máy chiếu hoặc xuất tệp PowerPoint chuẩn khung.",
   },
 ];

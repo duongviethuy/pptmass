@@ -120,13 +120,13 @@ export function UserDetailPanel({
         {/* User ID Box */}
         <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-3 py-2">
           <div className="min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">User ID</p>
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Mã tài khoản</p>
             <p className="truncate font-mono text-[11px] text-slate-700">{user.id}</p>
           </div>
           <button
             type="button"
             onClick={() => void copyUserId()}
-            title="Sao chép User ID"
+            title="Sao chép mã tài khoản"
             className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-900"
           >
             {copiedId ? <Check className="size-3.5 text-emerald-600" /> : <Copy className="size-3.5" />}
@@ -157,7 +157,7 @@ export function UserDetailPanel({
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
               <span className="flex items-center gap-1.5 text-[11px] text-slate-500">
-                <HardDrive className="size-3.5 text-emerald-600" /> Lưu trữ R2
+                <HardDrive className="size-3.5 text-emerald-600" /> Dung lượng lưu trữ
               </span>
               <p className="mt-1 truncate text-xs font-extrabold tabular-nums text-slate-900">
                 {formatFileSize(user.usedStorageBytes)} ({user.usedFilesCount})

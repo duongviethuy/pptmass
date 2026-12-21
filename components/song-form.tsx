@@ -25,8 +25,8 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { createSong, updateSong } from "@/app/songs/actions";
-import { PdfPreviewFrame } from "@/components/pdf-preview-frame";
-import { SongPdfUploader, formatPdfBytes } from "@/components/song-pdf-uploader";
+import { PdfViewer } from "@/components/pdf-viewer";
+import { SongPdfPicker, formatPdfBytes } from "@/components/song-pdf-picker";
 import type { AiExtractedSong } from "@/lib/cloudflare-ai";
 import { getFileNameFromUrl } from "@/lib/format";
 import { normalizeSongLyrics, normalizeSongPayload } from "@/lib/payload-normalizer";
@@ -568,10 +568,10 @@ export default function SongForm({
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0 flex-1">
           <Link
-            href={isEditMode ? "/songs" : "/"}
+            href="/songs"
             className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 transition hover:text-violet-700"
           >
-            <ArrowLeft className="size-3.5" /> {isEditMode ? "Quay lại Thư viện bài hát" : "Quay lại trang chủ"}
+            <ArrowLeft className="size-3.5" /> Quay lại Thư viện bài hát
           </Link>
           <h1 className="mt-2 flex items-center gap-2.5 text-2xl font-extrabold tracking-tight text-slate-900">
             <span className="flex size-9 items-center justify-center rounded-lg bg-rose-100 text-rose-700">
@@ -608,7 +608,7 @@ export default function SongForm({
             ) : (
               <FileUp className="size-3.5 text-violet-600" />
             )}
-            {isImportingPptx ? "Đang đọc PPTX..." : "Nhập từ PowerPoint"}
+            {isImportingPptx ? "Đang đọc PowerPoint..." : "Nhập từ PowerPoint"}
           </button>
           <button
             type="button"
@@ -844,7 +844,7 @@ export default function SongForm({
                 </div>
               </div>
 
-              <SongPdfUploader
+              <SongPdfPicker
                 value={selectedPdfFile}
                 existingPdfUrl={existingPdfUrl}
                 existingPdfViewUrl={savedPdfProxyUrl}
@@ -1126,7 +1126,7 @@ export default function SongForm({
                   </div>
                 </div>
 
-                <PdfPreviewFrame
+                <PdfViewer
                   key={activePdfUrl}
                   src={activePdfUrl}
                   title={`Xem trước bản nhạc - ${activePdfName ?? "PDF"}`}
@@ -1355,7 +1355,7 @@ export default function SongForm({
               </div>
             </div>
 
-            <PdfPreviewFrame
+            <PdfViewer
               key={`expanded-${activePdfUrl}`}
               src={resolvedPdfBlobUrl ?? activePdfUrl}
               title={`Xem phóng to PDF - ${activePdfName ?? "Bản nhạc"}`}

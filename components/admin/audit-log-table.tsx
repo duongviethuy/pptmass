@@ -128,14 +128,28 @@ export function AuditLogTable({ logs }: { logs: AdminAuditLogItem[] }) {
                           <span className="text-slate-400">Thành công</span>
                         ) : (
                           <div className="flex flex-wrap gap-1.5">
-                            {detailEntries.map(([k, v]) => (
-                              <span
-                                key={k}
-                                className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600"
-                              >
-                                {k}: <strong className="text-slate-900">{String(v)}</strong>
-                              </span>
-                            ))}
+                            {detailEntries.map(([k, v]) => {
+                              const labelMap: Record<string, string> = {
+                                newRole: "Vai trò mới",
+                                previousRole: "Vai trò cũ",
+                                role: "Vai trò",
+                                reason: "Lý do",
+                                r2Cleaned: "Đã dọn tệp lưu trữ",
+                                isActive: "Trạng thái hoạt động",
+                                songTitle: "Bài hát",
+                              };
+                              const displayKey = labelMap[k] ?? k;
+                              const displayVal =
+                                v === true ? "Có" : v === false ? "Không" : String(v);
+                              return (
+                                <span
+                                  key={k}
+                                  className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] text-slate-600"
+                                >
+                                  {displayKey}: <strong className="text-slate-900">{displayVal}</strong>
+                                </span>
+                              );
+                            })}
                           </div>
                         )}
                       </td>

@@ -71,6 +71,7 @@ type SlideInspectorPanelProps = {
   /** Bật/tắt hiển thị tiêu đề trên slide hiện tại. */
   onToggleActiveSlideHeading?: () => void;
   effectiveTarget: "title" | "body";
+  onSelectFormatTarget?: (target: "title" | "body") => void;
   effectiveThemeId: MassThemeId;
   effectiveCustomTheme: CustomSlideTheme;
   activeBgImage?: SlideBackgroundImage;
@@ -126,6 +127,7 @@ export function SlideInspectorPanel({
   canToggleActiveSlideHeading,
   onToggleActiveSlideHeading,
   effectiveTarget,
+  onSelectFormatTarget,
   effectiveThemeId,
   effectiveCustomTheme,
   activeBgImage,
@@ -852,10 +854,10 @@ export function SlideInspectorPanel({
                     <button
                       type="button"
                       onClick={onApplyThemeToAll}
-                      title="Áp dụng giao diện và ảnh nền cho toàn bộ bài trình chiếu"
+                      title="Chỉ áp dụng nền slide này cho toàn bộ bài trình chiếu"
                       className="inline-flex h-8 items-center justify-center rounded-xl border border-slate-200 bg-white px-2 text-[11px] font-bold whitespace-nowrap text-slate-700 shadow-2xs transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700"
                     >
-                      Cả bài trình chiếu
+                      Nền cho cả bài
                     </button>
                   )}
                 </div>
@@ -872,13 +874,50 @@ export function SlideInspectorPanel({
             <details open className={cn("group space-y-3 border-t border-slate-100 pt-3", focusCategory && focusCategory !== "content" && "hidden")}>
               <summary className="flex cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">
                 <span className="block text-[11px] font-bold text-slate-500">
-                  Định dạng chữ ({effectiveTarget === "title" ? "Tiêu đề" : "Nội dung"})
+                  Định dạng chữ
                 </span>
                 <span className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-400">
                   {ribbonFont} · {ribbonPt}pt
                   <ChevronDown className="size-3 transition group-open:rotate-180" />
                 </span>
               </summary>
+
+              {onSelectFormatTarget && showHeadingOnActiveSlide && (
+                <div
+                  role="tablist"
+                  aria-label="Chọn phần chữ cần định dạng"
+                  className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTarget === "title"}
+                    onClick={() => onSelectFormatTarget("title")}
+                    className={cn(
+                      "rounded-lg py-1 text-[11px] font-bold transition",
+                      effectiveTarget === "title"
+                        ? "bg-white text-violet-700 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-800",
+                    )}
+                  >
+                    Tiêu đề
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={effectiveTarget === "body"}
+                    onClick={() => onSelectFormatTarget("body")}
+                    className={cn(
+                      "rounded-lg py-1 text-[11px] font-bold transition",
+                      effectiveTarget === "body"
+                        ? "bg-white text-violet-700 shadow-2xs"
+                        : "text-slate-500 hover:text-slate-800",
+                    )}
+                  >
+                    Nội dung
+                  </button>
+                </div>
+              )}
 
               <CustomSelect
                 value={ribbonFont}
@@ -1108,7 +1147,7 @@ export function SlideInspectorPanel({
                   onClick={onApplyAllSettingsToAllSlides}
                   className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700"
                 >
-                  <Sparkles className="size-3.5" /> Áp dụng cài đặt này cho tất cả slide
+                  <Sparkles className="size-3.5" /> Áp dụng nền &amp; kiểu chữ cho cả bài
                 </button>
 
                 {allSettingsFeedback && (

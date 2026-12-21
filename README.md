@@ -152,7 +152,7 @@ pptmass/
 │   ├── image-library/        # Sidebar, toolbar, lưới ảnh/thư mục, preview drawer, upload dialog
 │   ├── presentation/         # Khung hiển thị & điều khiển trình chiếu
 │   ├── ui/                   # Component dùng chung (CustomSelect, ...)
-│   ├── pdf-preview-frame.tsx # Trình xem PDF nội bộ dùng MuPDF
+│   ├── pdf-viewer.tsx        # Trình xem PDF nội bộ dùng MuPDF
 │   └── song-library.tsx      # Giao diện Thư viện bài hát
 ├── lib/                      # Tiện ích, Supabase helpers, R2 SigV4, MuPDF, xuất PPTX
 ├── supabase/                 # Migrations SQL

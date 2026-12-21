@@ -9,7 +9,7 @@ import { listSavedSections } from "@/lib/saved-sections";
 import { getMySlideById } from "@/lib/slides";
 import { listSongs } from "@/lib/songs";
 
-export const metadata: Metadata = { title: "Soạn bài trình chiếu | Pptmass" };
+export const metadata: Metadata = { title: "Soạn bài trình chiếu | PPTMass" };
 
 export default function EditorPage({
   searchParams,
