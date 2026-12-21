@@ -2,7 +2,7 @@
 
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { BookmarkCheck, BookmarkPlus, Copy, GripVertical, Loader2, Plus, Trash2 } from "lucide-react";
+import { BookmarkCheck, BookmarkPlus, Check, Copy, GripVertical, Loader2, Pencil, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -30,6 +30,7 @@ export function SortableSectionRow({
   isSaving,
   anyDragging = false,
   onSelect,
+  onRename,
   onInsertAfter,
   onDuplicate,
   onSave,
@@ -44,6 +45,7 @@ export function SortableSectionRow({
   isSaving: boolean;
   anyDragging?: boolean;
   onSelect: () => void;
+  onRename?: (nextTitle: string) => void;
   onInsertAfter?: () => void;
   onDuplicate: () => void;
   onSave: () => void;
@@ -59,9 +61,32 @@ export function SortableSectionRow({
   const rafRef = useRef<number | null>(null);
   const [actionsAnchor, setActionsAnchor] = useState<{ left: number; top: number } | null>(null);
   const [isActionsVisible, setIsActionsVisible] = useState(false);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [draftTitle, setDraftTitle] = useState("");
   const meta = SECTION_META[section.kind];
   const Icon = meta.icon;
   const displayTitle = resolveSectionTabTitle(section);
+
+  function startRenaming() {
+    if (readOnly || !onRename) return;
+    closeActionsImmediately();
+    setDraftTitle(displayTitle);
+    setIsRenaming(true);
+  }
+
+  function commitRename() {
+    if (!isRenaming) return;
+    const trimmed = draftTitle.trim();
+    setIsRenaming(false);
+    if (trimmed && trimmed !== section.title) {
+      onRename?.(trimmed);
+    }
+  }
+
+  function cancelRename() {
+    setIsRenaming(false);
+    setDraftTitle("");
+  }
 
   const clearTimers = () => {
     if (closeTimerRef.current !== null) {
@@ -85,7 +110,7 @@ export function SortableSectionRow({
   };
 
   const openActions = () => {
-    if (readOnly || isDragging || anyDragging) return;
+    if (readOnly || isDragging || anyDragging || isRenaming) return;
     clearTimers();
     const rect = rowRef.current?.getBoundingClientRect();
     if (!rect) return;
@@ -114,7 +139,7 @@ export function SortableSectionRow({
     };
   }, []);
 
-  const showFloatingActions = !readOnly && !isDragging && !anyDragging && Boolean(actionsAnchor);
+  const showFloatingActions = !readOnly && !isDragging && !anyDragging && !isRenaming && Boolean(actionsAnchor);
 
   return (
     <div
@@ -149,17 +174,67 @@ export function SortableSectionRow({
           </span>
         )}
 
-        <button type="button" onClick={onSelect} onFocus={openActions} className="flex min-w-0 flex-1 items-center gap-2 text-left">
-          <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105", meta.color)}>
-            <Icon className="size-3.5" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-xs font-bold text-slate-800">{displayTitle}</span>
-            <span className="block truncate text-[11px] text-slate-400">
-              {section.kind === "image" ? IMAGE_CATEGORY_LABELS[section.imageCategory ?? "cover"] : meta.label} · {slideCount} slide
+        {isRenaming ? (
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", meta.color)}>
+              <Icon className="size-3.5" />
             </span>
-          </span>
-        </button>
+            <input
+              autoFocus
+              value={draftTitle}
+              onChange={(event) => setDraftTitle(event.target.value)}
+              onBlur={commitRename}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  commitRename();
+                } else if (event.key === "Escape") {
+                  event.preventDefault();
+                  cancelRename();
+                }
+              }}
+              aria-label="Đổi tên mục"
+              className="h-7 min-w-0 flex-1 rounded-lg border border-violet-400 bg-white px-2 text-xs font-bold text-slate-900 outline-none ring-2 ring-violet-100"
+            />
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={commitRename}
+              aria-label="Lưu tên mục"
+              title="Lưu tên mục"
+              className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-violet-600 text-white hover:bg-violet-700"
+            >
+              <Check className="size-3.5" />
+            </button>
+          </div>
+        ) : (
+          <button type="button" onClick={onSelect} onFocus={openActions} className="flex min-w-0 flex-1 items-center gap-2 text-left">
+            <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg transition-transform duration-200 group-hover:scale-105", meta.color)}>
+              <Icon className="size-3.5" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-bold text-slate-800">{displayTitle}</span>
+              <span className="block truncate text-[11px] text-slate-400">
+                {section.kind === "image" ? IMAGE_CATEGORY_LABELS[section.imageCategory ?? "cover"] : meta.label} · {slideCount} slide
+              </span>
+            </span>
+          </button>
+        )}
+
+        {!readOnly && !isRenaming && onRename && !isSaving && (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              startRenaming();
+            }}
+            aria-label={`Đổi tên ${displayTitle}`}
+            title="Đổi tên mục"
+            className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-violet-100/80 hover:text-violet-700"
+          >
+            <Pencil className="size-3.5" />
+          </button>
+        )}
 
         {!readOnly && isSaving && (
           <span className="shrink-0 p-1 text-sky-600" aria-label="Đang lưu mẫu">

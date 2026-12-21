@@ -52,7 +52,7 @@ export function StudioStageToolbar({
       className={cn(
         "flex shrink-0 items-center justify-between gap-2",
         workspaceMode
-          ? "h-11 flex-nowrap border-b border-slate-200/80 bg-white/90 px-3.5 backdrop-blur-xs"
+          ? "min-h-10 flex-nowrap border-b border-slate-200/80 bg-white/90 px-2.5 py-1.5 backdrop-blur-xs sm:h-11 sm:px-3.5 sm:py-0"
           : "flex-wrap gap-2.5",
       )}
     >
@@ -89,11 +89,13 @@ export function StudioStageToolbar({
                 type="button"
                 onClick={onOpenInsertSong}
                 title="Chọn bài hát và sắp xếp thứ tự hát để chèn vào slide"
-                className="mr-1 inline-flex h-7 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2.5 text-[11px] font-bold text-violet-700 transition hover:bg-violet-100"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-violet-200 bg-violet-50 px-2 text-[11px] font-bold whitespace-nowrap text-violet-700 transition hover:bg-violet-100 sm:mr-1 sm:px-2.5"
               >
-                <Music2 className="size-3.5" /> Chèn nội dung bài hát
+                <Music2 className="size-3.5 shrink-0" />
+                <span className="sm:hidden">Bài hát</span>
+                <span className="hidden sm:inline">Chèn nội dung bài hát</span>
               </button>
-              <span className="mr-0.5 h-4 w-px bg-slate-200" aria-hidden />
+              <span className="mr-0.5 hidden h-4 w-px bg-slate-200 md:inline-block" aria-hidden />
             </>
           )}
           <button
@@ -101,17 +103,17 @@ export function StudioStageToolbar({
             onClick={() => onZoomChange((z) => Math.max(60, z - 10))}
             aria-label="Thu nhỏ khung slide"
             title="Thu nhỏ"
-            className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
+            className="hidden size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700 md:inline-flex"
           >
             <ZoomOut className="size-3.5" />
           </button>
-          <span className="w-9 text-center tabular-nums">{canvasZoom}%</span>
+          <span className="hidden w-9 text-center tabular-nums md:inline-block">{canvasZoom}%</span>
           <button
             type="button"
             onClick={() => onZoomChange((z) => Math.min(140, z + 10))}
             aria-label="Phóng to khung slide"
             title="Phóng to"
-            className="inline-flex size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700"
+            className="hidden size-7 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-violet-700 md:inline-flex"
           >
             <ZoomIn className="size-3.5" />
           </button>
@@ -120,7 +122,7 @@ export function StudioStageToolbar({
             onClick={onResetZoom}
             title="Vừa khung làm việc"
             className={cn(
-              "inline-flex h-7 items-center gap-1 rounded-lg px-2 transition",
+              "hidden h-7 items-center gap-1 rounded-lg px-2 transition md:inline-flex",
               canvasZoom === 100
                 ? "bg-violet-50 text-violet-700"
                 : "text-slate-600 hover:bg-violet-50 hover:text-violet-700",
@@ -133,13 +135,13 @@ export function StudioStageToolbar({
             onClick={onToggleFilmstrip}
             title={showFilmstrip ? "Thu gọn dải slide để mở rộng khung soạn" : "Hiện dải slide bên dưới"}
             className={cn(
-              "ml-1 inline-flex h-7 items-center gap-1 rounded-lg border px-2 transition",
+              "inline-flex h-7 items-center gap-1 rounded-lg border px-2 transition sm:ml-1",
               showFilmstrip
                 ? "border-violet-200 bg-violet-50 text-violet-700"
                 : "border-slate-200 bg-white text-slate-600 hover:border-violet-300 hover:text-violet-700",
             )}
           >
-            <Film className="size-3.5" />
+            <Film className="size-3.5 shrink-0" />
             <span className="hidden sm:inline">{showFilmstrip ? "Ẩn dải slide" : "Hiện dải slide"}</span>
           </button>
           {!focusMode && onToggleInspector && (

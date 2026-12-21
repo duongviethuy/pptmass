@@ -132,6 +132,7 @@ export function FullscreenPlayer({
           aspectRatio={deck.aspectRatio}
           slidePadding={deck.slidePadding}
           fillViewport
+          enableTransition
         />
       </div>
 

@@ -817,6 +817,11 @@ export function reflowEditableSlides(
             : headSlide.backgroundImage
               ? { ...headSlide.backgroundImage }
               : undefined,
+          transition: existing?.transition
+            ? { ...existing.transition }
+            : headSlide.transition
+              ? { ...headSlide.transition }
+              : undefined,
           flowWithPrev: true,
           joinSeparator: chunk.joinSeparator !== undefined ? chunk.joinSeparator : " ",
         });

@@ -15,8 +15,8 @@ const beVietnamPro = Be_Vietnam_Pro({
 });
 
 export const metadata: Metadata = {
-  title: "PPTMASS",
-  description: "Tạo bài trình chiếu Thánh lễ.",
+  title: "PPTMass",
+  description: "Trình chiếu Thánh Lễ là việc nhỏ",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

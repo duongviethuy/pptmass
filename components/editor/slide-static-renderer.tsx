@@ -88,11 +88,11 @@ export function SlideStaticContent({
             width: slideBoxes.headingBox.w * SLIDE_DPI,
             height: slideBoxes.headingBox.h * SLIDE_DPI,
           }}
-          className="absolute flex flex-col items-center justify-center gap-3"
+          className="absolute flex flex-col items-center justify-center gap-3 overflow-hidden"
         >
           <p
             className={cn(
-              "w-full font-bold uppercase",
+              "w-full break-words whitespace-pre-wrap font-bold uppercase",
               !titleColor && resolvedTheme.titleClass,
               !headingText && "opacity-35",
             )}
@@ -108,7 +108,7 @@ export function SlideStaticContent({
           </p>
           {subheadingText && (
             <p
-              className={cn("w-full font-bold", !bodyColor && resolvedTheme.bodyClass)}
+              className={cn("w-full break-words whitespace-pre-wrap font-bold", !bodyColor && resolvedTheme.bodyClass)}
               style={{
                 fontFamily: getSlideFontOption(titleFont).cssFont,
                 fontSize: `${staticSubheadingPt}pt`,

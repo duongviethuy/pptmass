@@ -26,6 +26,7 @@ function cloneEditableSlides(slides: EditableSlideItem[] | undefined, prefixId: 
     ...slide,
     id: `${prefixId}-s-${idx + 1}`,
     backgroundImage: slide.backgroundImage ? { ...slide.backgroundImage } : undefined,
+    transition: slide.transition ? { ...slide.transition } : undefined,
     ...(slide.images?.length ? { images: slide.images.map((image) => ({ ...image })) } : {}),
   }));
 }
@@ -48,6 +49,7 @@ export function cloneSectionWithNewId(
       ...section,
       id: newId,
       savedSectionId,
+      transition: section.transition ? { ...section.transition } : undefined,
     };
   }
   if (section.kind === "text") {
@@ -375,6 +377,7 @@ export function buildSectionSlides(
         heading: section.title,
         imageUrl: section.imageUrl,
         imageFit: section.imageFit ?? "cover",
+        transition: section.transition,
         emptyHint: section.imageUrl ? undefined : "Chưa có ảnh được tải lên",
       },
     ];
@@ -461,6 +464,7 @@ export function buildSectionSlides(
       bodyAlign,
       backgroundImage: slideItem.backgroundImage,
       images: slideItem.images?.length ? slideItem.images : undefined,
+      transition: slideItem.transition,
       partLabel: slideItem.partLabel,
       emptyHint:
         !heading && !body && !slideItem.backgroundImage?.url && !slideItem.images?.length ? "Slide trống" : undefined,

@@ -286,11 +286,11 @@ export default function SlideManager({
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex max-w-full items-center gap-2 overflow-x-auto scrollbar-none">
               <div
                 role="tablist"
                 aria-label="Sắp xếp danh sách bài trình chiếu"
-                className="inline-flex flex-wrap items-center gap-1 rounded-full border border-slate-200/80 bg-slate-100/80 p-1"
+                className="inline-flex shrink-0 flex-nowrap items-center gap-1 rounded-xl border border-slate-200/80 bg-slate-100/80 p-1"
               >
                 {(
                   [
@@ -308,7 +308,7 @@ export default function SlideManager({
                       aria-selected={active}
                       onClick={() => setSortBy(tab.id)}
                       className={cn(
-                        "rounded-full px-3 py-1 text-xs font-semibold transition",
+                        "shrink-0 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition sm:px-3",
                         active ? "bg-white text-violet-700 shadow-xs" : "text-slate-600 hover:text-slate-900",
                       )}
                     >

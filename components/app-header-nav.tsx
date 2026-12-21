@@ -3,7 +3,7 @@
 import { House, FileText, Image as ImageIcon, Layers3, Music2, Presentation } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Suspense } from "react";
+import { Suspense, useEffect, useRef } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -32,14 +32,23 @@ export function AppHeaderNav({ className, omitHref }: AppHeaderNavProps) {
 function ActiveAppHeaderNav({ className, omitHref }: AppHeaderNavProps) {
   const pathname = usePathname() ?? "";
   const items = NAV_ITEMS.filter((item) => !omitHref?.includes(item.href));
+  const activeLinkRef = useRef<HTMLAnchorElement>(null);
+  const isMobileStrip = className === "flex";
 
-  return (
+  useEffect(() => {
+    if (!isMobileStrip) return;
+    const el = activeLinkRef.current;
+    if (!el) return;
+    el.scrollIntoView({ inline: "center", block: "nearest", behavior: "auto" });
+  }, [isMobileStrip, pathname]);
+
+  const navContent = (
     <nav
       aria-label="Điều hướng chính"
       className={cn(
         "items-center gap-0.5",
-        className === "flex"
-          ? "flex overflow-x-auto scrollbar-none px-1"
+        isMobileStrip
+          ? "flex overflow-x-auto scrollbar-none px-1 pr-6"
           : "hidden min-w-0 lg:flex",
       )}
     >
@@ -48,6 +57,7 @@ function ActiveAppHeaderNav({ className, omitHref }: AppHeaderNavProps) {
         return (
           <Link
             key={href}
+            ref={active ? activeLinkRef : undefined}
             href={href}
             aria-current={active ? "page" : undefined}
             className={cn(
@@ -63,5 +73,17 @@ function ActiveAppHeaderNav({ className, omitHref }: AppHeaderNavProps) {
         );
       })}
     </nav>
+  );
+
+  if (!isMobileStrip) return navContent;
+
+  return (
+    <div className="relative">
+      {navContent}
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-y-0 right-0 w-7 bg-gradient-to-l from-white via-white/80 to-transparent"
+      />
+    </div>
   );
 }

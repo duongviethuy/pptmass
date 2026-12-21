@@ -96,6 +96,20 @@ export type SlideImageItem = {
   position?: { x: number; y: number; width: number; height: number };
 };
 
+export type SlideTransitionType = "none" | "fade" | "push" | "zoom";
+export type SlideTransitionDirection = "left" | "right" | "up" | "down";
+
+/** Cấu hình hiệu ứng chuyển slide (đồng bộ giữa xem thử editor, trình chiếu web và xuất PowerPoint .pptx). */
+export type SlideTransitionConfig = {
+  type: SlideTransitionType;
+  /** Thời lượng hiệu ứng tính bằng mili-giây (200 - 2000ms). */
+  durationMs: number;
+  /** Độ trễ trước khi chạy hiệu ứng tính bằng mili-giây (0 - 3000ms). */
+  delayMs: number;
+  /** Hướng đẩy (chỉ áp dụng khi `type === "push"`). */
+  direction?: SlideTransitionDirection;
+};
+
 /**
  * Một slide chỉnh sửa trực tiếp kiểu PowerPoint bên trong section (không tự nhảy chữ khi đang sửa).
  */
@@ -121,6 +135,8 @@ export type EditableSlideItem = {
   backgroundImage?: SlideBackgroundImage;
   /** Ảnh nội tuyến hiển thị cùng nội dung chữ trên slide này. */
   images?: SlideImageItem[];
+  /** Hiệu ứng chuyển sang slide này khi trình chiếu / xuất PPTX. */
+  transition?: SlideTransitionConfig;
   /** `true` nếu slide này thuộc cùng luồng văn bản tràn từ slide trước (tự chảy qua/chảy về 2 chiều). */
   flowWithPrev?: boolean;
   /** Ký tự ngăn cách gốc giữa slide trước và slide này trong luồng văn bản ("", " " hoặc "\n"). */
@@ -139,6 +155,8 @@ export type ImageSection = {
   imageCategory?: ImageCategory;
   imageUrl?: string;
   imageFit?: ImageFitMode;
+  /** Hiệu ứng chuyển sang slide ảnh này khi trình chiếu / xuất PPTX. */
+  transition?: SlideTransitionConfig;
 };
 export type TextSection = {
   id: string;

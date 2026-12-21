@@ -19,8 +19,10 @@ import type {
   Mass,
   MassThemeId,
   SlideBackgroundImage,
+  SlideTransitionConfig,
   Song,
 } from "@/lib/pptmass-types";
+import { injectPptxTransitionXml } from "@/lib/slide-transitions";
 import {
   DEFAULT_CUSTOM_THEME,
   PPTX_FONT_FACE,
@@ -323,10 +325,14 @@ function slugifyFileName(title: string, celebrationDate?: string): string {
 }
 
 /**
- * Khắc phục lỗi của pptxgenjs@4.0.0 khi render nhiều text run trong cùng 1 đoạn (<a:p>):
- * thư viện chèn thừa thẻ <a:pPr> sau thẻ </a:r>, khiến PowerPoint cảnh báo lỗi định dạng.
+ * Hậu xử lý file `.pptx` sau khi PptxGenJS xuất:
+ * 1. Khắc phục lỗi của pptxgenjs@4.0.0 chèn thừa `<a:pPr>` sau `</a:r>`.
+ * 2. Chèn thẻ `<p:transition>` chuẩn OpenXML (PowerPoint 2010–365) vào từng slide tương ứng.
  */
-async function sanitizePptxDuplicateParagraphProps(buffer: Buffer): Promise<Buffer> {
+async function postProcessPptxBuffer(
+  buffer: Buffer,
+  slideTransitions: Array<SlideTransitionConfig | undefined>,
+): Promise<Buffer> {
   const zip = await JSZip.loadAsync(buffer);
   const slidePaths = Object.keys(zip.files).filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name));
   let modified = false;
@@ -334,9 +340,15 @@ async function sanitizePptxDuplicateParagraphProps(buffer: Buffer): Promise<Buff
   for (const path of slidePaths) {
     const xml = await zip.file(path)?.async("string");
     if (!xml) continue;
-    const cleaned = xml.replace(/<\/a:r>(?:<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>|<a:pPr\b[^>]*\/>)/g, "</a:r>");
-    if (cleaned !== xml) {
-      zip.file(path, cleaned);
+    let nextXml = xml.replace(/<\/a:r>(?:<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>|<a:pPr\b[^>]*\/>)/g, "</a:r>");
+    const match = path.match(/slide(\d+)\.xml$/);
+    const slideNumber = match ? Number(match[1]) : 0;
+    const transition = slideNumber > 0 ? slideTransitions[slideNumber - 1] : undefined;
+    if (transition) {
+      nextXml = injectPptxTransitionXml(nextXml, transition);
+    }
+    if (nextXml !== xml) {
+      zip.file(path, nextXml);
       modified = true;
     }
   }
@@ -362,6 +374,7 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
   const compositedBgCache = new Map<string, string | null>();
   const gradientCache = new Map<string, string | null>();
   const slideImageCache = new Map<string, string | null>();
+  const slideTransitions: Array<SlideTransitionConfig | undefined> = [];
 
   const getGradientForTheme = async (tId: MassThemeId, cTheme: CustomSlideTheme | undefined, colors: PptxThemeColors) => {
     if (!colors.bgGradientSvg) return null;
@@ -396,6 +409,7 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
 
     for (const item of previewSlides) {
       const slide = pptx.addSlide();
+      slideTransitions.push(item.transition);
 
       if (item.backgroundImage?.url) {
         const cacheKey = `${effThemeId}|${effCustomTheme?.colorFrom ?? ""}|${effCustomTheme?.colorTo ?? ""}|${item.backgroundImage.url}|${item.backgroundImage.opacity}|${item.backgroundImage.fit ?? "cover"}`;
@@ -618,7 +632,7 @@ export async function generateMassPptxBuffer(mass: Mass, songs: Song[]): Promise
 
   const rawOutput = await pptx.write({ outputType: "nodebuffer" });
   const rawBuffer = Buffer.isBuffer(rawOutput) ? rawOutput : Buffer.from(rawOutput as ArrayBuffer);
-  const buffer = await sanitizePptxDuplicateParagraphProps(rawBuffer);
+  const buffer = await postProcessPptxBuffer(rawBuffer, slideTransitions);
   return {
     buffer,
     fileName: slugifyFileName(mass.title, mass.celebrationDate),

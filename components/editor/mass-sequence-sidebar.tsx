@@ -40,6 +40,7 @@ type MassSequenceSidebarProps = {
   onDragEnd: (event: DragEndEvent) => void;
   onDragCancel: () => void;
   onSelectSection: (sectionId: string) => void;
+  onRenameSection: (sectionId: string, nextTitle: string) => void;
   onDuplicateSection: (sectionId: string) => void;
   onSaveSectionPrompt: (section: MassSection) => void;
   onRemoveSection: (sectionId: string) => void;
@@ -73,6 +74,7 @@ export function MassSequenceSidebar({
   onDragEnd,
   onDragCancel,
   onSelectSection,
+  onRenameSection,
   onDuplicateSection,
   onSaveSectionPrompt,
   onRemoveSection,
@@ -142,6 +144,7 @@ export function MassSequenceSidebar({
                       isSaving={savingSectionId === section.id}
                       anyDragging={Boolean(activeDragId)}
                       onSelect={() => onSelectSection(section.id)}
+                      onRename={(nextTitle) => onRenameSection(section.id, nextTitle)}
                       onDuplicate={() => onDuplicateSection(section.id)}
                       onSave={() => onSaveSectionPrompt(section)}
                       onDelete={() => onRemoveSection(section.id)}
@@ -229,6 +232,7 @@ export function MassSequenceSidebar({
                           isSaving={savingSectionId === section.id}
                           anyDragging={Boolean(activeDragId)}
                           onSelect={() => onSelectSection(section.id)}
+                          onRename={(nextTitle) => onRenameSection(section.id, nextTitle)}
                           onInsertAfter={isLastSection ? undefined : () => onAddSection("text", index + 1)}
                           onDuplicate={() => onDuplicateSection(section.id)}
                           onSave={() => onSaveSectionPrompt(section)}

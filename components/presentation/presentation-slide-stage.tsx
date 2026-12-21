@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { SlideImageCanvasLayer } from "@/components/editor/slide-image-canvas-layer";
 import type { PresentationSlide } from "@/lib/presentation";
 import type { SlideAspectRatio, SlidePadding } from "@/lib/pptmass-types";
+import { getSlideTransitionAnimationProps } from "@/lib/slide-transitions";
 import {
   SLIDE_DPI,
   SLIDE_FONT_FAMILY,
@@ -26,12 +27,15 @@ export function PresentationSlideStage({
   aspectRatio,
   slidePadding,
   fillViewport = false,
+  enableTransition = false,
   className,
 }: {
   slide?: PresentationSlide;
   aspectRatio: SlideAspectRatio;
   slidePadding?: Partial<SlidePadding> | null;
   fillViewport?: boolean;
+  /** Bật hiệu ứng chuyển slide khi trình chiếu toàn màn hình hoặc cửa sổ máy chiếu. */
+  enableTransition?: boolean;
   className?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -85,6 +89,9 @@ export function PresentationSlideStage({
 
   const scaledW = Math.round(dims.widthPx * scale);
   const scaledH = Math.round(dims.heightPx * scale);
+  const transitionAnim = enableTransition
+    ? getSlideTransitionAnimationProps(preview?.transition)
+    : { className: "" };
 
   return (
     <div
@@ -106,16 +113,21 @@ export function PresentationSlideStage({
         className="relative shrink-0 overflow-hidden"
       >
         <div
-          style={{
-            ...resolvedTheme.canvasStyle,
-            width: dims.widthPx,
-            height: dims.heightPx,
-            transform: `scale(${scale})`,
-            transformOrigin: "top left",
-            fontFamily: SLIDE_FONT_FAMILY,
-          }}
-          className={cn("relative overflow-hidden", resolvedTheme.canvasClass, "border-0")}
+          key={enableTransition ? (slide?.id ?? "empty") : "static-stage"}
+          className={cn("h-full w-full", transitionAnim.className)}
+          style={transitionAnim.style}
         >
+          <div
+            style={{
+              ...resolvedTheme.canvasStyle,
+              width: dims.widthPx,
+              height: dims.heightPx,
+              transform: `scale(${scale})`,
+              transformOrigin: "top left",
+              fontFamily: SLIDE_FONT_FAMILY,
+            }}
+            className={cn("relative overflow-hidden", resolvedTheme.canvasClass, "border-0")}
+          >
           {resolvedTheme.overlayClass && <div className={cn("absolute inset-0", resolvedTheme.overlayClass)} />}
 
           {preview?.backgroundImage?.url && (
@@ -231,6 +243,7 @@ export function PresentationSlideStage({
               <SlideImageCanvasLayer images={preview.images} />
             </>
           )}
+          </div>
         </div>
       </div>
     </div>

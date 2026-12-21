@@ -227,6 +227,7 @@ export function AudienceWindow() {
           aspectRatio={deck.aspectRatio}
           slidePadding={deck.slidePadding}
           fillViewport
+          enableTransition
         />
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-3 text-slate-300">

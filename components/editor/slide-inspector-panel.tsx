@@ -6,6 +6,8 @@ import {
   AlignLeft,
   CheckCircle2,
   ChevronDown,
+  Eye,
+  EyeOff,
   ImagePlus,
   Images,
   Layers,
@@ -15,13 +17,13 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
-  Type,
   Upload,
 } from "lucide-react";
 import { useState, type ReactNode, type RefObject } from "react";
 
 import { ImageLibraryModal } from "@/components/editor/image-library-modal";
 import { DEFAULT_IMAGE_TITLES, IMAGE_CATEGORY_LABELS, IMAGE_CATEGORY_OPTIONS } from "@/components/editor/section-meta";
+import { SlideTransitionSection } from "@/components/editor/slide-transition-section";
 import { CustomSelect } from "@/components/ui/custom-select";
 import type {
   CustomSlideTheme,
@@ -32,6 +34,7 @@ import type {
   SlideFontFamily,
   SlideImageItem,
   SlideTextAlign,
+  SlideTransitionConfig,
 } from "@/lib/pptmass-types";
 import {
   PRESET_THEMES,
@@ -66,10 +69,20 @@ type SlideInspectorPanelProps = {
   focusCategory?: "content" | "design" | "images";
   /** Slide hiện tại có đang hiển thị tiêu đề trên canvas hay không. */
   showHeadingOnActiveSlide?: boolean;
-  /** Có cho phép bật/tắt hiển thị tiêu đề cho slide hiện tại (tắt nếu là slide chỉ có tiêu đề). */
-  canToggleActiveSlideHeading?: boolean;
+  /** Slide hiện tại có đang hiển thị nội dung trên canvas hay không. */
+  showBodyOnActiveSlide?: boolean;
+  /** Slide hiện tại có đang hiển thị tiêu đề phụ trên canvas hay không. */
+  showSubheadingOnActiveSlide?: boolean;
+  /** Có cho phép bật/tắt hiển thị tiêu đề và nội dung trên slide hiện tại hay không. */
+  canToggleActiveSlideVisibility?: boolean;
+  /** Có cho phép bật/tắt tiêu đề phụ (áp dụng khi nội dung đang ẩn). */
+  canToggleActiveSlideSubheading?: boolean;
   /** Bật/tắt hiển thị tiêu đề trên slide hiện tại. */
   onToggleActiveSlideHeading?: () => void;
+  /** Bật/tắt hiển thị nội dung trên slide hiện tại. */
+  onToggleActiveSlideBody?: () => void;
+  /** Bật/tắt hiển thị tiêu đề phụ trên slide hiện tại. */
+  onToggleActiveSlideSubheading?: () => void;
   effectiveTarget: "title" | "body";
   onSelectFormatTarget?: (target: "title" | "body") => void;
   effectiveThemeId: MassThemeId;
@@ -93,6 +106,11 @@ type SlideInspectorPanelProps = {
   allSettingsFeedback: string | null;
   uploadError: string | null;
   hasApplyThemeToAll: boolean;
+  activeTransition?: SlideTransitionConfig;
+  designAndTransitionFeedback?: string | null;
+  hasApplyDesignAndTransitionToAll?: boolean;
+  onUpdateActiveTransition?: (next: SlideTransitionConfig) => void;
+  onApplyDesignAndTransitionToAll?: () => void;
   imageInspectorSlot?: ReactNode;
   imageFileInputRef: RefObject<HTMLInputElement | null>;
   bgFileInputRef: RefObject<HTMLInputElement | null>;
@@ -124,8 +142,13 @@ export function SlideInspectorPanel({
   workspaceMode,
   focusCategory,
   showHeadingOnActiveSlide,
-  canToggleActiveSlideHeading,
+  showBodyOnActiveSlide,
+  showSubheadingOnActiveSlide,
+  canToggleActiveSlideVisibility,
+  canToggleActiveSlideSubheading,
   onToggleActiveSlideHeading,
+  onToggleActiveSlideBody,
+  onToggleActiveSlideSubheading,
   effectiveTarget,
   onSelectFormatTarget,
   effectiveThemeId,
@@ -149,6 +172,11 @@ export function SlideInspectorPanel({
   allSettingsFeedback,
   uploadError,
   hasApplyThemeToAll,
+  activeTransition,
+  designAndTransitionFeedback,
+  hasApplyDesignAndTransitionToAll,
+  onUpdateActiveTransition,
+  onApplyDesignAndTransitionToAll,
   imageInspectorSlot,
   imageFileInputRef,
   bgFileInputRef,
@@ -230,100 +258,6 @@ export function SlideInspectorPanel({
               />
             </div>
           </label>
-        )}
-
-        {/* 1. Tiêu đề slide / Tên mục: khi sửa mẫu đã lưu chỉ cần lưu tên mẫu, không lặp lại ô nhập tiêu đề */}
-        {savedSectionTitle !== undefined && onSavedSectionTitleChange ? (
-          section.kind !== "image" &&
-          !readOnly &&
-          canToggleActiveSlideHeading &&
-          onToggleActiveSlideHeading && (
-            <div
-              className={cn(
-                "flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2",
-                focusCategory && focusCategory !== "content" && "hidden",
-              )}
-            >
-              <span className="text-[11px] font-bold text-slate-600">Tiêu đề trên slide này</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={Boolean(showHeadingOnActiveSlide)}
-                onClick={onToggleActiveSlideHeading}
-                className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 transition hover:text-violet-700"
-                title={showHeadingOnActiveSlide ? "Ẩn tiêu đề trên slide này" : "Hiện tiêu đề trên slide này"}
-              >
-                <span>{showHeadingOnActiveSlide ? "Đang hiện" : "Đang ẩn"}</span>
-                <span
-                  className={cn(
-                    "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
-                    showHeadingOnActiveSlide ? "bg-violet-600" : "bg-slate-300",
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
-                      showHeadingOnActiveSlide ? "translate-x-3.5" : "translate-x-0.5",
-                    )}
-                  />
-                </span>
-              </button>
-            </div>
-          )
-        ) : (
-          <div className={cn("space-y-1.5", focusCategory && focusCategory !== "content" && section.kind !== "image" && "hidden")}>
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="inspector-section-title" className="text-[11px] font-bold text-slate-500">
-                {section.kind === "image" ? "Tên mục" : "Tiêu đề slide"}
-              </label>
-              {section.kind !== "image" && !readOnly && canToggleActiveSlideHeading && onToggleActiveSlideHeading && (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={Boolean(showHeadingOnActiveSlide)}
-                  onClick={onToggleActiveSlideHeading}
-                  className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 transition hover:text-violet-700"
-                  title={showHeadingOnActiveSlide ? "Ẩn tiêu đề trên slide này" : "Hiện tiêu đề trên slide này"}
-                >
-                  <span>{showHeadingOnActiveSlide ? "Đang hiện" : "Đang ẩn"}</span>
-                  <span
-                    className={cn(
-                      "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
-                      showHeadingOnActiveSlide ? "bg-violet-600" : "bg-slate-300",
-                    )}
-                  >
-                    <span
-                      className={cn(
-                        "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
-                        showHeadingOnActiveSlide ? "translate-x-3.5" : "translate-x-0.5",
-                      )}
-                    />
-                  </span>
-                </button>
-              )}
-            </div>
-            <div
-              className={cn(
-                "flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50/70 px-2.5 py-2 focus-within:border-violet-400 focus-within:bg-white",
-                section.kind !== "image" && showHeadingOnActiveSlide === false && "opacity-65",
-              )}
-            >
-              <Type className="size-3.5 shrink-0 text-violet-600" />
-              <input
-                id="inspector-section-title"
-                value={section.title}
-                disabled={readOnly}
-                onChange={(event) => onChangeSection({ ...section, title: event.target.value })}
-                placeholder={section.kind === "image" ? "Nhập tên mục..." : "Nhập tiêu đề slide..."}
-                className="w-full bg-transparent text-xs font-bold text-slate-900 outline-none placeholder:font-normal placeholder:text-slate-400"
-              />
-            </div>
-            {section.kind !== "image" && showHeadingOnActiveSlide === false && (
-              <p className="text-[10px] leading-4 text-slate-400">
-                Tiêu đề đang ẩn trên slide này để mở rộng phần nội dung. Bật công tắc phía trên để hiện lại.
-              </p>
-            )}
-          </div>
         )}
 
         {section.kind === "image" ? (
@@ -870,6 +804,15 @@ export function SlideInspectorPanel({
               )}
             </details>
 
+            {/* 2b. Hiệu ứng chuyển slide (trong mục Thiết kế — mặc định áp dụng nguyên mục) */}
+            {onUpdateActiveTransition && (!focusCategory || focusCategory === "design") && (
+              <SlideTransitionSection
+                transition={activeTransition}
+                readOnly={readOnly}
+                onChangeTransition={onUpdateActiveTransition}
+              />
+            )}
+
             {/* 3. Định dạng chữ hợp nhất (Phông chữ, Cỡ chữ, Giãn dòng, Căn lề & Màu chữ) */}
             <details open className={cn("group space-y-3 border-t border-slate-100 pt-3", focusCategory && focusCategory !== "content" && "hidden")}>
               <summary className="flex cursor-pointer list-none items-center justify-between [&::-webkit-details-marker]:hidden">
@@ -882,7 +825,7 @@ export function SlideInspectorPanel({
                 </span>
               </summary>
 
-              {onSelectFormatTarget && showHeadingOnActiveSlide && (
+              {onSelectFormatTarget && (
                 <div
                   role="tablist"
                   aria-label="Chọn phần chữ cần định dạng"
@@ -894,13 +837,16 @@ export function SlideInspectorPanel({
                     aria-selected={effectiveTarget === "title"}
                     onClick={() => onSelectFormatTarget("title")}
                     className={cn(
-                      "rounded-lg py-1 text-[11px] font-bold transition",
+                      "inline-flex items-center justify-center gap-1.5 rounded-lg py-1 text-[11px] font-bold transition",
                       effectiveTarget === "title"
                         ? "bg-white text-violet-700 shadow-2xs"
                         : "text-slate-500 hover:text-slate-800",
                     )}
                   >
-                    Tiêu đề
+                    <span>Tiêu đề</span>
+                    {showHeadingOnActiveSlide === false && (
+                      <EyeOff className="size-3 shrink-0 text-slate-400" aria-label="Tiêu đề đang ẩn" />
+                    )}
                   </button>
                   <button
                     type="button"
@@ -908,14 +854,127 @@ export function SlideInspectorPanel({
                     aria-selected={effectiveTarget === "body"}
                     onClick={() => onSelectFormatTarget("body")}
                     className={cn(
-                      "rounded-lg py-1 text-[11px] font-bold transition",
+                      "inline-flex items-center justify-center gap-1.5 rounded-lg py-1 text-[11px] font-bold transition",
                       effectiveTarget === "body"
                         ? "bg-white text-violet-700 shadow-2xs"
                         : "text-slate-500 hover:text-slate-800",
                     )}
                   >
-                    Nội dung
+                    <span>Nội dung</span>
+                    {showBodyOnActiveSlide === false && (
+                      <EyeOff className="size-3 shrink-0 text-slate-400" aria-label="Nội dung đang ẩn" />
+                    )}
                   </button>
+                </div>
+              )}
+
+              {!readOnly && canToggleActiveSlideVisibility && (onToggleActiveSlideHeading || onToggleActiveSlideBody) && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                      {(effectiveTarget === "title" ? showHeadingOnActiveSlide : showBodyOnActiveSlide) ? (
+                        <Eye className="size-3.5 text-violet-600" />
+                      ) : (
+                        <EyeOff className="size-3.5 text-slate-400" />
+                      )}
+                      {effectiveTarget === "title" ? "Hiển thị tiêu đề" : "Hiển thị nội dung"}
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(
+                        effectiveTarget === "title" ? showHeadingOnActiveSlide : showBodyOnActiveSlide,
+                      )}
+                      onClick={() => {
+                        if (effectiveTarget === "title") {
+                          onToggleActiveSlideHeading?.();
+                        } else {
+                          onToggleActiveSlideBody?.();
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 transition hover:text-violet-700"
+                      title={
+                        effectiveTarget === "title"
+                          ? showHeadingOnActiveSlide
+                            ? "Ẩn tiêu đề trên slide này"
+                            : "Hiện tiêu đề trên slide này"
+                          : showBodyOnActiveSlide
+                            ? "Ẩn nội dung trên slide này"
+                            : "Hiện nội dung trên slide này"
+                      }
+                    >
+                      <span>
+                        {(effectiveTarget === "title" ? showHeadingOnActiveSlide : showBodyOnActiveSlide)
+                          ? "Đang hiện"
+                          : "Đang ẩn"}
+                      </span>
+                      <span
+                        className={cn(
+                          "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                          (effectiveTarget === "title" ? showHeadingOnActiveSlide : showBodyOnActiveSlide)
+                            ? "bg-violet-600"
+                            : "bg-slate-300",
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
+                            (effectiveTarget === "title" ? showHeadingOnActiveSlide : showBodyOnActiveSlide)
+                              ? "translate-x-3.5"
+                              : "translate-x-0.5",
+                          )}
+                        />
+                      </span>
+                    </button>
+                  </div>
+
+                  {effectiveTarget === "title" &&
+                    canToggleActiveSlideSubheading &&
+                    onToggleActiveSlideSubheading && (
+                      <div
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2",
+                          !showHeadingOnActiveSlide && "opacity-55",
+                        )}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                          {showSubheadingOnActiveSlide ? (
+                            <Eye className="size-3.5 text-violet-600" />
+                          ) : (
+                            <EyeOff className="size-3.5 text-slate-400" />
+                          )}
+                          Hiển thị tiêu đề phụ
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          disabled={!showHeadingOnActiveSlide}
+                          aria-checked={Boolean(showSubheadingOnActiveSlide)}
+                          onClick={onToggleActiveSlideSubheading}
+                          className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 transition hover:text-violet-700 disabled:cursor-not-allowed"
+                          title={
+                            showSubheadingOnActiveSlide
+                              ? "Ẩn tiêu đề phụ trên slide này"
+                              : "Hiện tiêu đề phụ trên slide này"
+                          }
+                        >
+                          <span>{showSubheadingOnActiveSlide ? "Đang hiện" : "Đang ẩn"}</span>
+                          <span
+                            className={cn(
+                              "relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors",
+                              showSubheadingOnActiveSlide ? "bg-violet-600" : "bg-slate-300",
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                "inline-block size-3 rounded-full bg-white shadow-xs transition-transform",
+                                showSubheadingOnActiveSlide ? "translate-x-3.5" : "translate-x-0.5",
+                              )}
+                            />
+                          </span>
+                        </button>
+                      </div>
+                    )}
                 </div>
               )}
 
@@ -1139,15 +1198,15 @@ export function SlideInspectorPanel({
               </div>
             </details>
 
-            {/* 4. Nút áp dụng cài đặt này cho tất cả slide */}
-            {!readOnly && (!focusCategory || focusCategory === "design" || focusCategory === "content") && (
+            {/* 4a. Nút áp dụng font chữ cho cả bài (ở tab Nội dung) */}
+            {!readOnly && (!focusCategory || focusCategory === "content") && (
               <div className="space-y-2 border-t border-slate-100 pt-3.5">
                 <button
                   type="button"
                   onClick={onApplyAllSettingsToAllSlides}
                   className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700"
                 >
-                  <Sparkles className="size-3.5" /> Áp dụng nền &amp; kiểu chữ cho cả bài
+                  <Sparkles className="size-3.5" /> Áp dụng font chữ cho cả bài
                 </button>
 
                 {allSettingsFeedback && (
@@ -1157,8 +1216,59 @@ export function SlideInspectorPanel({
                 )}
               </div>
             )}
+
+            {/* 4b. Nút áp dụng nền & hiệu ứng cho cả bài (ở tab Thiết kế) */}
+            {!readOnly &&
+              focusCategory === "design" &&
+              hasApplyDesignAndTransitionToAll &&
+              onApplyDesignAndTransitionToAll && (
+                <div className="space-y-2 border-t border-slate-100 pt-3.5">
+                  <button
+                    type="button"
+                    onClick={onApplyDesignAndTransitionToAll}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700"
+                  >
+                    <Sparkles className="size-3.5" /> Áp dụng nền &amp; hiệu ứng cho cả bài
+                  </button>
+
+                  {designAndTransitionFeedback && (
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="size-3.5 shrink-0" /> {designAndTransitionFeedback}
+                    </p>
+                  )}
+                </div>
+              )}
           </>
         )}
+
+        {section.kind === "image" &&
+          onUpdateActiveTransition &&
+          (!focusCategory || focusCategory === "design") && (
+            <>
+              <SlideTransitionSection
+                transition={activeTransition}
+                readOnly={readOnly}
+                onChangeTransition={onUpdateActiveTransition}
+              />
+              {!readOnly && hasApplyDesignAndTransitionToAll && onApplyDesignAndTransitionToAll && (
+                <div className="space-y-2 border-t border-slate-100 pt-3.5">
+                  <button
+                    type="button"
+                    onClick={onApplyDesignAndTransitionToAll}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-violet-600 px-3 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-violet-700"
+                  >
+                    <Sparkles className="size-3.5" /> Áp dụng nền &amp; hiệu ứng cho cả bài
+                  </button>
+
+                  {designAndTransitionFeedback && (
+                    <p className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700">
+                      <CheckCircle2 className="size-3.5 shrink-0" /> {designAndTransitionFeedback}
+                    </p>
+                  )}
+                </div>
+              )}
+            </>
+          )}
 
         {uploadError && (
           <p className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700">

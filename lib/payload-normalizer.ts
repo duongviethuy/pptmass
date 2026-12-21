@@ -30,6 +30,7 @@ import {
 import { toTitleCaseVi } from "@/lib/utils";
 import { normalizeSongLyrics } from "@/lib/text-normalizer";
 import { normalizeSlideImagePosition } from "@/lib/slide-image-layout";
+import { normalizeSlideTransition } from "@/lib/slide-transitions";
 
 export { normalizeSongLyrics } from "@/lib/text-normalizer";
 
@@ -250,6 +251,7 @@ function normalizeEditableSlide(
   const bodyPrefix = typeof slide.bodyPrefix === "string" && slide.bodyPrefix.trim() ? slide.bodyPrefix.trim() : undefined;
   const backgroundImage = normalizeBackgroundImage(slide.backgroundImage, options?.transformUrl);
   const images = normalizeSlideImages(slide.images, options?.transformUrl);
+  const transition = normalizeSlideTransition(slide.transition);
 
   const normalized: EditableSlideItem = {
     id: typeof slide.id === "string" && slide.id.trim() ? slide.id.trim() : "s-1",
@@ -261,6 +263,7 @@ function normalizeEditableSlide(
     ...(slide.showBody === false ? { showBody: false } : {}),
     ...(backgroundImage ? { backgroundImage } : {}),
     ...(images ? { images } : {}),
+    ...(transition ? { transition } : {}),
   };
 
   // Khi lưu dài hạn, giữ thêm cờ flowWithPrev & joinSeparator để reflow 2 chiều hoạt động khi mở lại;
@@ -295,6 +298,7 @@ export function normalizeSectionForStorage(
     const imageCategory =
       section.imageCategory && VALID_IMAGE_CATEGORIES.has(section.imageCategory) ? section.imageCategory : undefined;
     const imageFit = section.imageFit && VALID_IMAGE_FITS.has(section.imageFit) ? section.imageFit : undefined;
+    const transition = normalizeSlideTransition(section.transition);
     return {
       id: section.id,
       kind: "image",
@@ -303,6 +307,7 @@ export function normalizeSectionForStorage(
       ...(!options?.forExport && imageCategory ? { imageCategory } : {}),
       ...(imageUrl ? { imageUrl } : {}),
       ...(imageFit === "contain" ? { imageFit } : {}),
+      ...(transition ? { transition } : {}),
     };
   }
 

@@ -52,6 +52,7 @@ import type {
   MassThemeId,
   SavedSection,
   SlideBackgroundImage,
+  SlideTransitionConfig,
   Song,
 } from "@/lib/pptmass-types";
 import {
@@ -160,6 +161,7 @@ export default function MassEditor({
   const [showSongLibraryModal, setShowSongLibraryModal] = useState(false);
   const [showSavedSectionPicker, setShowSavedSectionPicker] = useState(false);
   const [savedPickerQuery, setSavedPickerQuery] = useState("");
+  const [mobileSectionsOpen, setMobileSectionsOpen] = useState(false);
 
   const activePaddingLabel = useMemo(
     () => findSlidePaddingPreset(mass.slidePadding)?.label ?? "Mặc định",
@@ -353,11 +355,83 @@ export default function MassEditor({
     [readOnly, songLookup],
   );
 
-  const applyStyleToAllNonImageSections = useCallback(
+  const applyTransitionToAllSections = useCallback(
+    (nextTransition: SlideTransitionConfig | undefined) => {
+      if (readOnly) return;
+      setNotice(null);
+      setMass((current) => ({
+        ...current,
+        sections: current.sections.map((sec) => {
+          if (sec.kind === "image") {
+            return {
+              ...sec,
+              transition: nextTransition ? { ...nextTransition } : undefined,
+            };
+          }
+          const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
+          const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio);
+          return {
+            ...sec,
+            slides: baseSlides.map((s) => ({
+              ...s,
+              transition: nextTransition ? { ...nextTransition } : undefined,
+            })),
+          };
+        }),
+      }));
+    },
+    [readOnly, songLookup],
+  );
+
+  const applyDesignAndTransitionToAllSections = useCallback(
     (
-      sourceSection: Exclude<MassSection, { kind: "image" }>,
-      activeBgImage?: SlideBackgroundImage,
+      nextThemeId: MassThemeId,
+      nextCustomTheme: CustomSlideTheme | undefined,
+      nextBgImage: SlideBackgroundImage | undefined,
+      nextTransition: SlideTransitionConfig | undefined,
+      includeTheme: boolean,
     ) => {
+      if (readOnly) return;
+      setNotice(null);
+      setMass((current) => ({
+        ...current,
+        ...(includeTheme
+          ? {
+              themeId: nextThemeId,
+              customTheme: nextThemeId === "custom" && nextCustomTheme ? { ...nextCustomTheme } : current.customTheme,
+            }
+          : {}),
+        sections: current.sections.map((sec) => {
+          if (sec.kind === "image") {
+            return {
+              ...sec,
+              transition: nextTransition ? { ...nextTransition } : undefined,
+            };
+          }
+          const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
+          const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio);
+          return {
+            ...sec,
+            ...(includeTheme
+              ? {
+                  themeId: nextThemeId,
+                  customTheme: nextThemeId === "custom" && nextCustomTheme ? { ...nextCustomTheme } : undefined,
+                }
+              : {}),
+            slides: baseSlides.map((s) => ({
+              ...s,
+              ...(includeTheme ? { backgroundImage: nextBgImage ? { ...nextBgImage } : undefined } : {}),
+              transition: nextTransition ? { ...nextTransition } : undefined,
+            })),
+          };
+        }),
+      }));
+    },
+    [readOnly, songLookup],
+  );
+
+  const applyStyleToAllNonImageSections = useCallback(
+    (sourceSection: Exclude<MassSection, { kind: "image" }>) => {
       if (readOnly) return;
       setNotice(null);
       const sharedStyle = {
@@ -374,70 +448,50 @@ export default function MassEditor({
           : {}),
       };
 
-      setMass((current) => {
-        const sharedThemeId = sourceSection.themeId ?? current.themeId;
-        const sharedCustomTheme =
-          sharedThemeId === "custom"
-            ? sourceSection.customTheme
-              ? { ...sourceSection.customTheme }
-              : current.customTheme
-                ? { ...current.customTheme }
-                : undefined
-            : undefined;
-        return {
-          ...current,
-          themeId: sharedThemeId,
-          customTheme: sharedCustomTheme ?? current.customTheme,
-          sections: current.sections.map((sec) => {
-            if (sec.kind === "image") return sec;
-            const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
-            const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio).map((s) => ({
-              ...s,
-              backgroundImage: activeBgImage ? { ...activeBgImage } : undefined,
-            }));
-            const nextSec: Exclude<MassSection, { kind: "image" }> =
-              sec.kind === "text"
-                ? {
-                    ...sec,
-                    themeId: sharedThemeId,
-                    customTheme: sharedCustomTheme,
-                    style: { ...sec.style, ...sharedStyle },
-                    titleFontFamily: sharedStyle.titleFontFamily ?? sec.titleFontFamily,
-                    titleFontSizePt: sharedStyle.titleFontSizePt ?? sec.titleFontSizePt,
-                    titleLineSpacingPt: sharedStyle.titleLineSpacingPt ?? sec.titleLineSpacingPt,
-                    titleAlign: sharedStyle.titleAlign ?? sec.titleAlign,
-                    titleColor: sharedStyle.titleColor ?? sec.titleColor,
-                    contentColor: sharedStyle.contentColor ?? sec.contentColor,
-                  }
-                : {
-                    ...sec,
-                    themeId: sharedThemeId,
-                    customTheme: sharedCustomTheme,
-                    style: { ...sec.style, ...sharedStyle },
-                  };
-            const { slides: reflowedSlides } = reflowEditableSlides(
-              baseSlides,
-              nextSec,
-              current.aspectRatio,
-              undefined,
-              undefined,
-              undefined,
-              current.slidePadding,
-            );
-            if (nextSec.kind === "text") {
-              return {
-                ...nextSec,
-                slides: reflowedSlides,
-                content: reflowedSlides[0]?.body ?? nextSec.content,
-              };
-            }
+      setMass((current) => ({
+        ...current,
+        sections: current.sections.map((sec) => {
+          if (sec.kind === "image") return sec;
+          const linked = sec.kind === "song" ? songLookup.get(sec.songId) : undefined;
+          const baseSlides = getEffectiveEditableSlides(sec, linked, current.aspectRatio);
+          const nextSec: Exclude<MassSection, { kind: "image" }> =
+            sec.kind === "text"
+              ? {
+                  ...sec,
+                  style: { ...sec.style, ...sharedStyle },
+                  titleFontFamily: sharedStyle.titleFontFamily ?? sec.titleFontFamily,
+                  titleFontSizePt: sharedStyle.titleFontSizePt ?? sec.titleFontSizePt,
+                  titleLineSpacingPt: sharedStyle.titleLineSpacingPt ?? sec.titleLineSpacingPt,
+                  titleAlign: sharedStyle.titleAlign ?? sec.titleAlign,
+                  titleColor: sharedStyle.titleColor ?? sec.titleColor,
+                  contentColor: sharedStyle.contentColor ?? sec.contentColor,
+                }
+              : {
+                  ...sec,
+                  style: { ...sec.style, ...sharedStyle },
+                };
+          const { slides: reflowedSlides } = reflowEditableSlides(
+            baseSlides,
+            nextSec,
+            current.aspectRatio,
+            undefined,
+            undefined,
+            undefined,
+            current.slidePadding,
+          );
+          if (nextSec.kind === "text") {
             return {
               ...nextSec,
               slides: reflowedSlides,
+              content: reflowedSlides[0]?.body ?? nextSec.content,
             };
-          }),
-        };
-      });
+          }
+          return {
+            ...nextSec,
+            slides: reflowedSlides,
+          };
+        }),
+      }));
     },
     [readOnly, songLookup],
   );
@@ -517,6 +571,30 @@ export default function MassEditor({
           };
     setNotice(null);
     insertSectionAt(section, targetIndex);
+  }
+
+  function renameSection(id: string, nextTitle: string) {
+    if (readOnly) return;
+    const trimmed = nextTitle.trim();
+    if (!trimmed) return;
+    setNotice(null);
+    setMass((current) => ({
+      ...current,
+      sections: current.sections.map((section) => {
+        if (section.id !== id) return section;
+        if (section.kind === "image") {
+          return { ...section, title: trimmed };
+        }
+        const syncedSlides = section.slides?.map((slide) =>
+          slide.heading === section.title ? { ...slide, heading: undefined } : slide,
+        );
+        return {
+          ...section,
+          title: trimmed,
+          ...(syncedSlides ? { slides: syncedSlides } : {}),
+        };
+      }),
+    }));
   }
 
   function removeSection(id: string) {
@@ -898,14 +976,23 @@ export default function MassEditor({
   const studioHeaderSlot = useMemo(() => {
     if (!selectedSection || !meta || !SelectedIcon) return null;
     return (
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <span className={cn("inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold", meta.color)}>
-            <SelectedIcon className="size-3.5" /> {meta.label}
-          </span>
-          <h2 className="text-base font-bold text-slate-900">{selectedSection.title || "Chưa đặt tiêu đề"}</h2>
-        </div>
-        <span className="rounded-full bg-slate-200/70 px-2.5 py-1 text-xs font-bold text-slate-600">
+      <div className="flex min-w-0 flex-nowrap items-center gap-1.5 sm:gap-2">
+        <span
+          className={cn(
+            "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold whitespace-nowrap sm:px-2.5",
+            meta.color,
+          )}
+        >
+          <SelectedIcon className="size-3 shrink-0 sm:size-3.5" />
+          <span className="hidden sm:inline">{meta.label}</span>
+        </span>
+        <h2
+          className="min-w-0 flex-1 truncate text-xs font-bold text-slate-900 sm:text-sm"
+          title={selectedSection.title || "Chưa đặt tiêu đề"}
+        >
+          {selectedSection.title || "Chưa đặt tiêu đề"}
+        </h2>
+        <span className="shrink-0 rounded-full bg-slate-200/70 px-2 py-0.5 text-[10px] font-bold whitespace-nowrap text-slate-600 sm:text-[11px]">
           {activeSlides.length} slide
         </span>
       </div>
@@ -981,7 +1068,7 @@ export default function MassEditor({
     <main
       className={cn(
         "flex w-full flex-col overflow-x-clip bg-background text-foreground",
-        focusMode ? "min-h-[100dvh] lg:h-[100dvh] lg:overflow-hidden" : "min-h-screen",
+        focusMode ? "h-[100dvh] overflow-hidden" : "min-h-screen",
       )}
     >
       <MassEditorHeader
@@ -1001,6 +1088,8 @@ export default function MassEditor({
         pendingImageCount={pendingImageCount}
         activePaddingLabel={activePaddingLabel}
         isExporting={isExporting}
+        sectionsCount={mass.sections.length}
+        onOpenMobileSections={() => setMobileSectionsOpen(true)}
         onUpdateField={updateMassField}
         onUndo={undoMassChange}
         onRedo={redoMassChange}
@@ -1039,52 +1128,136 @@ export default function MassEditor({
         </div>
       )}
 
-      {/* Bố cục Fixed Workspace 100dvh: Trái = Trình tự | Giữa = Canvas + Filmstrip | Phải = Inspector */}
+      {/* Bố cục Fixed Workspace 100dvh: Trái = Trình tự (Drawer trên mobile) | Giữa = Canvas + Filmstrip | Phải = Inspector */}
       <div
         className={cn(
-          "grid w-full min-w-0 flex-1 grid-cols-1 lg:min-h-0 lg:overflow-hidden",
+          "flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden lg:grid",
           focusMode
             ? "focus-workspace lg:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]"
             : "lg:h-[calc(100vh-110px)] lg:grid-cols-[220px_minmax(0,1fr)]",
         )}
       >
-        <MassSequenceSidebar
-          focusMode={focusMode}
-          sections={mass.sections}
-          selectedSection={selectedSection}
-          sectionSlidesMap={sectionSlidesMap}
-          totalSlides={totalSlides}
-          totalDeckItems={totalDeckItems}
-          imageInsertCount={imageInsertCount}
-          readOnly={readOnly}
-          sensors={sensors}
-          activeDragId={activeDragId}
-          savedSections={savedSections}
-          filteredSavedSections={filteredSavedSections}
-          savedSectionQuery={savedSectionQuery}
-          savingSectionId={savingSectionId}
-          onSavedSectionQueryChange={setSavedSectionQuery}
-          onDragStart={handleDragStart}
-          onDragEnd={handleDragEnd}
-          onDragCancel={() => setActiveDragId(null)}
-          onSelectSection={(id) => {
-            setSelectedId(id);
-            setActiveSlideIdxInSection(0);
-          }}
-          onDuplicateSection={duplicateSection}
-          onSaveSectionPrompt={openSaveSectionPrompt}
-          onRemoveSection={removeSection}
-          onOpenAddSequenceModal={() => setShowAddSequenceModal(true)}
-          onAddSection={addSection}
-          onOpenSongLibraryModal={() => setShowSongLibraryModal(true)}
-          onOpenSavedSectionPicker={() => {
-            setSavedPickerQuery("");
-            setShowSavedSectionPicker(true);
-          }}
-          onInsertSavedSection={(saved) => insertSavedSection(saved)}
-          onEditSavedSection={openSavedSectionInModal}
-          onDeleteSavedSection={(saved) => void handleDeleteSavedSection(saved)}
-        />
+        <div className="hidden min-h-0 lg:flex lg:h-full lg:flex-col">
+          <MassSequenceSidebar
+            focusMode={focusMode}
+            sections={mass.sections}
+            selectedSection={selectedSection}
+            sectionSlidesMap={sectionSlidesMap}
+            totalSlides={totalSlides}
+            totalDeckItems={totalDeckItems}
+            imageInsertCount={imageInsertCount}
+            readOnly={readOnly}
+            sensors={sensors}
+            activeDragId={activeDragId}
+            savedSections={savedSections}
+            filteredSavedSections={filteredSavedSections}
+            savedSectionQuery={savedSectionQuery}
+            savingSectionId={savingSectionId}
+            onSavedSectionQueryChange={setSavedSectionQuery}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragCancel={() => setActiveDragId(null)}
+            onSelectSection={(id) => {
+              setSelectedId(id);
+              setActiveSlideIdxInSection(0);
+            }}
+            onRenameSection={renameSection}
+            onDuplicateSection={duplicateSection}
+            onSaveSectionPrompt={openSaveSectionPrompt}
+            onRemoveSection={removeSection}
+            onOpenAddSequenceModal={() => setShowAddSequenceModal(true)}
+            onAddSection={addSection}
+            onOpenSongLibraryModal={() => setShowSongLibraryModal(true)}
+            onOpenSavedSectionPicker={() => {
+              setSavedPickerQuery("");
+              setShowSavedSectionPicker(true);
+            }}
+            onInsertSavedSection={(saved) => insertSavedSection(saved)}
+            onEditSavedSection={openSavedSectionInModal}
+            onDeleteSavedSection={(saved) => void handleDeleteSavedSection(saved)}
+          />
+        </div>
+
+        {/* Mobile / Tablet Slide-over Drawer cho Danh sách mục (< lg) */}
+        {mobileSectionsOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Danh sách mục bài trình chiếu"
+            className="animate-modal-backdrop fixed inset-0 z-50 flex bg-slate-950/45 backdrop-blur-2xs lg:hidden"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) setMobileSectionsOpen(false);
+            }}
+          >
+            <div className="flex h-full w-72 max-w-[85vw] flex-col bg-white shadow-2xl">
+              <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-3.5 py-2.5">
+                <span className="text-xs font-extrabold text-slate-900">Danh sách mục ({mass.sections.length})</span>
+                <button
+                  type="button"
+                  onClick={() => setMobileSectionsOpen(false)}
+                  aria-label="Đóng danh sách mục"
+                  className="inline-flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                <MassSequenceSidebar
+                  focusMode={focusMode}
+                  sections={mass.sections}
+                  selectedSection={selectedSection}
+                  sectionSlidesMap={sectionSlidesMap}
+                  totalSlides={totalSlides}
+                  totalDeckItems={totalDeckItems}
+                  imageInsertCount={imageInsertCount}
+                  readOnly={readOnly}
+                  sensors={sensors}
+                  activeDragId={activeDragId}
+                  savedSections={savedSections}
+                  filteredSavedSections={filteredSavedSections}
+                  savedSectionQuery={savedSectionQuery}
+                  savingSectionId={savingSectionId}
+                  onSavedSectionQueryChange={setSavedSectionQuery}
+                  onDragStart={handleDragStart}
+                  onDragEnd={handleDragEnd}
+                  onDragCancel={() => setActiveDragId(null)}
+                  onSelectSection={(id) => {
+                    setSelectedId(id);
+                    setActiveSlideIdxInSection(0);
+                    setMobileSectionsOpen(false);
+                  }}
+                  onRenameSection={renameSection}
+                  onDuplicateSection={duplicateSection}
+                  onSaveSectionPrompt={openSaveSectionPrompt}
+                  onRemoveSection={removeSection}
+                  onOpenAddSequenceModal={() => {
+                    setMobileSectionsOpen(false);
+                    setShowAddSequenceModal(true);
+                  }}
+                  onAddSection={addSection}
+                  onOpenSongLibraryModal={() => {
+                    setMobileSectionsOpen(false);
+                    setShowSongLibraryModal(true);
+                  }}
+                  onOpenSavedSectionPicker={() => {
+                    setMobileSectionsOpen(false);
+                    setSavedPickerQuery("");
+                    setShowSavedSectionPicker(true);
+                  }}
+                  onInsertSavedSection={(saved) => {
+                    insertSavedSection(saved);
+                    setMobileSectionsOpen(false);
+                  }}
+                  onEditSavedSection={(saved) => {
+                    setMobileSectionsOpen(false);
+                    openSavedSectionInModal(saved);
+                  }}
+                  onDeleteSavedSection={(saved) => void handleDeleteSavedSection(saved)}
+                />
+              </div>
+            </div>
+          </div>
+        )}
 
         {selectedSection && meta && SelectedIcon ? (
           <SectionStudioEditor
@@ -1105,6 +1278,8 @@ export default function MassEditor({
             initialActiveSlideIndex={activeSlideIdxInSection}
             onApplyThemeToAllSections={applyThemeToAllNonImageSections}
             onApplyStyleToAllSlides={applyStyleToAllNonImageSections}
+            onApplyTransitionToAllSections={applyTransitionToAllSections}
+            onApplyDesignAndTransitionToAll={applyDesignAndTransitionToAllSections}
             headerSlot={studioHeaderSlot}
             imageInspectorSlot={studioImageInspectorSlot}
           />

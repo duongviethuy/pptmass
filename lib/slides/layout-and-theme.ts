@@ -11,6 +11,7 @@ import type {
   SlideImageItem,
   SlidePadding,
   SlideTextAlign,
+  SlideTransitionConfig,
   TextStyle,
 } from "@/lib/pptmass-types";
 
@@ -437,6 +438,7 @@ export type SlidePreviewItem = {
   images?: SlideImageItem[];
   imageUrl?: string;
   imageFit?: ImageFitMode;
+  transition?: SlideTransitionConfig;
   partLabel?: string;
   emptyHint?: string;
 };

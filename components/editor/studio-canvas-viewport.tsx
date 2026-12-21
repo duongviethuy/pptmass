@@ -7,12 +7,10 @@ import {
   Image as ImageIcon,
   Images,
   Music2,
-  Plus,
   Type,
   Upload,
-  X,
 } from "lucide-react";
-import type { ClipboardEvent, KeyboardEvent, ReactNode, RefObject } from "react";
+import { useLayoutEffect, type ClipboardEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { setEditableCaret } from "@/components/editor/editable-dom";
 import { SlideScaledFrame } from "@/components/editor/slide-canvas";
@@ -46,8 +44,8 @@ type StudioCanvasViewportProps = {
   effectiveSlidePadding: SlidePadding;
   boxes: ReturnType<typeof getSlideLayoutBoxes>;
   canvasStageRef: RefObject<HTMLDivElement | null>;
-  headingInputRef: RefObject<HTMLInputElement | null>;
-  subheadingInputRef: RefObject<HTMLInputElement | null>;
+  headingInputRef: RefObject<HTMLTextAreaElement | null>;
+  subheadingInputRef: RefObject<HTMLTextAreaElement | null>;
   bodyMirrorRef: RefObject<HTMLDivElement | null>;
   bodyEditableRef: RefObject<HTMLDivElement | null>;
   imageFileInputRef: RefObject<HTMLInputElement | null>;
@@ -87,8 +85,6 @@ type StudioCanvasViewportProps = {
   onSetEditingSubheading: (editing: boolean) => void;
   onSetEditingBody: (editing: boolean) => void;
   onSelectSlide: (idx: number) => void;
-  onAddHeadingToActiveSlide: () => void;
-  onRemoveHeadingFromActiveSlide: () => void;
   onHeadingChange: (value: string) => void;
   onUpdateActiveSlide: (patch: Partial<EditableSlideItem>) => void;
   onUpdateActiveSlideImages: (images: SlideImageItem[]) => void;
@@ -153,8 +149,6 @@ export function StudioCanvasViewport({
   onSetEditingSubheading,
   onSetEditingBody,
   onSelectSlide,
-  onAddHeadingToActiveSlide,
-  onRemoveHeadingFromActiveSlide,
   onHeadingChange,
   onUpdateActiveSlide,
   onUpdateActiveSlideImages,
@@ -166,6 +160,34 @@ export function StudioCanvasViewport({
   onDropMainImage,
   onDropInlineImages,
 }: StudioCanvasViewportProps) {
+  useLayoutEffect(() => {
+    const headingEl = headingInputRef.current;
+    if (headingEl) {
+      headingEl.style.height = "auto";
+      headingEl.style.height = `${headingEl.scrollHeight}px`;
+    }
+    const subheadingEl = subheadingInputRef.current;
+    if (subheadingEl) {
+      subheadingEl.style.height = "auto";
+      subheadingEl.style.height = `${subheadingEl.scrollHeight}px`;
+    }
+  }, [
+    headingInputRef,
+    subheadingInputRef,
+    activeHeadingValue,
+    activeSubheadingValue,
+    showHeadingOnActiveSlide,
+    showSubheadingOnActiveSlide,
+    titleFont,
+    titleTypo.fontSizePt,
+    titleTypo.lineSpacingPt,
+    subheadingPt,
+    subheadingLinePt,
+    titleAlign,
+    boxes.headingBox?.w,
+    boxes.headingBox?.h,
+  ]);
+
   return (
     <div
       ref={canvasStageRef}
@@ -323,20 +345,6 @@ export function StudioCanvasViewport({
                 </div>
               ) : !readOnly ? (
                 <>
-                  {!showHeadingOnActiveSlide && showBodyOnActiveSlide && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onAddHeadingToActiveSlide();
-                        setTimeout(() => headingInputRef.current?.focus(), 0);
-                      }}
-                      title="Thêm tiêu đề phía trên nội dung slide này"
-                      className="absolute top-6 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-2 rounded-full border-2 border-dashed border-violet-300/90 bg-white/85 px-5 py-1.5 text-[20px] font-bold text-violet-700 opacity-55 shadow-sm backdrop-blur-xs transition hover:scale-105 hover:border-violet-500 hover:bg-violet-50 hover:opacity-100"
-                    >
-                      <Plus className="size-5 stroke-[2.5]" />
-                      <span>Thêm tiêu đề</span>
-                    </button>
-                  )}
                   {showHeadingOnActiveSlide && boxes.headingBox && (
                     <div
                       onClick={(event) => {
@@ -353,32 +361,14 @@ export function StudioCanvasViewport({
                         height: boxes.headingBox.h * SLIDE_DPI,
                       }}
                       className={cn(
-                        "group/heading absolute flex cursor-text flex-col items-center justify-center gap-4 rounded-xl transition-shadow",
+                        "group/heading absolute flex cursor-text flex-col items-center justify-center gap-4 overflow-hidden rounded-xl transition-shadow",
                         isEditingTitle && "ring-2 ring-violet-500/80 ring-dashed",
                       )}
                     >
-                      {showBodyOnActiveSlide && (
-                        <button
-                          type="button"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onSetEditingTitle(false);
-                            onRemoveHeadingFromActiveSlide();
-                          }}
-                          title="Ẩn tiêu đề trên slide này"
-                          aria-label="Ẩn tiêu đề trên slide này"
-                          className={cn(
-                            "absolute -top-3 -right-3 z-20 flex size-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-md transition hover:scale-110 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600",
-                            isEditingTitle ? "opacity-100" : "opacity-0 group-hover/heading:opacity-100",
-                          )}
-                        >
-                          <X className="size-4 stroke-[2.5]" />
-                        </button>
-                      )}
                       <div className="relative w-full px-2">
-                        <input
+                        <textarea
                           ref={headingInputRef}
+                          rows={1}
                           value={activeHeadingValue}
                           onFocus={() => {
                             onSetActiveTarget("title");
@@ -386,10 +376,14 @@ export function StudioCanvasViewport({
                             onSetEditingBody(false);
                           }}
                           onBlur={() => onSetEditingTitle(false)}
-                          onChange={(event) => onHeadingChange(event.target.value)}
+                          onChange={(event) => {
+                            event.currentTarget.style.height = "auto";
+                            event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                            onHeadingChange(event.target.value);
+                          }}
                           placeholder="BẤM ĐỂ NHẬP TIÊU ĐỀ..."
                           className={cn(
-                            "w-full bg-transparent font-bold uppercase outline-none placeholder:opacity-35",
+                            "block w-full resize-none overflow-hidden break-words whitespace-pre-wrap bg-transparent font-bold uppercase outline-none placeholder:opacity-35",
                             !titleColor && resolvedTheme.titleClass,
                           )}
                           style={{
@@ -400,26 +394,6 @@ export function StudioCanvasViewport({
                             ...(titleColor ? { color: titleColor } : {}),
                           }}
                         />
-
-                        {!showBodyOnActiveSlide &&
-                          !showSubheadingOnActiveSlide &&
-                          (isEditingTitle || isEditingSubheading) && (
-                            <button
-                              type="button"
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onUpdateActiveSlide({ showSubheading: true });
-                                setTimeout(() => subheadingInputRef.current?.focus(), 0);
-                              }}
-                              title="Thêm tiêu đề phụ ở dưới tiêu đề chính"
-                              aria-label="Thêm tiêu đề phụ"
-                              className="absolute right-4 -bottom-11 z-10 inline-flex items-center gap-1.5 rounded-full border border-violet-300 bg-white/95 px-3.5 py-1 text-[18px] font-bold text-violet-700 shadow-md transition hover:scale-105 hover:border-violet-500 hover:bg-violet-50"
-                            >
-                              <Plus className="size-5 stroke-[2.5]" />
-                              <span>Tiêu đề phụ</span>
-                            </button>
-                          )}
                       </div>
 
                       {!showBodyOnActiveSlide && showSubheadingOnActiveSlide && (
@@ -435,25 +409,9 @@ export function StudioCanvasViewport({
                               : "border-2 border-transparent",
                           )}
                         >
-                          {(isEditingSubheading || isEditingTitle) && (
-                            <button
-                              type="button"
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={(event) => {
-                                event.stopPropagation();
-                                onSetEditingSubheading(false);
-                                onUpdateActiveSlide({ showSubheading: false, subheading: "" });
-                              }}
-                              title="Tắt tiêu đề phụ"
-                              aria-label="Tắt tiêu đề phụ"
-                              className="absolute -top-4 -right-4 z-10 flex size-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-md transition hover:scale-110 hover:border-rose-300 hover:bg-rose-50 hover:text-rose-600"
-                            >
-                              <X className="size-4 stroke-[2.5]" />
-                            </button>
-                          )}
-
-                          <input
+                          <textarea
                             ref={subheadingInputRef}
+                            rows={1}
                             value={activeSubheadingValue}
                             onFocus={() => {
                               onSetActiveTarget("title");
@@ -461,10 +419,14 @@ export function StudioCanvasViewport({
                               onSetEditingBody(false);
                             }}
                             onBlur={() => onSetEditingSubheading(false)}
-                            onChange={(event) => onUpdateActiveSlide({ subheading: event.target.value })}
+                            onChange={(event) => {
+                              event.currentTarget.style.height = "auto";
+                              event.currentTarget.style.height = `${event.currentTarget.scrollHeight}px`;
+                              onUpdateActiveSlide({ subheading: event.target.value });
+                            }}
                             placeholder="Nhập tiêu đề phụ..."
                             className={cn(
-                              "w-full bg-transparent font-bold outline-none placeholder:opacity-40",
+                              "block w-full resize-none overflow-hidden break-words whitespace-pre-wrap bg-transparent font-bold outline-none placeholder:opacity-40",
                               !bodyColor && resolvedTheme.bodyClass,
                             )}
                             style={{
