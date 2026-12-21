@@ -1,18 +1,14 @@
 "use server";
 
-import { createHash } from "node:crypto";
-
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import {
-  deleteFromR2Storage,
+  deleteDirectoryFromR2StorageDetailed,
   isR2StorageConfigured,
   listR2FilesDetailed,
 } from "@/lib/r2-storage";
-import { buildStorageObjectKey, getDefaultBucketForProvider, type StorageProviderName } from "@/lib/storage/provider";
-import { listSupabaseBucketRecursive } from "@/lib/storage/reconciliation";
 import { isValidUuid } from "@/lib/format";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { deleteSongPdfFromR2, getRequestOrigin, requireAuthorizedUser } from "@/lib/server-actions";
@@ -256,185 +252,61 @@ export async function adminDeleteUserAccount(input: {
     return { status: "error", message: "Email xác nhận không khớp với email thực tế của tài khoản cần xóa." };
   }
 
-  // Saga xóa tài khoản bền vững: BẮT BUỘC có service-role client để tạo job + lưu manifest trước khi xóa Auth
-  const adminClient = createAdminClient();
-  if (!adminClient) {
-    return {
-      status: "error",
-      message: "Thiếu SUPABASE_SERVICE_ROLE_KEY nên không thể thực hiện xóa tài khoản an toàn (bảo vệ manifest lưu trữ).",
-    };
-  }
-
   const targetUserId = input.targetUserId;
-  const emailHash = createHash("sha256").update(dbEmail).digest("hex");
 
-  // Bước 1: Thu thập ĐẦY ĐỦ manifest từ R2, Supabase Storage VÀ sổ cái `storage_objects`
-  const [r2Scan, supaScan, ledgerRes] = await Promise.all([
-    isR2StorageConfigured()
-      ? listR2FilesDetailed(`users/${targetUserId}`, { maxDepth: Number.POSITIVE_INFINITY })
-      : Promise.resolve({ complete: true, items: [], pagesScanned: 0, hasMore: false, error: undefined as string | undefined }),
-    listSupabaseBucketRecursive(adminClient, getDefaultBucketForProvider("supabase"), `users/${targetUserId}`),
-    adminClient
-      .from("storage_objects")
-      .select("storage_provider, bucket, object_path, actual_size_bytes")
-      .eq("owner_id", targetUserId)
-      .neq("lifecycle_status", "deleted"),
-  ]);
+  // Bước 1: Quét đầy đủ tệp R2 TRƯỚC khi xóa tài khoản (fail-closed nếu listing chưa complete)
+  const r2Scan = isR2StorageConfigured()
+    ? await listR2FilesDetailed(`users/${targetUserId}`, { maxDepth: Number.POSITIVE_INFINITY })
+    : { complete: true, items: [], pagesScanned: 0, hasMore: false, error: undefined as string | undefined };
 
-  if (!r2Scan.complete) {
+  if (isR2StorageConfigured() && !r2Scan.complete) {
     return {
       status: "error",
       message: `Không thể thu thập đầy đủ danh sách tệp R2 (${r2Scan.error ?? "incomplete"}). Đã dừng xóa tài khoản để tránh mất dấu tệp.`,
     };
   }
-  if (!supaScan.complete) {
-    return {
-      status: "error",
-      message: `Không thể thu thập đầy đủ danh sách tệp Supabase Storage (${supaScan.error ?? "incomplete"}). Đã dừng xóa tài khoản.`,
-    };
-  }
-  if (ledgerRes.error) {
-    return {
-      status: "error",
-      message: "Không thể đọc sổ cái lưu trữ của tài khoản. Đã dừng xóa để bảo vệ dữ liệu.",
-    };
-  }
 
-  type ManifestItem = {
-    provider: StorageProviderName;
-    bucket: string;
-    objectPath: string;
-    ownerId: string;
-    sizeBytes: number;
-  };
-  const manifestMap = new Map<string, ManifestItem>();
-  const r2Bucket = getDefaultBucketForProvider("r2");
-  for (const item of r2Scan.items) {
-    const key = buildStorageObjectKey({ provider: "r2", bucket: r2Bucket, objectPath: item.objectPath });
-    manifestMap.set(key, { provider: "r2", bucket: r2Bucket, objectPath: item.objectPath, ownerId: targetUserId, sizeBytes: item.sizeBytes });
-  }
-  for (const item of supaScan.items) {
-    const key = buildStorageObjectKey({ provider: "supabase", bucket: item.bucket, objectPath: item.objectPath });
-    manifestMap.set(key, { provider: "supabase", bucket: item.bucket, objectPath: item.objectPath, ownerId: targetUserId, sizeBytes: item.sizeBytes });
-  }
-  for (const row of (ledgerRes.data ?? []) as Array<{ storage_provider: string; bucket: string; object_path: string; actual_size_bytes: number }>) {
-    const provider: StorageProviderName = row.storage_provider === "supabase" ? "supabase" : "r2";
-    const bucket = row.bucket?.trim() || getDefaultBucketForProvider(provider);
-    const key = buildStorageObjectKey({ provider, bucket, objectPath: row.object_path });
-    if (!manifestMap.has(key)) {
-      manifestMap.set(key, { provider, bucket, objectPath: row.object_path, ownerId: targetUserId, sizeBytes: Number(row.actual_size_bytes ?? 0) });
+  // Bước 2: Xóa tài khoản Auth (ưu tiên Admin API nếu có key, dự phòng RPC `admin_delete_user`)
+  const adminClient = createAdminClient();
+  if (adminClient) {
+    const { error: adminDeleteError } = await adminClient.auth.admin.deleteUser(targetUserId);
+    if (adminDeleteError) {
+      console.error("[admin] Failed to delete user via Admin API:", adminDeleteError.code, adminDeleteError.message);
+      return { status: "error", message: "Không thể xóa tài khoản. Vui lòng thử lại." };
     }
-  }
-  const manifest = [...manifestMap.values()];
-
-  // Bước 2: Lưu manifest bền vững vào `account_deletion_jobs` (không bị CASCADE khi xóa auth.users)
-  const { data: jobRow, error: jobErr } = await adminClient
-    .from("account_deletion_jobs")
-    .insert({
+  } else {
+    const { error: rpcError } = await supabase.rpc("admin_delete_user", {
       target_user_id: targetUserId,
-      target_email_hash: emailHash,
-      requested_by: admin.id,
-      status: "manifest_captured",
-      manifest,
-      attempts: 1,
-    })
-    .select("job_id")
-    .single();
-
-  if (jobErr || !jobRow?.job_id) {
-    console.error("[admin] Failed to persist account_deletion_jobs manifest:", jobErr?.code, jobErr?.message);
-    return {
-      status: "error",
-      message: "Không thể lưu manifest xóa tài khoản bền vững. Đã dừng xóa để tránh mất dấu tệp.",
-    };
-  }
-  const jobId = String(jobRow.job_id);
-
-  // Bước 3: Xóa từng object vật lý theo đúng provider + bucket trong manifest
-  await adminClient
-    .from("account_deletion_jobs")
-    .update({ status: "deleting_objects", updated_at: new Date().toISOString() })
-    .eq("job_id", jobId);
-
-  const deletedObjects: ManifestItem[] = [];
-  const failedObjects: Array<ManifestItem & { error: string }> = [];
-
-  for (const obj of manifest) {
-    try {
-      let ok = false;
-      if (obj.provider === "supabase") {
-        const rm = await adminClient.storage.from(obj.bucket).remove([obj.objectPath]);
-        ok = !rm.error;
-      } else {
-        ok = await deleteFromR2Storage(obj.objectPath);
-      }
-      if (ok) deletedObjects.push(obj);
-      else failedObjects.push({ ...obj, error: "PROVIDER_DELETE_FAILED" });
-    } catch (err) {
-      failedObjects.push({ ...obj, error: err instanceof Error ? err.message : "DELETE_EXCEPTION" });
+    });
+    if (rpcError) {
+      console.error("[admin] Failed to delete user via RPC:", rpcError.code, rpcError.message);
+      return { status: "error", message: "Không thể xóa tài khoản lúc này. Vui lòng thử lại sau." };
     }
   }
 
-  if (failedObjects.length > 0) {
-    await adminClient
-      .from("account_deletion_jobs")
-      .update({
-        status: "failed",
-        deleted_objects: deletedObjects,
-        failed_objects: failedObjects,
-        last_error: `Còn ${failedObjects.length} tệp chưa xóa được khỏi kho lưu trữ.`,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("job_id", jobId);
-
-    return {
-      status: "error",
-      message: `Đã dừng trước khi xóa Auth vì còn ${failedObjects.length}/${manifest.length} tệp chưa dọn được (jobId: ${jobId}). Bạn có thể thử chạy lại tác vụ.`,
-    };
+  // Bước 3: Dọn thư mục `users/{targetUserId}/` trên Cloudflare R2 (fail-closed)
+  let r2Cleaned = true;
+  let failedObjectsCount = 0;
+  if (isR2StorageConfigured()) {
+    const cleanupResult = await deleteDirectoryFromR2StorageDetailed(`users/${targetUserId}`);
+    r2Cleaned = cleanupResult.complete;
+    failedObjectsCount = cleanupResult.failed.length;
   }
-
-  await adminClient
-    .from("account_deletion_jobs")
-    .update({
-      status: "objects_deleted",
-      deleted_objects: deletedObjects,
-      failed_objects: [],
-      updated_at: new Date().toISOString(),
-    })
-    .eq("job_id", jobId);
-
-  // Bước 4: CHỈ xóa tài khoản Auth sau khi toàn bộ object trong manifest đã xóa thành công
-  const { error: adminDeleteError } = await adminClient.auth.admin.deleteUser(targetUserId);
-  if (adminDeleteError) {
-    await adminClient
-      .from("account_deletion_jobs")
-      .update({
-        status: "failed",
-        last_error: adminDeleteError.message,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("job_id", jobId);
-    console.error("[admin] Failed to delete user via Admin API:", adminDeleteError.code, adminDeleteError.message);
-    return { status: "error", message: `Đã dọn ${deletedObjects.length} tệp nhưng xóa tài khoản Auth thất bại (jobId: ${jobId}).` };
-  }
-
-  await adminClient
-    .from("account_deletion_jobs")
-    .update({ status: "completed", updated_at: new Date().toISOString() })
-    .eq("job_id", jobId);
 
   await writeAuditLog(supabase, {
     actorId: admin.id,
-    targetUserId: targetUserId,
+    targetUserId,
     targetLabel: dbEmail,
     action: "delete_user",
-    details: { jobId, manifestCount: manifest.length, deletedCount: deletedObjects.length },
+    details: { r2Cleaned, manifestCount: r2Scan.items.length, failedObjectsCount },
   });
 
   revalidatePath("/", "layout");
   return {
     status: "success",
-    message: `Đã xóa vĩnh viễn tài khoản ${dbEmail} cùng toàn bộ ${deletedObjects.length} tệp tin liên quan (jobId: ${jobId}).`,
+    message: r2Cleaned
+      ? `Đã xóa vĩnh viễn tài khoản ${dbEmail} cùng toàn bộ ${r2Scan.items.length} tệp tin liên quan.`
+      : `Đã xóa tài khoản ${dbEmail}, nhưng còn ${failedObjectsCount} tệp lưu trữ cần dọn lại thủ công.`,
   };
 }
 

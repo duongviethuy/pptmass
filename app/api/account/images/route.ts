@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { getCurrentUser, getUserRole, resolveProfileDisplayNames } from "@/lib/auth";
@@ -330,6 +331,7 @@ export async function GET(request: NextRequest) {
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
+    unstable_rethrow(error);
     console.error("[api/account/images] Failed to list user images:", error);
     return NextResponse.json({ error: "Không thể tải thư viện ảnh của bạn." }, { status: 500 });
   }

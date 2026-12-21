@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isValidUuid } from "@/lib/format";
@@ -30,6 +31,7 @@ export async function GET(
     response.headers.set("Cache-Control", "public, max-age=240, stale-while-revalidate=60");
     return response;
   } catch (error) {
+    unstable_rethrow(error);
     console.error("[api/images/avatar/[userId]] Failed to serve avatar:", error);
     return NextResponse.json({ error: "Không thể tải ảnh đại diện." }, { status: 500 });
   }

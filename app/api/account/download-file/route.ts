@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isObjectPathOwnedByUser } from "@/lib/account";
@@ -66,6 +67,7 @@ export async function GET(request: NextRequest) {
       headers,
     });
   } catch (error) {
+    unstable_rethrow(error);
     console.error("[api/account/download-file] Failed to download user file:", error);
     return NextResponse.json({ error: "Không thể tải tệp về máy. Vui lòng thử lại." }, { status: 500 });
   }

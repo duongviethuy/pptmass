@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { isModeratorOrAdmin } from "@/lib/auth";
@@ -170,6 +171,7 @@ export async function GET(
     response.headers.set("Vary", "Cookie");
     return response;
   } catch (error) {
+    unstable_rethrow(error);
     console.error("[api/images/[id]] Unexpected GET error:", error);
     return NextResponse.json({ error: "Không thể tải hình ảnh." }, { status: 500 });
   }

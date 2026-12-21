@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { queryAdminUsersPage } from "@/lib/admin";
@@ -53,6 +54,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(result, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
+    unstable_rethrow(error);
     console.error("[api/admin/users] Failed to query paginated users:", error);
     return NextResponse.json({ error: "Không thể tải danh sách người dùng." }, { status: 500 });
   }

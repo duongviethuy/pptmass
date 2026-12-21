@@ -115,10 +115,7 @@ export async function POST(request: NextRequest) {
       const status =
         reservation.reason === "account_disabled"
           ? 403
-          : reservation.reason === "rpc_error" ||
-              reservation.reason === "service_role_missing" ||
-              reservation.reason === "provider_disabled" ||
-              reservation.reason === "provider_accounting_incomplete"
+          : reservation.reason === "rpc_error"
             ? 503
             : 413;
       return NextResponse.json(
