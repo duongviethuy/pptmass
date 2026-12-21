@@ -12,7 +12,7 @@ import {
 } from "@/lib/r2-storage";
 import { fetchStoredAsset } from "@/lib/safe-stored-asset";
 
-export const maxDuration = 60;
+export const maxDuration = 120;
 
 /**
  * POST /api/analyze-song-pdf — nhận tệp PDF bản nhạc (mới chọn cục bộ hoặc URL PDF đã lưu trên R2),
@@ -90,7 +90,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Chưa có bản nhạc PDF để phân tích." }, { status: 400 });
     }
 
-    const rendered = await renderPdfPagesForAiVision(pdfBuffer, { maxPages: 4, ppi: 200, quality: 90 });
+    const rendered = await renderPdfPagesForAiVision(pdfBuffer, { maxPages: 3, ppi: 130, quality: 80 });
     const extracted = await analyzeSongSheetWithAi({
       pageImageDataUrls: rendered.dataUrls,
       extractedPageTexts: rendered.pageTexts,

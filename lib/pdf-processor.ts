@@ -698,9 +698,9 @@ export async function renderPdfPagesForAiVision(
   rawBuffer: Buffer | Uint8Array,
   options: { maxPages?: number; ppi?: number; quality?: number } = {},
 ): Promise<{ pageCount: number; analyzedPages: number; dataUrls: string[]; pageTexts: string[] }> {
-  const maxPages = Math.max(1, Math.min(6, options.maxPages ?? 4));
-  const ppi = options.ppi ?? 200;
-  const quality = options.quality ?? 90;
+  const maxPages = Math.max(1, Math.min(6, options.maxPages ?? 3));
+  const ppi = options.ppi ?? 130;
+  const quality = options.quality ?? 80;
 
   const originalBuf = Buffer.isBuffer(rawBuffer) ? rawBuffer : Buffer.from(rawBuffer);
   const validation = await validatePdfBuffer(originalBuf);
@@ -719,7 +719,7 @@ export async function renderPdfPagesForAiVision(
       try {
         pageTexts.push(extractOrderedLyricLinesFromPage(page));
         const { widthPt, heightPt } = validation.pages[i];
-        const scale = Math.min(ppi / 72, 1650 / Math.max(1, widthPt), 2340 / Math.max(1, heightPt));
+        const scale = Math.min(ppi / 72, 1120 / Math.max(1, widthPt), 1580 / Math.max(1, heightPt));
         const pixmap = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
         try {
           const widthPx = pixmap.getWidth();

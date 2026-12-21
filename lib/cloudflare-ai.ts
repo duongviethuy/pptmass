@@ -1,7 +1,7 @@
-export const DEFAULT_CLOUDFLARE_AI_VISION_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
-export const DEFAULT_CLOUDFLARE_AI_TEXT_MODEL = "@cf/meta/llama-4-scout-17b-16e-instruct";
+export const DEFAULT_CLOUDFLARE_AI_VISION_MODEL = "@cf/mistralai/mistral-small-3.1-24b-instruct";
+export const DEFAULT_CLOUDFLARE_AI_TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
-const AI_FETCH_TIMEOUT_MS = 60_000;
+const AI_FETCH_TIMEOUT_MS = 95_000;
 
 const ALLOWED_SONG_CATEGORIES = new Set([
   "Nhập lễ",
@@ -350,7 +350,7 @@ export async function analyzeSongSheetWithAi(options: {
         { role: "user", content: prompt },
       ],
       model: config?.textModel,
-      maxTokens: 2500,
+      maxTokens: 1800,
       temperature: 0,
       env: options.env,
     });
@@ -380,7 +380,7 @@ export async function analyzeSongSheetWithAi(options: {
       { role: "system", content: SHEET_MUSIC_SYSTEM_PROMPT },
       { role: "user", content: userContent },
     ],
-    maxTokens: 2500,
+    maxTokens: 1800,
     temperature: 0,
     env: options.env,
   });

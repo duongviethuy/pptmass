@@ -1,6 +1,7 @@
 import { AlertCircle, ArrowLeft } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 
 import AppHeader from "@/components/app-header";
@@ -27,6 +28,7 @@ export default function EditSongPage({ params }: { params: Promise<{ id: string 
 }
 
 async function EditSongLoader({ params }: { params: Promise<{ id: string }> }) {
+  await connection();
   const [{ id }, user] = await Promise.all([params, getCurrentUser()]);
   const { song, reason } = await getSongByIdForEdit(id);
 
