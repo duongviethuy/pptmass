@@ -29,6 +29,7 @@ export default async function UserMenu({ variant = "inline" }: { variant?: "inli
     <AccountDropdown
       name={user.name}
       email={user.email}
+      role={user.role}
       avatarUrl={user.avatarUrl}
       variant={variant}
     />

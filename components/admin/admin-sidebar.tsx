@@ -5,7 +5,6 @@ import {
   BookOpenCheck,
   History,
   LayoutDashboard,
-  Presentation,
   ShieldCheck,
   Users,
   X,
@@ -13,6 +12,7 @@ import {
 import Link from "next/link";
 
 import { ROLE_BADGE_META, type AdminSectionId } from "@/components/admin/admin-types";
+import { PptmassLogo } from "@/components/navigation/pptmass-logo";
 import { cn } from "@/lib/utils";
 
 type AdminSidebarProps = {
@@ -73,9 +73,7 @@ export function AdminSidebar({
       {/* Brand Header */}
       <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-200 px-4">
         <div className="flex items-center gap-2.5">
-          <span className="flex size-9 items-center justify-center rounded-xl bg-violet-700 text-white shadow-xs">
-            <Presentation className="size-4" />
-          </span>
+          <PptmassLogo className="size-9 rounded-xl shadow-xs" />
           <div>
             <div className="flex items-center gap-1.5">
               <span className="text-sm font-extrabold tracking-tight text-slate-900">PPTMass</span>

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { login, signUp, type AuthFormState } from "@/app/auth/actions";
+import { PptmassLogo } from "@/components/navigation/pptmass-logo";
 import { cn } from "@/lib/utils";
 
 type AuthMode = "login" | "sign-up";
@@ -68,9 +69,7 @@ export default function AuthCard({ mode }: { mode: AuthMode }) {
               href="/"
               className="inline-flex items-center gap-2.5 text-base font-extrabold tracking-tight text-slate-900 transition hover:opacity-80"
             >
-              <span className="flex size-8 items-center justify-center rounded-lg bg-slate-900 text-white">
-                <Presentation className="size-4" />
-              </span>
+              <PptmassLogo className="size-8 rounded-lg shadow-xs" />
               <span>pptmass</span>
             </Link>
 

@@ -17,6 +17,9 @@ const beVietnamPro = Be_Vietnam_Pro({
 export const metadata: Metadata = {
   title: "PPTMass",
   description: "Trình chiếu Thánh Lễ là việc nhỏ",
+  icons: {
+    icon: [{ url: "/api/favicon", type: "image/svg+xml" }],
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

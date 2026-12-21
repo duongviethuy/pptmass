@@ -1,3 +1,5 @@
+import { buildDynamicFaviconDataUrl } from "@/lib/brand-logo-svg";
+
 export type AccentShadeKey =
   | "50"
   | "100"
@@ -456,4 +458,25 @@ export function applyFavoriteColorToDocument(
       // ignore cookie errors
     }
   }
+
+  // Đồng bộ luôn favicon trên tab trình duyệt theo đúng màu chủ đạo hiện tại.
+  // Tạo mới node `#pptmass-dynamic-favicon` để Chrome/Edge ép vẽ lại icon tab ngay lập tức.
+  const faviconHref = buildDynamicFaviconDataUrl(palette["700"], palette["300"]);
+  const prevDynamic = document.getElementById("pptmass-dynamic-favicon");
+  if (prevDynamic) {
+    prevDynamic.remove();
+  }
+  const existingIcons = document.querySelectorAll<HTMLLinkElement>(
+    'link[rel="icon"], link[rel="shortcut icon"]',
+  );
+  for (const link of existingIcons) {
+    link.type = "image/svg+xml";
+    link.href = faviconHref;
+  }
+  const dynamicLink = document.createElement("link");
+  dynamicLink.id = "pptmass-dynamic-favicon";
+  dynamicLink.rel = "icon";
+  dynamicLink.type = "image/svg+xml";
+  dynamicLink.href = faviconHref;
+  document.head.appendChild(dynamicLink);
 }

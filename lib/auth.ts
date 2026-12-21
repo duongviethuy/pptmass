@@ -14,10 +14,13 @@ import {
   parseFavoriteColorCookie,
 } from "@/lib/theme-colors";
 
+export type UserRole = "member" | "moderator" | "admin";
+
 export type CurrentUser = {
   id: string;
   name: string;
   email: string;
+  role: UserRole;
   avatarUrl?: string;
   favoriteColor: string;
   defaultAspectRatio: SlideAspectRatio;
@@ -74,7 +77,18 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     favorite_color?: string | null;
     default_aspect_ratio?: string | null;
     default_slide_padding?: Partial<SlidePadding> | null;
+    role?: string | null;
+    is_active?: boolean | null;
   } | null;
+
+  const role: UserRole =
+    row?.is_active === false
+      ? "member"
+      : row?.role === "admin"
+        ? "admin"
+        : row?.role === "moderator"
+          ? "moderator"
+          : "member";
 
   const name =
     typeof row?.display_name === "string" && row.display_name.trim().length > 0
@@ -109,14 +123,13 @@ export async function getCurrentUser(): Promise<CurrentUser | null> {
     id: claims.sub,
     name,
     email,
+    role,
     ...(avatarUrl ? { avatarUrl } : {}),
     favoriteColor,
     defaultAspectRatio,
     defaultSlidePadding,
   };
 }
-
-export type UserRole = "member" | "moderator" | "admin";
 
 /** Đọc vai trò hiện tại của tài khoản từ `public.profiles` (`admin` | `moderator` | `member`). */
 export async function getUserRole(userId?: string): Promise<UserRole> {
